@@ -23,7 +23,7 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
 
     /** 原图 / 原视频按钮的文案（中英文都认），只在本页面视图树内匹配。 */
     private val IMAGE_BUTTON_KEYWORDS = listOf("查看原图", "Full Image")
-    private val VIDEO_BUTTON_KEYWORDS = listOf("查看原视频", "Original quality")
+    private val VIDEO_BUTTON_KEYWORDS = listOf("查看原视频", "View Full Video", "Original quality")
     private val BUTTON_KEYWORDS = IMAGE_BUTTON_KEYWORDS + VIDEO_BUTTON_KEYWORDS
 
     /** 命中即节流：这两个方法在图片查看页每切一张图都会触发。 */
@@ -49,21 +49,26 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
         val updateOverlay = gallery.getDeclaredMethod("M7", Int::class.javaPrimitiveType)
         private val currentPage = gallery.getDeclaredMethod("v8")
         private val footerButton = gallery.getDeclaredField("O1")
+        private val videoFooterButton = gallery.getDeclaredField("P")
         private val overlays = gallery.getDeclaredField("q3")
         private val overlayAt = overlays.type.getDeclaredMethod("e", Int::class.javaPrimitiveType)
         private val binding = overlayAt.returnType.getDeclaredField("a")
         private val imageFooter = binding.type.getDeclaredField("u")
         private val overlayButton = imageFooter.type.getDeclaredField("b")
+        private val videoControls = binding.type.getDeclaredField("v")
+        private val videoOverlayButton = videoControls.type.getDeclaredField("c")
 
         fun page(gallery: Activity): Int? =
             runCatching { currentPage.invoke(gallery) as? Int }.getOrNull()
 
-        fun footer(gallery: Activity): TextView? = footerButton.get(gallery) as? TextView
+        fun footer(gallery: Activity, video: Boolean): TextView? =
+            (if (video) videoFooterButton else footerButton).get(gallery) as? TextView
 
-        fun overlay(gallery: Activity, page: Int): TextView? {
+        fun overlay(gallery: Activity, page: Int, video: Boolean): TextView? {
             val layer = overlays.get(gallery) ?: return null
             val holder = overlayAt.invoke(layer, page) ?: return null
             val root = binding.get(holder) ?: return null
+            if (video) return videoControls.get(root)?.let { videoOverlayButton.get(it) as? TextView }
             val footer = imageFooter.get(root) ?: return null
             return overlayButton.get(footer) as? TextView
         }
@@ -105,7 +110,10 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
                 val gallery = thisObject as? Activity ?: return@hookAfter
                 val page = args.getOrNull(0) as? Int ?: return@hookAfter
                 // 等微信更新完当前图片的操作层，再检查按钮是否可点击。
-                mainHandler.post { clickCurrentOriginalImage(gallery, page, imageViews) }
+                mainHandler.post {
+                    clickCurrentOriginalMedia(gallery, page, imageViews, video = false)
+                    clickCurrentOriginalMedia(gallery, page, imageViews, video = true, allowFooter = false)
+                }
             }
         }
 
@@ -120,9 +128,9 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
 
             method.hookAfter {
                 val gallery = thisObject as? Activity
-                if (source == "image-anchor" && gallery != null && imageViews != null) {
+                if (gallery != null && imageViews != null) {
                     val page = imageViews.page(gallery) ?: return@hookAfter
-                    mainHandler.post { clickCurrentOriginalImage(gallery, page, imageViews) }
+                    mainHandler.post { clickCurrentOriginalMedia(gallery, page, imageViews, video = source == "video-anchor") }
                     return@hookAfter
                 }
 
@@ -145,7 +153,8 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
                 val activity = thisObject as? Activity ?: return@hookAfter
                 if (activity.javaClass.name != GALLERY_CLASS) return@hookAfter
                 val decor = activity.window?.decorView ?: return@hookAfter
-                // 已适配当前页的原图入口时，通用补扫只处理原视频。
+                // 已按当前页绑定控件的版本由宿主更新回调处理。
+                if (imageViews != null) return@hookAfter
                 decor.post { if (isActive) scan(activity) }
                 decor.postDelayed({ if (isActive) scan(activity) }, 800L)
             }
@@ -157,7 +166,9 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
         lastImageClicks.clear()
     }
 
-    private fun clickCurrentOriginalImage(gallery: Activity, page: Int, views: GalleryImageControls) {
+    private fun clickCurrentOriginalMedia(
+        gallery: Activity, page: Int, views: GalleryImageControls, video: Boolean, allowFooter: Boolean = true
+    ) {
         if (!isActive || gallery.isFinishing || gallery.isDestroyed ||
             !gallery.hasWindowFocus() || views.page(gallery) != page
         ) return
@@ -168,17 +179,21 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
         if (lastClick != null && lastClick.page != page) lastImageClicks.remove(gallery)
 
         runCatching {
-            val button = views.overlay(gallery, page)?.takeIf(::isReadyImageButton)
-                ?: views.footer(gallery)?.takeIf(::isReadyImageButton)
-                ?: return
-            if (button.performClick()) lastImageClicks[gallery] = ImageClick(page, now)
-        }.onFailure { WeLogger.w(TAG, "自动点击原图按钮失败", it) }
+            val keywords = if (video) VIDEO_BUTTON_KEYWORDS else IMAGE_BUTTON_KEYWORDS
+            val overlay = views.overlay(gallery, page, video)?.takeIf { isReadyButton(it, keywords) }
+            val footer = if (allowFooter && overlay == null) {
+                views.footer(gallery, video)?.takeIf { isReadyButton(it, keywords) }
+            } else null
+            val button = overlay ?: footer ?: return
+            val handled = button.performClick()
+            if (handled) lastImageClicks[gallery] = ImageClick(page, now)
+        }.onFailure { WeLogger.w(TAG, "自动点击原始媒体按钮失败", it) }
     }
 
-    private fun isReadyImageButton(button: TextView): Boolean =
+    private fun isReadyButton(button: TextView, keywords: List<String>): Boolean =
         button.isAttachedToWindow && button.isShown && button.isEnabled && button.isClickable &&
             button.hasOnClickListeners() &&
-            IMAGE_BUTTON_KEYWORDS.any { button.text?.contains(it, ignoreCase = true) == true }
+            keywords.any { button.text?.contains(it, ignoreCase = true) == true }
 
     private fun scan(host: Any?) {
         runCatching { clickOriginalButton(host) }
@@ -198,9 +213,7 @@ object AutoViewOriginalMedia : SwitchFeature(), IResolveDex {
         val roots = mutableListOf<View>()
         roots += collectFieldViews(host)
         (host as? Activity)?.window?.decorView?.let { roots += it }
-        // 原图已由当前页回调处理时，通用扫描只匹配原视频。
-        val keywords = if (galleryImageControls != null) VIDEO_BUTTON_KEYWORDS else BUTTON_KEYWORDS
-        roots.forEach { root -> if (clickInTree(root, keywords)) return }
+        roots.forEach { root -> if (clickInTree(root, BUTTON_KEYWORDS)) return }
     }
 
     private fun collectFieldViews(host: Any): List<View> {

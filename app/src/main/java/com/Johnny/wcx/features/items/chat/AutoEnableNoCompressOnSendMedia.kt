@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Checkable
+import java.util.WeakHashMap
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.HostInfo
@@ -55,7 +57,14 @@ object AutoEnableNoCompressOnSendMedia : SwitchFeature() {
 
     private var callbacks: Application.ActivityLifecycleCallbacks? = null
 
+    private val handledPickerActions = WeakHashMap<View, Boolean>()
+
     override fun onEnable() {
+        if (HostInfo.versionCode == 3220L) {
+            runCatching { installPickerOriginalAction() }
+                .onFailure { WeLogger.w(TAG, "无法适配媒体选择器的原图入口", it) }
+        }
+
         // 1) onCreate 前塞 extra：微信在预览页 initView 里读这几个键决定原图状态，
         //    实测 8.0.80 会分别读 key_send_raw_image / send_raw_img 两个键，必须一起塞；
         //    key_force_show_raw_image_button 保证「原图」按钮本身可见。
@@ -110,6 +119,33 @@ object AutoEnableNoCompressOnSendMedia : SwitchFeature() {
     override fun onDisable() {
         callbacks?.let { runCatching { HostInfo.application.unregisterActivityLifecycleCallbacks(it) } }
         callbacks = null
+        handledPickerActions.clear()
+    }
+
+    private fun installPickerOriginalAction() {
+        val renderer = runCatching { "tx3.p1".toClass() }
+            .onFailure { WeLogger.w(TAG, "无法定位媒体选择器的原图状态渲染", it) }
+            .getOrNull() ?: return
+        val render = renderer.getDeclaredMethod("invoke", Any::class.java)
+        val binding = renderer.getDeclaredField("f")
+        val actionField = binding.type.getDeclaredField("a")
+        val checkboxField = binding.type.getDeclaredField("b")
+        render.hookAfter {
+            val controls = binding.get(thisObject) ?: return@hookAfter
+            val action = actionField.get(controls) as? View ?: return@hookAfter
+            val checkbox = checkboxField.get(controls) as? Checkable ?: return@hookAfter
+            // 微信每次渲染都会回写勾选状态。首次可操作时点击原生入口，后续交给用户。
+            action.post {
+                if (!isEnabled || !action.isShown || !action.isEnabled || !action.isClickable ||
+                    !action.hasOnClickListeners() || handledPickerActions.containsKey(action)
+                ) return@post
+                handledPickerActions[action] = true
+                if (!checkbox.isChecked) {
+                    val handled = action.performClick()
+                    if (!handled) handledPickerActions.remove(action)
+                }
+            }
+        }
     }
 
     /**

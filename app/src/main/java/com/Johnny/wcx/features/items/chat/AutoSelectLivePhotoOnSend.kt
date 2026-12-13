@@ -12,14 +12,12 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
+import dev.ujhhgtg.reflekt.utils.toClass
 
 /**
  * 发送图片时自动勾选「实况」（Live Photo）。
  *
- * 行为仿照「自动启用发送原图」：相册预览页 resume 后分三轮扫视图树，按文案
- * 找到「实况」勾选项并点一下；命中一次即停，避免重复点击把勾选取消。
- *
- * 默认关闭（实况会显著增大发送体积，且只在对方也支持时才有意义），在功能列表里手动开启。
+ * 新媒体选择器使用微信原生的实况自动模式，旧相册沿用控件勾选。
  */
 @Feature(
     name = "自动勾选实况照片",
@@ -43,6 +41,10 @@ object AutoSelectLivePhotoOnSend : SwitchFeature() {
     private var callbacks: Application.ActivityLifecycleCallbacks? = null
 
     override fun onEnable() {
+        if (HostInfo.versionCode == 3220L) {
+            runCatching { hookMediaPickerLivePhotoMode() }
+                .onFailure { WeLogger.w(TAG, "无法适配媒体选择器的实况模式", it) }
+        }
         if (callbacks != null) return
         val created = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
@@ -71,6 +73,23 @@ object AutoSelectLivePhotoOnSend : SwitchFeature() {
         runCatching { HostInfo.application.registerActivityLifecycleCallbacks(created) }
             .onSuccess { callbacks = created }
             .onFailure { WeLogger.w(TAG, "注册生命周期失败", it) }
+    }
+
+    private fun hookMediaPickerLivePhotoMode() {
+        val config = "xx3.k0".toClass()
+        val bool = Boolean::class.javaPrimitiveType
+        val int = Int::class.javaPrimitiveType
+        val constructor = config.getDeclaredConstructor(
+            int, Int::class.javaObjectType, int, bool, bool, bool,
+            "xx3.z0".toClass(), int, "kotlin.jvm.internal.j".toClass()
+        )
+        constructor.hookBefore {
+            // 微信分别传入是否支持实况和是否默认开启实况。
+            val supportsLivePhoto = args[4] == true
+            val autoEnableLivePhoto = args[5] == true
+            if (!supportsLivePhoto || autoEnableLivePhoto) return@hookBefore
+            args[5] = true
+        }
     }
 
     override fun onDisable() {
