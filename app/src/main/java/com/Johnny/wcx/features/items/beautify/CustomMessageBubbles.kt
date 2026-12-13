@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.NinePatchDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.View
@@ -15,17 +18,26 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -43,7 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.get
 import androidx.core.graphics.toColorInt
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -73,6 +92,7 @@ import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.fs.KnownPaths
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.roundToInt
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
@@ -94,6 +114,153 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
     private enum class BubbleSide(val title: String, val fileName: String) {
         OTHER("对方消息", LEFT_BUBBLE_FILE),
         SELF("自己消息", RIGHT_BUBBLE_FILE),
+    }
+
+    private enum class BubblePreset(
+        val key: String,
+        val title: String,
+        val light: Int,
+        val dark: Int,
+        val radiusDp: Float,
+        val gradient: Float,
+    ) {
+        CUSTOM("custom", "自定义图片和颜色", 0, 0, 0f, 0f),
+        LIQUID_GLASS("liquid_glass", "冰蓝微光", 0xFFC6E0F1.toInt(), 0xFF24374B.toInt(), 11f, 0.55f),
+        SOFT_ROUND("soft_round", "嫩芽圆角", 0xFFD0EAAE.toInt(), 0xFF365747.toInt(), 21f, 0.08f),
+        GLASS_GRADIENT("glass_gradient", "青柚流光", 0xFF8BDABF.toInt(), 0xFF205D52.toInt(), 17f, 0f),
+        MINT("mint", "薄荷清绿", 0xFFB9ECD4.toInt(), 0xFF2B5E4C.toInt(), 15f, 0.19f),
+        WARM_SAND("warm_sand", "暖砂米棕", 0xFFE8D2B4.toInt(), 0xFF634B39.toInt(), 16f, 0f),
+        CLEAR_SKY("clear_sky", "海盐浅蓝", 0xFFB5DDE8.toInt(), 0xFF245568.toInt(), 14f, 0.20f),
+        ROSE("rose", "玫瑰薄雾", 0xFFF2C7D3.toInt(), 0xFF693B50.toInt(), 17f, 0.16f),
+        TEA("tea", "浅茶新绿", 0xFFC8E0C0.toInt(), 0xFF365D4A.toInt(), 13f, 0f),
+        TWILIGHT("twilight", "暮紫鸢尾", 0xFFD8CCF1.toInt(), 0xFF534478.toInt(), 15f, 0.21f),
+        GRAPHITE("graphite", "石墨深灰", 0xFF424B57.toInt(), 0xFF252F3E.toInt(), 11f, 0f),
+        FROST("frost", "青霜薄雾", 0xFFB7DCD9.toInt(), 0xFF2E5464.toInt(), 18f, 0.36f),
+        CAPSULE("capsule", "雾蓝胶囊", 0xFFD2E4F7.toInt(), 0xFF3A5476.toInt(), 20f, 0.12f);
+
+        companion object {
+            val builtIn = listOf(
+                LIQUID_GLASS, FROST, GLASS_GRADIENT,
+                CLEAR_SKY, CAPSULE, TWILIGHT,
+                SOFT_ROUND, TEA, MINT,
+                WARM_SAND, ROSE, GRAPHITE,
+            )
+
+            fun fromKey(key: String) = entries.firstOrNull { it.key == key } ?: CUSTOM
+        }
+    }
+
+    private data class PresetColors(val top: Int, val bottom: Int, val foreground: Int)
+
+    private var presetKey by prefOption("custom_bubbles_preset", BubblePreset.CUSTOM.key)
+    private val activePreset get() = BubblePreset.fromKey(presetKey)
+
+    // 内置样式由自定义消息气泡统一绘制，避免主题商店再次替换背景。
+    internal val overridesThemeBubbles get() = isEnabled && activePreset != BubblePreset.CUSTOM
+
+    private fun presetColors(preset: BubblePreset, self: Boolean, dark: Boolean): PresetColors {
+        val base = if (dark) preset.dark else preset.light
+        if (preset == BubblePreset.GLASS_GRADIENT) {
+            val ink = if (dark) Color.WHITE else 0xFF17212B.toInt()
+            return when {
+                dark && self -> PresetColors(0xFF26684D.toInt(), base, ink)
+                dark -> PresetColors(0xFF373F48.toInt(), 0xFF252C33.toInt(), ink)
+                self -> PresetColors(0xFFC7EEAF.toInt(), base, ink)
+                else -> PresetColors(0xFFFCFDFD.toInt(), 0xFFE4EEF3.toInt(), ink)
+            }
+        }
+        val neutral = if (dark) 0xFF22272E.toInt() else 0xFFF7F8FA.toInt()
+        val bottom = if (self) base else ColorUtils.blendARGB(neutral, base, 0.24f)
+        val highlight = if (dark) preset.gradient * 0.4f else preset.gradient
+        val top = ColorUtils.blendARGB(bottom, Color.WHITE, highlight)
+        val pressedBottom = ColorUtils.blendARGB(bottom, Color.BLACK, 0.12f)
+        val darkText = 0xFF17212B.toInt()
+        val darkContrast = ColorUtils.calculateContrast(darkText, top)
+            .coerceAtMost(ColorUtils.calculateContrast(darkText, pressedBottom))
+        val pressedTop = ColorUtils.blendARGB(top, Color.BLACK, 0.12f)
+        val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, top)
+            .coerceAtMost(ColorUtils.calculateContrast(Color.WHITE, pressedTop))
+        val foreground = if (darkContrast >= whiteContrast) darkText else Color.WHITE
+        return PresetColors(top, bottom, foreground)
+    }
+
+    private fun presetBackground(
+        preset: BubblePreset,
+        colors: PresetColors,
+        self: Boolean,
+        density: Float,
+    ): Drawable {
+        val isGlass = preset == BubblePreset.LIQUID_GLASS
+        val isGradientGlass = preset == BubblePreset.GLASS_GRADIENT
+        val radius = preset.radiusDp * density
+        val smallCorner = if (preset == BubblePreset.CAPSULE || isGlass) radius else radius * 0.42f
+        val leftBottom = if (self) radius else smallCorner
+        val rightBottom = if (self) smallCorner else radius
+        val corners = floatArrayOf(
+            radius, radius, radius, radius, rightBottom, rightBottom, leftBottom, leftBottom,
+        )
+        val strokeWidth = density.roundToInt().coerceAtLeast(1)
+
+        fun shape(pressed: Boolean): Drawable {
+            val dim = if (pressed) 0.12f else 0f
+            val top = ColorUtils.blendARGB(colors.top, Color.BLACK, dim)
+            val bottom = ColorUtils.blendARGB(colors.bottom, Color.BLACK, dim)
+            if (isGradientGlass) {
+                val dark = colors.foreground == Color.WHITE
+                val rim = when {
+                    dark -> ColorUtils.setAlphaComponent(Color.WHITE, 62)
+                    self -> ColorUtils.setAlphaComponent(Color.WHITE, 160)
+                    else -> ColorUtils.setAlphaComponent(0xFF506F86.toInt(), 54)
+                }
+                val body = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR, intArrayOf(top, bottom),
+                ).apply {
+                    cornerRadii = corners
+                    setStroke(strokeWidth, rim)
+                }
+                // 高光集中在气泡上半部，底部保留自身的渐变色。
+                val sheen = GradientDrawable().apply {
+                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                    cornerRadii = corners
+                    setColors(
+                        intArrayOf(
+                            ColorUtils.setAlphaComponent(Color.WHITE, if (dark) 32 else 112),
+                            0x00FFFFFF,
+                            0x00FFFFFF,
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                    )
+                }
+                return LayerDrawable(arrayOf(body, sheen)).apply {
+                    setPaddingMode(LayerDrawable.PADDING_MODE_STACK)
+                }
+            }
+            val gradient = if (isGlass) {
+                // 顶部高光、半透明主体和薄亮边共用气泡轮廓，长消息按实际高度绘制。
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(top, 247),
+                    ColorUtils.setAlphaComponent(ColorUtils.blendARGB(top, bottom, 0.72f), 224),
+                    ColorUtils.setAlphaComponent(bottom, 216),
+                )
+            } else {
+                intArrayOf(top, bottom)
+            }
+            val stroke = if (isGlass) {
+                ColorUtils.setAlphaComponent(Color.WHITE, 148)
+            } else {
+                ColorUtils.setAlphaComponent(colors.foreground, 32)
+            }
+            return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, gradient).apply {
+                cornerRadii = corners
+                setStroke(strokeWidth, stroke)
+            }
+        }
+
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), shape(pressed = true))
+            addState(intArrayOf(android.R.attr.state_focused), shape(pressed = true))
+            addState(intArrayOf(), shape(pressed = false))
+        }
     }
 
     private data class BubbleForm(
@@ -256,6 +423,15 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
 
     private fun applyBubble(bubbleView: View, isSelfSender: Boolean) {
         val context = bubbleView.context
+        val preset = activePreset
+        if (preset != BubblePreset.CUSTOM) {
+            val colors = presetColors(preset, isSelfSender, context.isDarkMode)
+            setBubbleBackground(
+                bubbleView,
+                presetBackground(preset, colors, isSelfSender, context.resources.displayMetrics.density),
+            )
+            return
+        }
 
         val rawColor = if (isSelfSender) {
             if (context.isDarkMode) bgThisDark else bgThisLight
@@ -278,10 +454,6 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
             return
         }
 
-        val paddingLeft = bubbleView.paddingLeft
-        val paddingTop = bubbleView.paddingTop
-        val paddingRight = bubbleView.paddingRight
-        val paddingBottom = bubbleView.paddingBottom
         val resources = bubbleView.resources
 
         val bitmapCreateBitmap = Bitmap.createBitmap(bitmap, 1, 1, bitmap.width - 2, bitmap.height - 2)
@@ -341,10 +513,16 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
             }
         }
 
-        bubbleView.apply {
-            background = stateListDrawable
-            setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom)
-        }
+        setBubbleBackground(bubbleView, stateListDrawable)
+    }
+
+    private fun setBubbleBackground(view: View, drawable: Drawable) {
+        val left = view.paddingLeft
+        val top = view.paddingTop
+        val right = view.paddingRight
+        val bottom = view.paddingBottom
+        view.background = drawable
+        view.setPadding(left, top, right, bottom)
     }
 
     /**
@@ -368,6 +546,10 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
     private const val NO_FOREGROUND_COLOR = Int.MIN_VALUE
 
     private fun getForegroundColor(context: Context, isSelfSender: Boolean): Int {
+        val preset = activePreset
+        if (preset != BubblePreset.CUSTOM) {
+            return presetColors(preset, isSelfSender, context.isDarkMode).foreground
+        }
         val rawColor = if (isSelfSender) {
             if (context.isDarkMode) thisDark else thisLight
         } else {
@@ -576,8 +758,127 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
         }
     }
 
+    @Composable
+    private fun AppearanceMode(showPresets: Boolean, onModeChange: (Boolean) -> Unit) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = !showPresets,
+                onClick = { onModeChange(false) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                icon = {},
+            ) {
+                Text("自定义图片和颜色", textAlign = TextAlign.Center)
+            }
+            SegmentedButton(
+                selected = showPresets,
+                onClick = { onModeChange(true) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                icon = {},
+            ) {
+                Text("内置气泡样式", textAlign = TextAlign.Center)
+            }
+        }
+    }
+
+    @Composable
+    private fun PresetGrid(selected: BubblePreset, dark: Boolean, onSelect: (BubblePreset) -> Unit) {
+        val largeText = LocalDensity.current.fontScale >= 1.3f
+        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+            val columns = if (maxWidth >= 232.dp && !largeText) 3 else 2
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                BubblePreset.builtIn.chunked(columns).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        row.forEach { preset ->
+                            PresetCard(
+                                preset = preset,
+                                selected = preset == selected,
+                                dark = dark,
+                                onClick = { onSelect(preset) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PresetCard(
+        preset: BubblePreset,
+        selected: Boolean,
+        dark: Boolean,
+        onClick: () -> Unit,
+        modifier: Modifier,
+    ) {
+        val palette = MaterialTheme.colorScheme
+        val shape = RoundedCornerShape(12.dp)
+        val borderColor = if (selected) palette.primary else palette.outlineVariant
+        val fill = if (selected) palette.primaryContainer else palette.surfaceContainerHigh
+        val ink = if (selected) palette.onPrimaryContainer else palette.onSurface
+        val density = LocalDensity.current.density
+        val previewShape = RoundedCornerShape(7.dp)
+        val previewColor = if (dark) ComposeColor(0xFF20252B) else ComposeColor(0xFFE9EDF2)
+        val previewBackground = if (preset == BubblePreset.LIQUID_GLASS) {
+            val accent = if (dark) ComposeColor(0xFF435578) else ComposeColor(0xFFC4D8EE)
+            Modifier.background(Brush.linearGradient(listOf(accent, previewColor, accent)), previewShape)
+        } else {
+            Modifier.background(previewColor, previewShape)
+        }
+        val swatches = remember(preset, dark, density) {
+            BubbleSide.entries.map { side ->
+                val self = side == BubbleSide.SELF
+                presetBackground(preset, presetColors(preset, self, dark), self, density)
+            }
+        }
+
+        Column(
+            modifier = modifier
+                .clip(shape)
+                .background(fill)
+                .border(if (selected) 2.dp else 1.dp, borderColor, shape)
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Canvas(
+                Modifier.fillMaxWidth().height(37.dp).then(previewBackground),
+            ) {
+                val sampleWidth = minOf(44.dp.toPx(), size.width * 0.62f).roundToInt()
+                val shift = minOf(6.dp.toPx(), size.width * 0.10f)
+                val sampleHeight = 12.dp.toPx().roundToInt()
+                val start = ((size.width - sampleWidth) / 2f).roundToInt()
+                drawIntoCanvas { canvas ->
+                    swatches.forEachIndexed { index, drawable ->
+                        val left = start + if (index == 0) -shift.roundToInt() else shift.roundToInt()
+                        val top = (if (index == 0) 5.dp else 20.dp).roundToPx()
+                        drawable.setBounds(left, top, left + sampleWidth, top + sampleHeight)
+                        drawable.draw(canvas.nativeCanvas)
+                    }
+                }
+            }
+            Text(
+                preset.title,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                color = ink,
+            )
+        }
+    }
+
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
+            val savedPreset = remember { activePreset }
+            var showPresets by remember { mutableStateOf(savedPreset != BubblePreset.CUSTOM) }
+            var selectedPreset by remember {
+                mutableStateOf(if (savedPreset == BubblePreset.CUSTOM) BubblePreset.builtIn.first() else savedPreset)
+            }
+            var previewDark by remember { mutableStateOf(context.isDarkMode) }
             var selectedSide by remember { mutableStateOf(BubbleSide.OTHER) }
             var pendingDeletion by remember { mutableStateOf<BubbleSide?>(null) }
             var otherForm by remember {
@@ -644,50 +945,78 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
                 AlertDialogContent(
                     title = { Text("自定义消息气泡") },
                     text = {
-                        DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                BubbleSide.entries.forEachIndexed { index, side ->
-                                    SegmentedButton(
-                                        selected = selectedSide == side,
-                                        onClick = { selectedSide = side },
-                                        shape = SegmentedButtonDefaults.itemShape(
-                                            index,
-                                            BubbleSide.entries.size,
-                                        ),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text(side.title)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            AppearanceMode(showPresets) { showPresets = it }
+                            if (showPresets) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("点卡片选择", style = MaterialTheme.typography.labelMedium)
+                                    TextButton(onClick = { previewDark = !previewDark }) {
+                                        Text(if (previewDark) "深色预览 · 切换浅色" else "浅色预览 · 切换深色")
                                     }
                                 }
-                            }
-
-                            BubbleEditor(
-                                form = selectedForm,
-                                onFormChange = { next -> updateForm(selectedSide) { next } },
-                                onImport = {
-                                    val side = selectedSide
-                                    importBubbleImage(context, side.fileName, side.title) {
-                                        updateForm(side) { it.copy(imageExists = true) }
+                                Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                    PresetGrid(selectedPreset, previewDark) { selectedPreset = it }
+                                }
+                            } else {
+                                DefaultColumn(
+                                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                                ) {
+                                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                        BubbleSide.entries.forEachIndexed { index, side ->
+                                            SegmentedButton(
+                                                selected = selectedSide == side,
+                                                onClick = { selectedSide = side },
+                                                shape = SegmentedButtonDefaults.itemShape(
+                                                    index,
+                                                    BubbleSide.entries.size,
+                                                ),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text(side.title)
+                                            }
+                                        }
                                     }
-                                },
-                                onDelete = { pendingDeletion = selectedSide },
-                            )
+
+                                    BubbleEditor(
+                                        form = selectedForm,
+                                        onFormChange = { next -> updateForm(selectedSide) { next } },
+                                        onImport = {
+                                            val side = selectedSide
+                                            importBubbleImage(context, side.fileName, side.title) {
+                                                updateForm(side) { it.copy(imageExists = true) }
+                                            }
+                                        },
+                                        onDelete = { pendingDeletion = selectedSide },
+                                    )
+                                }
+                            }
                         }
                     },
                     dismissButton = { TextButton(onDismiss) { Text("取消") } },
                     confirmButton = {
                         Button(
-                            enabled = otherForm.hasValidColors && selfForm.hasValidColors,
+                            enabled = showPresets ||
+                                (otherForm.hasValidColors && selfForm.hasValidColors),
                             onClick = {
-                                thatLight = otherForm.foregroundLight
-                                thatDark = otherForm.foregroundDark
-                                thisLight = selfForm.foregroundLight
-                                thisDark = selfForm.foregroundDark
+                                presetKey = if (showPresets) selectedPreset.key else BubblePreset.CUSTOM.key
+                                if (!showPresets) {
+                                    thatLight = otherForm.foregroundLight
+                                    thatDark = otherForm.foregroundDark
+                                    thisLight = selfForm.foregroundLight
+                                    thisDark = selfForm.foregroundDark
 
-                                bgThatLight = otherForm.backgroundLight
-                                bgThatDark = otherForm.backgroundDark
-                                bgThisLight = selfForm.backgroundLight
-                                bgThisDark = selfForm.backgroundDark
+                                    bgThatLight = otherForm.backgroundLight
+                                    bgThatDark = otherForm.backgroundDark
+                                    bgThisLight = selfForm.backgroundLight
+                                    bgThisDark = selfForm.backgroundDark
+                                }
                                 onDismiss()
                             },
                         ) {
