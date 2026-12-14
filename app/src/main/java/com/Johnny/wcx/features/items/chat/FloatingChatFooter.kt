@@ -1,11 +1,28 @@
 package com.Johnny.wcx.features.items.chat
 
 import android.app.Activity
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.TextView
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.ListItem
@@ -13,6 +30,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
@@ -29,16 +47,18 @@ import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
+import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.android.getTopMostActivity
+import com.Johnny.wcx.utils.android.isDarkMode
 import com.Johnny.wcx.utils.android.runOnUiThread
 import kotlin.math.roundToInt
 
 @Feature(
     name = "悬浮输入框",
-    categories = ["聊天"],
+    categories = ["界面美化"],
     description = "将聊天输入框改为悬浮卡片形式, 带有圆角、阴影和侧边距"
 )
 object FloatingChatFooter : ClickableFeature(), ILateAttach {
@@ -47,10 +67,10 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
     private const val CHAT_CONTENT_ID = 0x7f0a0f7a
     private const val CHAT_LIST_ID = 0x7f0a1053
 
-    private const val DEFAULT_CORNER_RADIUS = 24
+    private const val DEFAULT_CORNER_RADIUS = 20
     private const val DEFAULT_SIDE_MARGIN = 12
-    private const val DEFAULT_BOTTOM_GAP = 4
-    private const val DEFAULT_ELEVATION = 4
+    private const val DEFAULT_BOTTOM_GAP = 6
+    private const val DEFAULT_ELEVATION = 8
 
     private const val MIN_CORNER_RADIUS = 0
     private const val MAX_CORNER_RADIUS = 32
@@ -64,6 +84,13 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
     private var cornerRadiusDp by prefOption("floating_chat_footer_corner_radius", DEFAULT_CORNER_RADIUS)
     private var sideMarginDp by prefOption("floating_chat_footer_side_margin", DEFAULT_SIDE_MARGIN)
     private var bottomGapDp by prefOption("floating_chat_footer_bottom_gap", DEFAULT_BOTTOM_GAP)
+    private var backgroundTransparency by prefOption("floating_chat_footer_background_transparency", 0)
+    private var liquidGlass by prefOption("floating_chat_footer_liquid_glass", false)
+    private var glassTransparency by prefOption("floating_chat_footer_glass_transparency", 50)
+    private val glassEnabled: Boolean
+        get() = liquidGlass && Build.VERSION.SDK_INT >= 31
+    private val surfaceTransparency: Int
+        get() = (if (glassEnabled) glassTransparency else backgroundTransparency).coerceIn(0, 100)
     private var elevationDp by prefOption("floating_chat_footer_elevation", DEFAULT_ELEVATION)
 
     // 使用微信保留的 getter，避免绑定 8.0.80 的混淆字段名或资源 ID。
@@ -157,6 +184,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 val height = view.height.coerceAtLeast(1)
                 val bottom = (watchedGap[footer]?.outlineBottom ?: height).coerceIn(1, height)
                 outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, radiusPx)
+                if (watchedGap[footer]?.background?.isTranslucent == true) outline.alpha = 0f
             }
         }
         footer.clipToOutline = true
@@ -186,7 +214,284 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         footer.requestLayout()
     }
 
-    private class WatchedGap(val observer: ViewTreeObserver) {
+    private class FooterGlassBackground : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val capture = Rect()
+        private val section = RectF()
+        private val rim = FloatingChatGlassRim()
+        private var backdrop: FloatingChatBackdrop? = null
+        private var sourceHost: ViewGroup? = null
+        private var surfaceColor = Color.TRANSPARENT
+        private var visibleBottom = 0
+        private var panelExpanded = false
+        private var radius = 0f
+        private var density = 1f
+
+        fun update(footer: ChatFooter, color: Int, visible: Int, expanded: Boolean) {
+            if (Build.VERSION.SDK_INT < 31) return
+            val parent = footer.parent as? ViewGroup
+            val existingSource = backdrop?.source?.takeIf { sourceHost === parent && it.isAttachedToWindow }
+            val source = (existingSource ?: parent?.findViewById<View>(CHAT_CONTENT_ID)
+                ?: parent?.findViewWhich { it.javaClass.name == "com.tencent.mm.pluginsdk.ui.chat.ChattingContent" })
+                ?.takeIf { FloatingChatBackdrop.canSample(footer, it) }
+            sourceHost = parent
+            // 壁纸可能在输入条挂载后才出现，因此源或壁纸换了就重建这一帧的采样层。
+            val wallpaper = source?.let(FloatingChatBackdrop::findWallpaper)
+            val updateSource = backdrop?.source !== source || backdrop?.wallpaper !== wallpaper
+            if (updateSource) backdrop = source?.let { FloatingChatBackdrop(footer, it, wallpaper) }
+
+            val scale = footer.resources.displayMetrics.density
+            val corner = cornerRadiusDp * scale
+            val updateGeometry = visibleBottom != visible || panelExpanded != expanded || radius != corner ||
+                density != scale || surfaceColor != color
+            visibleBottom = visible
+            panelExpanded = expanded
+            radius = corner
+            density = scale
+            surfaceColor = color
+            if (updateGeometry || updateSource || backdrop?.needsUpdate() == true) invalidateSelf()
+        }
+
+        fun release() {
+            backdrop = null
+            sourceHost = null
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (Build.VERSION.SDK_INT < 31 || bounds.isEmpty) return
+            val bottom = minOf(bounds.bottom, bounds.top + visibleBottom)
+            if (bottom <= bounds.top) return
+            // 展开面板后使用同一个外轮廓，输入条与面板之间没有圆角或高光接缝。
+            capture.set(bounds.left, bounds.top, bounds.right, bottom)
+            backdrop?.record(canvas, capture)
+            section.set(capture)
+            val corner = minOf(radius, section.width() / 2f, section.height() / 2f)
+            val refracted = backdrop?.draw(canvas, section, corner, glass = true, softBlur = panelExpanded) == true
+            paint.color = surfaceColor
+            canvas.drawRoundRect(section, corner, corner, paint)
+            if (refracted) rim.draw(canvas, section, corner, density)
+        }
+
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class FooterBackground(footer: ChatFooter) {
+        private val shadow = FloatingChatShadow(footer)
+        private val nativeSurface = FloatingChatNativeSurface()
+        private val fill = ColorDrawable()
+        private val glassFill = FooterGlassBackground()
+        private data class InputSurface(val dark: Boolean, val voiceButton: Boolean, val background: StateListDrawable)
+
+        private val inputSurfaces = java.util.WeakHashMap<TextView, InputSurface>()
+        private val pressFeedback = java.util.WeakHashMap<View, RippleDrawable>()
+        private val panelBackgroundImages = java.util.WeakHashMap<ImageView, Drawable>()
+        var isTranslucent = false
+            private set
+
+        fun apply(footer: ChatFooter, appPanel: View?, outlineBottom: Int?) {
+            val useGlass = glassEnabled
+            val transparency = surfaceTransparency
+            if (!useGlass && transparency == 0) {
+                restore(footer)
+                return
+            }
+            val dark = footer.context.isDarkMode
+            val density = footer.resources.displayMetrics.density
+            val opacity = (100 - transparency) * 255 / 100
+            val color = (opacity shl 24) or (if (dark) 0x242424 else 0xFFFFFF)
+            val visibleBottom = (outlineBottom ?: footer.height).coerceIn(0, footer.height)
+            val radius = minOf(cornerRadiusDp * density, footer.width / 2f, visibleBottom / 2f)
+            shadow.update(listOf(FloatingChatShadow.Piece(
+                RectF(0f, 0f, footer.width.toFloat(), visibleBottom.toFloat()), radius,
+            )), elevationDp)
+            val panelTop = appPanel?.takeIf { it.isShown && it.height > 0 }
+                ?.let { findPanelTop(footer, it) }
+                ?: findEmojiPanelTop(footer, footer, 0f, visibleBottom, allowGeometry = appPanel?.isShown != true)
+            if (useGlass) {
+                glassFill.update(footer, color, visibleBottom, panelTop != null)
+                nativeSurface.updateBackground(footer, glassFill)
+            } else {
+                glassFill.release()
+                if (fill.color != color) fill.color = color
+                nativeSurface.updateBackground(footer, fill)
+            }
+            nativeSurface.clearForeground(footer)
+            if (!isTranslucent) {
+                isTranslucent = true
+                footer.invalidateOutline()
+            }
+            val toolbarHeight = panelTop ?: (84 * density).roundToInt()
+            updateChildren(footer, footer, 0, toolbarHeight, appPanel, inPanel = false, dark = dark)
+        }
+
+        private fun updateChildren(
+            footer: ChatFooter,
+            group: ViewGroup,
+            parentTop: Int,
+            toolbarHeight: Int,
+            appPanel: View?,
+            inPanel: Boolean,
+            dark: Boolean,
+        ) {
+            for (index in 0 until group.childCount) {
+                val view = group.getChildAt(index)
+                if (view.visibility != View.VISIBLE || view.width == 0 || view.height == 0) continue
+                val top = parentTop + view.top - group.scrollY
+                val name = view.javaClass.simpleName
+                val wide = view.width >= footer.width * 0.55f
+                val knownPanel = view === appPanel ||
+                    (wide && (name.contains("SmileyPanel") || name.contains("EmojiPanel")))
+                val panel = inPanel || knownPanel ||
+                    (view is ViewGroup && wide && top >= toolbarHeight * 0.58f &&
+                        view.height >= toolbarHeight)
+                if (panel) {
+                    // 面板只接管底板和贯穿整行的容器，保留表情位、分页及功能图标的交互。
+                    if (wide || view === appPanel) {
+                        nativeSurface.updateBackground(view, null)
+                        nativeSurface.clearForeground(view)
+                        if (index == 0 && view is ImageView && !view.isClickable && !view.isFocusable &&
+                            view.contentDescription.isNullOrEmpty() &&
+                            view.width >= group.width && view.height >= group.height
+                        ) {
+                            view.drawable?.let { original ->
+                                panelBackgroundImages[view] = original
+                                view.setImageDrawable(null)
+                            }
+                        }
+                        if (view is ViewGroup) {
+                            updateChildren(footer, view, top, toolbarHeight, appPanel, true, dark)
+                        }
+                    }
+                } else if (top < toolbarHeight) {
+                    if (ChatFooterHooks.isSendButton(view)) {
+                        // 发送按钮的原生主题底和文字成对，保留按钮底图以维持可读性。
+                        nativeSurface.restore(view)
+                        continue
+                    }
+                    val control = view is TextView || view is ImageView
+                    val eligible = view is ViewGroup || control || !view.isClickable
+                    if (eligible) {
+                        val background = when {
+                            view is EditText -> inputSurface(view, dark, voiceButton = false)
+                            view is TextView && isVoiceRecordButton(view) -> inputSurface(view, dark, voiceButton = true)
+                            control && view.isClickable -> {
+                                pressFeedback.getOrPut(view) {
+                                    val pressed = ColorStateList.valueOf(if (dark) 0x26FFFFFF else 0x19000000)
+                                    val mask = GradientDrawable().apply {
+                                        setColor(Color.WHITE)
+                                        cornerRadius = 10 * view.resources.displayMetrics.density
+                                    }
+                                    RippleDrawable(pressed, null, mask)
+                                }
+                            }
+                            else -> null
+                        }
+                        nativeSurface.updateBackground(view, background)
+                        nativeSurface.clearForeground(view)
+                    }
+                    if (view is ViewGroup) {
+                        updateChildren(footer, view, top, toolbarHeight, appPanel, false, dark)
+                    }
+                }
+            }
+        }
+
+        private fun isVoiceRecordButton(view: TextView): Boolean {
+            // 微信会在录音时改写文案，同一控件沿用首次识别的外观。
+            if (inputSurfaces[view]?.voiceButton == true) return true
+            val label = view.text?.filterNot { it.isWhitespace() }?.toString()
+            return when (label?.lowercase()) {
+                "按住说话", "按住讲话", "按住說話", "按住講話", "holdtotalk", "holdtospeak" -> true
+                else -> false
+            }
+        }
+
+        private fun inputSurface(view: TextView, dark: Boolean, voiceButton: Boolean): Drawable {
+            inputSurfaces[view]?.takeIf { it.dark == dark && it.voiceButton == voiceButton }
+                ?.let { return it.background }
+            val density = view.resources.displayMetrics.density
+            fun field(fill: Int, stroke: Int) = GradientDrawable().apply {
+                cornerRadius = 10f * density
+                setColor(fill)
+                setStroke(density.roundToInt().coerceAtLeast(1), stroke)
+            }
+            val background = StateListDrawable().apply {
+                addState(
+                    intArrayOf(if (voiceButton) android.R.attr.state_pressed else android.R.attr.state_focused),
+                    field(if (dark) 0x1FFFFFFF else 0x0D000000, if (dark) 0x3DFFFFFF else 0x29000000),
+                )
+                addState(
+                    intArrayOf(),
+                    field(if (dark) 0x12FFFFFF else 0x08000000, if (dark) 0x24FFFFFF else 0x17000000),
+                )
+            }
+            inputSurfaces[view] = InputSurface(dark, voiceButton, background)
+            return background
+        }
+
+        private fun findEmojiPanelTop(
+            footer: ChatFooter,
+            group: ViewGroup,
+            offset: Float,
+            visibleBottom: Int,
+            allowGeometry: Boolean,
+        ): Int? {
+            val density = footer.resources.displayMetrics.density
+            if (visibleBottom < 120 * density) return null
+            var first: Int? = null
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i) as? ViewGroup ?: continue
+                if (child.visibility != View.VISIBLE || child.width < footer.width * 0.55f ||
+                    child.height < 68 * density
+                ) continue
+                val top = offset + child.y - group.scrollY
+                if (top >= visibleBottom) continue
+                val type = child.javaClass.simpleName
+                val isPanel = type.contains("SmileyPanel") || type.contains("EmojiPanel") ||
+                    (allowGeometry && child.height >= 140 * density && top in (30f * density)..(110f * density))
+                val candidate = if (isPanel && top > 0f) {
+                    top.roundToInt()
+                } else {
+                    findEmojiPanelTop(footer, child, top, visibleBottom, allowGeometry)
+                }
+                if (candidate != null && (first == null || candidate < first)) first = candidate
+            }
+            return first
+        }
+
+        private fun findPanelTop(footer: ChatFooter, panel: View): Int? {
+            var child = panel
+            var top = 0f
+            while (child !== footer) {
+                val parent = child.parent as? View ?: return null
+                top += child.y - parent.scrollY
+                child = parent
+            }
+            return top.roundToInt().takeIf { it > 0 }
+        }
+
+        fun restore(footer: ChatFooter) {
+            shadow.clear()
+            if (!isTranslucent) return
+            nativeSurface.restore()
+            glassFill.release()
+            panelBackgroundImages.forEach { (view, original) ->
+                if (view.drawable == null) view.setImageDrawable(original)
+            }
+            panelBackgroundImages.clear()
+            pressFeedback.clear()
+            inputSurfaces.clear()
+            isTranslucent = false
+            footer.invalidateOutline()
+        }
+    }
+
+    private class WatchedGap(val observer: ViewTreeObserver, footer: ChatFooter) {
+        val background = FooterBackground(footer)
         lateinit var preDraw: ViewTreeObserver.OnPreDrawListener
         lateinit var onLayout: View.OnLayoutChangeListener
         var gap = 0
@@ -320,13 +625,14 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         val observer = footer.viewTreeObserver
         if (!observer.isAlive) return
 
-        val state = WatchedGap(observer)
+        val state = WatchedGap(observer, footer)
         state.preDraw = ViewTreeObserver.OnPreDrawListener {
             if (!footer.isShown) restoreContentOverlap(footer, state)
             if (isActive && footer.isShown) {
                 applySideMargins(footer)
                 if (!footer.clipToOutline) applyDrawingStyle(footer)
                 val changed = updateFloatingBounds(footer, state)
+                state.background.apply(footer, state.appPanel, state.outlineBottom)
                 if (state.firstDraw && state.overlap != null) {
                     state.firstDraw = false
                     if (changed) return@OnPreDrawListener false
@@ -347,13 +653,17 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         val state = watchedGap.remove(footer) ?: return
         if (state.observer.isAlive) state.observer.removeOnPreDrawListener(state.preDraw)
         footer.removeOnLayoutChangeListener(state.onLayout)
+        state.background.restore(footer)
         restoreContentOverlap(footer, state)
         if (state.gap != 0) footer.offsetTopAndBottom(state.gap)
     }
 
     override fun onDisable() {
         runOnUiThread {
-            watchedGap.toList().forEach { (footer, state) -> restoreContentOverlap(footer, state) }
+            watchedGap.toList().forEach { (footer, state) ->
+                state.background.restore(footer)
+                restoreContentOverlap(footer, state)
+            }
         }
     }
 
@@ -364,6 +674,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             applyDrawingStyle(footer)
             applySideMargins(footer)
             updateFloatingBounds(footer, state)
+            state.background.apply(footer, state.appPanel, state.outlineBottom)
         }
     }
 
@@ -390,11 +701,40 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             var sideInput by remember { mutableFloatStateOf(sideMarginDp.toFloat()) }
             var gapInput by remember { mutableFloatStateOf(bottomGapDp.toFloat()) }
             var elevInput by remember { mutableFloatStateOf(elevationDp.toFloat()) }
+            var useGlassInput by remember { mutableStateOf(glassEnabled) }
+            var transparentInput by remember {
+                mutableFloatStateOf(backgroundTransparency.coerceIn(0, 100).toFloat())
+            }
+            var glassTransparencyInput by remember {
+                mutableFloatStateOf(glassTransparency.coerceIn(0, 100).toFloat())
+            }
+            val transparencyInput = if (useGlassInput) glassTransparencyInput else transparentInput
 
             AlertDialogContent(
                 title = { Text("悬浮输入框") },
                 text = {
-                    DefaultColumn {
+                    DefaultColumn(scrollable = true) {
+                        FloatingChatAppearanceChoice(
+                            title = "背景效果",
+                            first = "透明",
+                            second = if (Build.VERSION.SDK_INT >= 33) "液态玻璃" else "磨砂玻璃",
+                            secondSelected = useGlassInput,
+                            secondEnabled = Build.VERSION.SDK_INT >= 31,
+                            onSelect = { useGlassInput = it },
+                        )
+                        ListItem(
+                            headlineContent = { Text("背景透明度 · ${transparencyInput.roundToInt()}%") },
+                            supportingContent = {
+                                Slider(
+                                    value = transparencyInput,
+                                    onValueChange = {
+                                        if (useGlassInput) glassTransparencyInput = it else transparentInput = it
+                                    },
+                                    valueRange = 0f..100f,
+                                    steps = 99,
+                                )
+                            }
+                        )
                         ListItem(
                             headlineContent = { Text("圆角半径: ${cornerInput.roundToInt()} dp") },
                             supportingContent = {
@@ -448,6 +788,9 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                         sideMarginDp = sideInput.roundToInt()
                         bottomGapDp = gapInput.roundToInt()
                         elevationDp = elevInput.roundToInt()
+                        liquidGlass = useGlassInput
+                        backgroundTransparency = transparentInput.roundToInt()
+                        glassTransparency = glassTransparencyInput.roundToInt()
                         reapplyToLiveFooters()
                         onDismiss()
                     }) { Text("确定") }
