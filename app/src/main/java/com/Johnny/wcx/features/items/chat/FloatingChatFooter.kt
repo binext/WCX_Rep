@@ -499,14 +499,15 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 view.backgroundTintList == null
             ) previous else {
                 val background = if (useGlass) StateListDrawable().apply {
-                    addState(intArrayOf(-android.R.attr.state_enabled),
-                        fieldShape(view, if (dark) 0x12FFFFFF else 0x08000000, Color.TRANSPARENT))
-                    addState(intArrayOf(android.R.attr.state_pressed),
-                        fieldShape(view, if (dark) 0x30FFFFFF else 0x23000000, Color.TRANSPARENT))
-                    addState(intArrayOf(), GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        if (dark) intArrayOf(0x38FFFFFF, 0x18FFFFFF) else intArrayOf(0x96FFFFFF.toInt(), 0x13000000),
-                    ).apply { cornerRadius = 10f * view.resources.displayMetrics.density })
+                    addState(
+                        intArrayOf(android.R.attr.state_enabled, android.R.attr.state_pressed),
+                        fieldShape(view, if (dark) 0x36FFFFFF else 0x2B000000, Color.TRANSPARENT),
+                    )
+                    addState(
+                        intArrayOf(android.R.attr.state_enabled),
+                        fieldShape(view, if (dark) 0x1FFFFFFF else 0x14000000, Color.TRANSPARENT),
+                    )
+                    addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
                 } else StateListDrawable().apply {
                     addState(intArrayOf(-android.R.attr.state_enabled),
                         fieldShape(view, if (dark) 0xDA3A4540.toInt() else 0xDDE0E5E2.toInt(), Color.TRANSPARENT))
