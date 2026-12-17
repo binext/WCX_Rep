@@ -2867,16 +2867,23 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
     private fun resolveCardCoverBytes(content: MomentContent): ByteArray? {
         val media = content.mediaList.firstOrNull() ?: return null
         val nativeMedia = content.nativeMediaList.firstOrNull() ?: return null
-        return runCatching {
-            val big = resolveBigImagePath(media, nativeMedia)
-            val thumb = resolveThumbImagePath(media, nativeMedia)
-            val path = listOf(big, thumb).firstOrNull { imageFileUsable(it) }?.asPath ?: return null
-            if (path.isRegularFile()) {
-                path.readBytes()
-            } else {
-                (vfsReadMethod.invoke(null, path.absolutePathString()) as? InputStream)?.use { it.readBytes() }
-            }
-        }.getOrNull()
+        val candidates = listOf(
+            runCatching { resolveBigImagePath(media, nativeMedia) }.getOrNull(),
+            runCatching { resolveThumbImagePath(media, nativeMedia) }.getOrNull(),
+        ).filterNotNull().distinct()
+        for (candidate in candidates) {
+            val bytes = runCatching {
+                if (!imageFileUsable(candidate)) return@runCatching null
+                val path = candidate.asPath
+                if (path.isRegularFile()) {
+                    path.readBytes()
+                } else {
+                    (vfsReadMethod.invoke(null, path.absolutePathString()) as? InputStream)?.use { it.readBytes() }
+                }
+            }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) return bytes
+        }
+        return null
     }
 
     /**

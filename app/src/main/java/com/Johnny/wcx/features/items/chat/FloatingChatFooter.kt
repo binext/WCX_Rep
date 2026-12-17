@@ -209,7 +209,9 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             override fun getOutline(view: View, outline: Outline) {
                 val height = view.height.coerceAtLeast(1)
                 val bottom = (watchedGap[footer]?.outlineBottom ?: height).coerceIn(1, height)
-                outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, radiusPx)
+                // 输入区的圆角由玻璃底板绘制，收起面板时不要用外圆角裁剪两侧按钮。
+                val radius = if (watchedGap[footer]?.background?.useRectangularClip == true) 0f else radiusPx
+                outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, radius)
                 if (watchedGap[footer]?.background?.isTranslucent == true) outline.alpha = 0f
             }
         }
@@ -331,6 +333,15 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         private val panelBackgroundImages = java.util.WeakHashMap<ImageView, Drawable>()
         var isTranslucent = false
             private set
+        var useRectangularClip = false
+            private set
+
+        private fun updateOutlineStyle(footer: ChatFooter, translucent: Boolean, rectangular: Boolean) {
+            if (isTranslucent == translucent && useRectangularClip == rectangular) return
+            isTranslucent = translucent
+            useRectangularClip = rectangular
+            footer.invalidateOutline()
+        }
 
         fun apply(footer: ChatFooter, appPanel: View?, outlineBottom: Int?) {
             val useGlass = glassEnabled
@@ -374,10 +385,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 }
             }
             nativeSurface.clearForeground(footer)
-            if (!isTranslucent) {
-                isTranslucent = true
-                footer.invalidateOutline()
-            }
+            updateOutlineStyle(footer, translucent = true, rectangular = useGlass && panelTop == null)
             val toolbarHeight = panelTop ?: (84 * density).roundToInt()
             val hasQuote = runCatching { footer.lastQuoteMsgId > 0L }.getOrDefault(false)
             updateChildren(footer, footer, 0, toolbarHeight, appPanel, inPanel = false, dark = dark, hasQuote = hasQuote)
@@ -564,6 +572,11 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             inputSurfaces[view]?.takeIf { it.dark == dark && it.voiceButton == voiceButton && it.glass == glassEnabled }
                 ?.let { return it.background }
             val softened = glassEnabled && !voiceButton
+            val idleFill = when {
+                dark -> 0x12FFFFFF
+                softened -> 0x0D000000
+                else -> 0x08000000
+            }
             val background = StateListDrawable().apply {
                 addState(
                     intArrayOf(if (voiceButton) android.R.attr.state_pressed else android.R.attr.state_focused),
@@ -571,7 +584,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 )
                 addState(
                     intArrayOf(),
-                    fieldShape(view, if (dark) 0x12FFFFFF else 0x08000000, if (softened) Color.TRANSPARENT else if (dark) 0x24FFFFFF else 0x17000000),
+                    fieldShape(view, idleFill, if (softened) Color.TRANSPARENT else if (dark) 0x24FFFFFF else 0x17000000),
                 )
             }
             inputSurfaces[view] = InputSurface(dark, voiceButton, glassEnabled, background)
@@ -632,8 +645,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             inputSurfaces.clear()
             quoteSurfaces.clear()
             sendSurfaces.keys.toList().forEach(::restoreSendSurface)
-            isTranslucent = false
-            footer.invalidateOutline()
+            updateOutlineStyle(footer, translucent = false, rectangular = false)
         }
     }
 

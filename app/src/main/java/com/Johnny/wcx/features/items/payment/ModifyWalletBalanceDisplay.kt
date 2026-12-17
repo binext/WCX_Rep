@@ -25,11 +25,13 @@ import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
+import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.nul
 import com.Johnny.wcx.utils.reflection.BString
 import com.Johnny.wcx.utils.reflection.bool
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.concurrent.ConcurrentHashMap
 
 @Feature(name = "修改显示余额", categories = ["红包与支付"], description = "伪装钱包余额文字\n零钱与零钱通分开设置：各自支持固定文本或实时增减（发红包后自动变化）")
 object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
@@ -116,66 +118,52 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     private var lqtRealtimeOffsetYuan by prefOption(KEY_LQT_REALTIME_OFFSET, "")
 
     override fun onEnable() {
-        // 零钱余额：setFirstMoney
         methodSetFirstMoney.hookBefore {
             val raw = args[0] as? String ?: return@hookBefore
-            args[0] = applyConfig(raw, balance, realtimeEnabled, realtimeOffsetYuan)
+            args[0] = applyConfig(raw, isLqt = false)
         }
-        // 零钱通余额：setNewMoney
         methodSetNewMoney.hookBefore {
             val raw = args[0] as? String ?: return@hookBefore
-            args[0] = applyConfig(raw, lqtBalance, lqtRealtimeEnabled, lqtRealtimeOffsetYuan)
+            args[0] = applyConfig(raw, isLqt = true)
         }
-        // e / g / setMoney 是「单一金额 + 标志位」的通用刷新入口：8.0.81 实测它们的调用方
-        // 已经按页面分流 —— MallIndexUI/MallIndexUIv2（钱包首页）调 setMoney 显示零钱；
-        // WeCoinRechargeView / KindaMoneyLoadingView（零钱通充值与零钱通页）调 e → f。
-        // 之前一律按零钱覆盖，零钱通页面的显示就被改成零钱的伪装值（用户说的「混淆」）。
-        // 现在按调用栈里的页面特征分派配置；识别不了来源时回落零钱（保持 8.0.77 行为）。
-        if (!methodE.isPlaceholder && !methodG.isPlaceholder) {
-            methodE.hookBefore {
+
+        // 通用刷新入口在新旧钱包里共用，独立挂载，避免一个锚点缺失时跳过另一个。
+        for (entry in listOf(methodE, methodG, methodSetMoney)) {
+            if (entry.isPlaceholder) continue
+            entry.hookBefore {
                 val raw = args[0] as? String ?: return@hookBefore
-                val cfg = resolveBalanceConfigByCaller()
-                args[0] = applyConfig(raw, cfg.first, cfg.second, cfg.third)
-            }
-            methodG.hookBefore {
-                val raw = args[0] as? String ?: return@hookBefore
-                val cfg = resolveBalanceConfigByCaller()
-                args[0] = applyConfig(raw, cfg.first, cfg.second, cfg.third)
-            }
-        }
-        // 兜底：setMoney(String) 调用者（8.0.77 亦存在），同样按来源分派。
-        if (!methodSetMoney.isPlaceholder) {
-            methodSetMoney.hookBefore {
-                val raw = args[0] as? String ?: return@hookBefore
-                val cfg = resolveBalanceConfigByCaller()
-                args[0] = applyConfig(raw, cfg.first, cfg.second, cfg.third)
+                args[0] = applyConfig(raw, isLqt = isLqtRefresh())
             }
         }
     }
 
-    /** 零钱三元组。 */
-    private fun walletConfig(): Triple<String?, Boolean, String> =
-        Triple(balance, realtimeEnabled, realtimeOffsetYuan)
+    private val loggedMoneyCallers = ConcurrentHashMap.newKeySet<String>()
 
-    /** 零钱通三元组。 */
-    private fun lqtConfig(): Triple<String?, Boolean, String> =
-        Triple(lqtBalance, lqtRealtimeEnabled, lqtRealtimeOffsetYuan)
-
-    /**
-     * 按调用栈分派零钱 / 零钱通配置。
-     *
-     * 余额刷新是低频调用（进页面才刷一次），取一次调用栈开销可忽略。
-     * - 栈里出现 WeCoin / Kinda（零钱通充值页、零钱通 Kinda 渲染层）→ 零钱通配置；
-     * - 栈里出现 MallIndex（8.0.81+ 钱包首页）→ 零钱配置；
-     * - 其余（8.0.77 的网络结算刷新等，来源分不清）→ 零钱配置，与旧行为一致。
-     */
-    private fun resolveBalanceConfigByCaller(): Triple<String?, Boolean, String> {
-        val stack = Thread.currentThread().stackTrace
-        for (el in stack) {
-            val c = el.className
-            if (c.contains("WeCoin") || c.contains("Kinda")) return lqtConfig()
+    private fun isLqtRefresh(): Boolean {
+        val callers = Thread.currentThread().stackTrace.map { it.className }
+        // 先按明确页面归类，Kinda 本身是公共渲染层。
+        val page = callers.firstOrNull { name ->
+            val simple = name.substringAfterLast('.').substringBefore('$')
+            name.startsWith("com.tencent.mm.") && (
+                simple.startsWith("MallIndexUI") ||
+                    simple.startsWith("WalletBalanceManagerUI") ||
+                    simple.startsWith("WalletBalanceDetailUI") ||
+                    simple == "WeCoinRechargeView" ||
+                    (name.startsWith("com.tencent.mm.plugin.wallet") &&
+                        (simple.contains("Lqt", ignoreCase = true) || simple.contains("Lingqiantong", ignoreCase = true)))
+                )
         }
-        return walletConfig()
+        val simple = page?.substringAfterLast('.')?.substringBefore('$')
+        val isLqt = simple != null && (
+            simple == "WeCoinRechargeView" ||
+                simple.contains("Lqt", ignoreCase = true) ||
+                simple.contains("Lingqiantong", ignoreCase = true)
+            )
+        val source = page ?: callers.firstOrNull { it.contains("Kinda") || it.contains("WeCoin") }
+        if (source != null && loggedMoneyCallers.add(source)) {
+            WeLogger.i("ModifyWalletBalanceDisplay", "余额刷新来源=$source，分流=${if (isLqt) "零钱通" else "零钱"}")
+        }
+        return isLqt
     }
 
     /**
@@ -185,14 +173,18 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
      * 收到同一份原始文本会各自变换（叠加成双倍）——对同一原始文本**重放返回同一输出**；
      * 收到的文本是某次变换的输出（链式下发）时直接放行。碰撞（真实余额恰好等于输出）无害。
      */
-    private fun applyConfig(raw: String, fixed: String?, realtime: Boolean, offsetText: String): String {
+    private fun applyConfig(raw: String, isLqt: Boolean): String {
+        val fixed = if (isLqt) lqtBalance else balance
+        val realtime = if (isLqt) lqtRealtimeEnabled else realtimeEnabled
+        val offsetText = if (isLqt) lqtRealtimeOffsetYuan else realtimeOffsetYuan
         if (realtime) {
+            val rawToOutput = if (isLqt) lqtOutputs else walletOutputs
             val offset = offsetText.trim().toDoubleOrNull() ?: return raw
             // key 含配置组合: 改 offset/开关后旧输出自动失效(修复"改配置要重启微信才生效")
             val key = "$offset|$raw"
             synchronized(rawToOutput) {
                 rawToOutput[key]?.let { return it }
-                if (rawToOutput.containsValue(raw)) return raw
+                if (rawToOutput.any { (key, value) -> value == raw && key.startsWith("$offset|") }) return raw
             }
             val out = applyRealtimeOffset(raw, offset) ?: return raw
             synchronized(rawToOutput) {
@@ -208,7 +200,8 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     }
 
     /** raw→输出 LRU（access-order，64 条上限），见 [applyConfig]。 */
-    private val rawToOutput = LinkedHashMap<String, String>(64, 0.75f, true)
+    private val walletOutputs = LinkedHashMap<String, String>(64, 0.75f, true)
+    private val lqtOutputs = LinkedHashMap<String, String>(64, 0.75f, true)
 
     /** 金额数字：兼容千分位逗号（"1,234.56"）与普通数字（"1234.56"）。 */
     private val AMOUNT_RE = Regex("(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)")

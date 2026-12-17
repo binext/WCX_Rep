@@ -3,7 +3,10 @@ package com.Johnny.wcx.features.api.ui
 import android.app.Activity
 import android.content.Context
 import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
 import android.view.ContextMenu
+import android.view.MenuItem as AndroidMenuItem
 import android.view.View
 import de.robv.android.xposed.XC_MethodHook
 import dev.ujhhgtg.reflekt.reflekt
@@ -19,6 +22,7 @@ import com.Johnny.wcx.utils.reflection.BString
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.math.BigInteger
+import java.util.WeakHashMap
 
 @Feature(name = "朋友圈菜单增强扩展", categories = ["API"], description = "为朋友圈消息长按菜单提供添加菜单项功能")
 object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
@@ -33,6 +37,9 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
     }
 
     private val menuItems = MenuRegistry<MenuItem>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val createdItemContexts = WeakHashMap<AndroidMenuItem, MomentsContext>()
+    private val pendingSelections = mutableMapOf<Int, MomentsContext?>()
 
     fun addProvider(provider: IMenuItemsProvider) {
         menuItems.register(provider, provider.getMenuItems())
@@ -305,6 +312,9 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
                         parameters(Int::class, CharSequence::class, Drawable::class)
                     }
                     .invoke(item.id, item.text, item.drawable)
+                if (resolved.snsInfo != null) {
+                    menu.findItem(item.id)?.let { createdItemContexts[it] = resolved }
+                }
             } catch (e: Throwable) {
                 WeLogger.e(TAG, "shouldShow/add callback failed", e)
             }
@@ -342,33 +352,34 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         }
 
     private fun handleSelectMenu(param: XC_MethodHook.MethodHookParam) {
-        val menuItem = param.args.getOrNull(0) as? android.view.MenuItem ?: return
+        val menuItem = param.args.getOrNull(0) as? AndroidMenuItem ?: return
         val clickedId = menuItem.itemId
         if (menuItems.snapshotFiltered(::aiMenuOwnerAllowed).none { it.id == clickedId }) return
 
-        val context = resolveContext(param.thisObject)
-        if (context == null) {
-            WeLogger.w(TAG, "failed to resolve Moments context, listener=${param.thisObject.javaClass.name}, item=$clickedId")
-            return
+        val resolved = resolveContext(param.thisObject, logMissingSnsInfo = false)
+        val context = resolved?.takeIf { it.snsInfo != null }
+            ?: createdItemContexts[menuItem]
+            ?: resolved
+        // 创建菜单和选择菜单可能经过多层监听。等本次点击分发结束，只使用一份上下文。
+        val alreadyQueued = pendingSelections.containsKey(clickedId)
+        val previous = pendingSelections[clickedId]
+        if (!alreadyQueued || previous == null || (previous.snsInfo == null && context?.snsInfo != null)) {
+            pendingSelections[clickedId] = context
         }
-
-        for (item in menuItems.snapshotFiltered(::aiMenuOwnerAllowed)) {
-            try {
-                if (item.id == clickedId) {
-                    item.onClick(context)
-                    // 仅当原方法返回 void 时才设置 result = null
-                    if (param.method is java.lang.reflect.Method) {
-                        val returnType = (param.method as java.lang.reflect.Method).returnType
-                        if (returnType == Void.TYPE) {
-                            param.result = null
-                        }
-                    }
-                    return
+        if (!alreadyQueued) {
+            mainHandler.post {
+                val selected = pendingSelections.remove(clickedId)
+                if (selected == null) {
+                    WeLogger.w(TAG, "failed to resolve Moments context, item=$clickedId")
+                    return@post
                 }
-            } catch (e: Throwable) {
-                WeLogger.e(TAG, "onSelect callback failed", e)
+                val item = menuItems.snapshotFiltered(::aiMenuOwnerAllowed).firstOrNull { it.id == clickedId }
+                    ?: return@post
+                runCatching { item.onClick(selected) }
+                    .onFailure { WeLogger.e(TAG, "onSelect callback failed", it) }
             }
         }
+        if ((param.method as? Method)?.returnType == Void.TYPE) param.result = null
     }
 
     private fun resolveContext(listener: Any, logMissingSnsInfo: Boolean = true): MomentsContext? {
