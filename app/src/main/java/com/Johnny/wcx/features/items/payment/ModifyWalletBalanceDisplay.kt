@@ -116,6 +116,24 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
     }
 
+    // 8.0.80 的钱包条目通过微信自己的点击分发器进入业务页。
+    private val methodWalletCellClick by dexMethod(allowFailure = true) {
+        searchPackages("com.tencent.mm.plugin.mall.ui")
+        matcher {
+            name = "onRealClick"
+            paramTypes("android.view.View")
+            usingStrings("lqtOnClickRedDotReq, redDotID: %s")
+        }
+    }
+
+    private val methodStartLqtDetail by dexMethod(allowFailure = true) {
+        matcher {
+            declaredClass = "com.tencent.kinda.framework.WxCrossServices"
+            name = "startLqtDetailUseCase"
+            paramTypes("android.content.Context", "com.tencent.kinda.gen.ITransmitKvData")
+        }
+    }
+
     private val methodOpenLqtDetail by dexMethod(allowFailure = true) {
         matcher {
             declaredClass = "com.tencent.kinda.framework.WxCrossServices"
@@ -143,19 +161,14 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     private var lqtRealtimeOffsetYuan by prefOption(KEY_LQT_REALTIME_OFFSET, "")
 
     override fun onEnable() {
-        if (!methodOpenLqtDetail.isPlaceholder) {
-            methodOpenLqtDetail.hookBefore { rememberWalletEntry(true) }
+        val lqtEntry = if (methodStartLqtDetail.isPlaceholder) methodOpenLqtDetail else methodStartLqtDetail
+        if (!lqtEntry.isPlaceholder) {
+            lqtEntry.hookBefore { rememberWalletEntry(true) }
         }
-        trackWalletEntryClicks()
+        if (!trackNativeWalletCellClicks()) trackWalletEntryClicks()
         Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java).hookBefore {
             val activity = thisObject as Activity
-            if (activity.javaClass.name != KINDA_PAGE) return@hookBefore
-            val entry = pendingWalletEntry.get() ?: return@hookBefore
-            if (!pendingWalletEntry.compareAndSet(entry, null) || SystemClock.uptimeMillis() > entry.deadline) {
-                return@hookBefore
-            }
-            synchronized(walletPages) { walletPages[activity] = entry.isLqt }
-            WeLogger.i(TAG, "钱包入口已关联 Kinda 页面，分流=${if (entry.isLqt) "零钱通" else "零钱"}")
+            if (activity.javaClass.name == KINDA_PAGE) bindWalletPage(activity)
         }
         methodSetFirstMoney.hookBefore {
             val raw = args[0] as? String ?: return@hookBefore
@@ -184,6 +197,42 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
 
     private fun rememberWalletEntry(isLqt: Boolean) {
         pendingWalletEntry.set(WalletEntry(isLqt, SystemClock.uptimeMillis() + WALLET_LAUNCH_TIMEOUT_MS))
+    }
+
+    private fun bindWalletPage(activity: Activity): Boolean? {
+        val entry = pendingWalletEntry.get() ?: return null
+        if (!pendingWalletEntry.compareAndSet(entry, null) || SystemClock.uptimeMillis() > entry.deadline) {
+            return null
+        }
+        synchronized(walletPages) { walletPages[activity] = entry.isLqt }
+        WeLogger.i(TAG, "钱包入口已关联 Kinda 页面，分流=${if (entry.isLqt) "零钱通" else "零钱"}")
+        return entry.isLqt
+    }
+
+    private fun trackNativeWalletCellClicks(): Boolean {
+        // 8.0.80 已核对 listener.d 为钱包数据，数据的 i 字段是条目 ID。
+        if (HostInfo.versionCode != 3220L || methodWalletCellClick.isPlaceholder) return false
+        val fields = runCatching {
+            val model = methodWalletCellClick.method.declaringClass.getDeclaredField("d").apply { isAccessible = true }
+            val key = model.type.getDeclaredField("i").apply { isAccessible = true }
+            model to key
+        }.getOrElse {
+            WeLogger.d(TAG, "原生钱包条目字段不可用: ${it.message}")
+            return false
+        }
+        val (modelField, keyField) = fields
+        methodWalletCellClick.hookBefore {
+            val listener = thisObject ?: return@hookBefore
+            val model = modelField.get(listener) ?: return@hookBefore
+            val isLqt = when (keyField.get(model)) {
+                "lqt_cell" -> true
+                "balance_cell" -> false
+                else -> return@hookBefore
+            }
+            rememberWalletEntry(isLqt)
+            WeLogger.i(TAG, "原生钱包入口点击: ${if (isLqt) "零钱通" else "零钱"}")
+        }
+        return true
     }
 
     private fun trackWalletEntryClicks() {
@@ -289,7 +338,9 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
         val simple = page?.substringAfterLast('.')?.substringBefore('$')
         val activity = findActivity(view?.context)
-        val pageEntry = activity?.let { synchronized(walletPages) { walletPages[it] } }
+        val pageEntry = activity?.takeIf { it.javaClass.name == KINDA_PAGE }?.let {
+            synchronized(walletPages) { walletPages[it] } ?: bindWalletPage(it)
+        }
         val isLqt = pageEntry ?: when {
             simple != null -> simple == "WeCoinRechargeView" ||
                 simple.contains("Lqt", ignoreCase = true) ||

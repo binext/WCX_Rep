@@ -1722,8 +1722,7 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
     /**
      * 在编辑器 (SnsUploadUI) 中打开一张链接卡片 (ContentObject type 3)。
      * 编辑器由 intent extras 驱动, 经 LinkWidget(b5) 渲染卡片并在保存时构造 y7(3)。
-     * 封面: 优先 [coverBytes] (最可靠); 否则退回 [coverUrl] (依赖微信 RAM 图缓存命中,
-     * 用户刚看过该卡片时通常已缓存)。
+     * 链接编辑页会先尝试 [coverUrl]。使用本地 [coverBytes] 时只传本地封面。
      */
     fun postLinkCardInUi(
         context: Context,
@@ -1741,7 +1740,6 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
             putExtra("Ksnsupload_link", url)
             if (!title.isNullOrBlank()) putExtra("Ksnsupload_title", title)
             if (!linkDesc.isNullOrBlank()) putExtra("ksnsupload_link_desc", linkDesc)
-            // 封面优先级与 b5 一致: imgbuf (字节) > imgPath (VFS 路径, w6.N 读取) > imgurl (RAM 缓存查表)。
             if (coverBytes != null) putExtra("Ksnsupload_imgbuf", coverBytes)
             if (!coverPath.isNullOrBlank()) putExtra("KsnsUpload_imgPath", coverPath)
             if (!coverUrl.isNullOrBlank()) putExtra("Ksnsupload_imgurl", coverUrl)
@@ -2929,8 +2927,7 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
      * 编辑器只接受 intent extra (不吃 ContentObject), 故按类型抽取字段传入:
      *  - 链接/音乐: Ksnsupload_type=1 + 链接/标题/封面; 音乐额外置 ksnsis_music=true。
      *  - 视频号短视频: Ksnsupload_type=17 + d5.f 序列化的 finderFeed XML。
-     * 封面以 Ksnsupload_imgurl (源封面 url) 提供 —— 长按转发前正在看该卡片, 其封面
-     * 位图大概率已在 local_cdn_img_cache (RAM) 中, 编辑器 commit 时可命中并缩放为封面。
+     * 文章优先使用本地原始缩略图，只有找不到本地封面时才用源封面 URL。
      * 无法走编辑器的卡片 (如 ek4 长视频) 返回 false。
      */
     fun openCardEditor(context: Context, content: MomentContent): Boolean {
@@ -2947,8 +2944,10 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
                 content.type == 3 -> {
                     val url = content.cardContentUrl?.takeIf { it.isNotBlank() } ?: return false
                     val coverBytes = resolveCardCoverBytes(content, preferThumb = true)
-                    postLinkCardInUi(context, url, content.cardTitle, coverUrl = content.cardCoverUrl, coverBytes = coverBytes, text = content.contentText)
-                    WeLogger.i(TAG, "openCardEditor link: type=${content.type}, coverBytes=${coverBytes?.size}, coverUrl=${!content.cardCoverUrl.isNullOrBlank()}")
+                    // 微信链接编辑页有 URL 时直接走 CDN 加载，即使同时传入原始缩略图也会跳过它。
+                    val coverUrl = content.cardCoverUrl.takeIf { coverBytes == null }
+                    postLinkCardInUi(context, url, content.cardTitle, coverUrl = coverUrl, coverBytes = coverBytes, text = content.contentText)
+                    WeLogger.i(TAG, "openCardEditor link: type=${content.type}, coverBytes=${coverBytes?.size}, coverUrl=${!coverUrl.isNullOrBlank()}")
                     true
                 }
 

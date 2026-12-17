@@ -8,7 +8,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
@@ -59,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -71,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Chat
+import com.composables.icons.materialsymbols.outlined.Close
 import com.composables.icons.materialsymbols.outlined.More_horiz
 import com.composables.icons.materialsymbols.outlined.Expand_less
 import com.composables.icons.materialsymbols.outlined.Expand_more
@@ -523,15 +527,30 @@ fun BaseContactSelector(
                         onValueChange = onSearchQueryChange,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { filtersExpanded = !filtersExpanded }) {
-                        Icon(
-                            imageVector = if (filtersExpanded) {
-                                MaterialSymbols.Outlined.Expand_less
-                            } else {
-                                MaterialSymbols.Outlined.Expand_more
-                            },
-                            contentDescription = if (filtersExpanded) "折叠筛选" else "展开筛选",
-                        )
+                    val colors = MaterialTheme.colorScheme
+                    val hasActiveFilter = selectedType != FilterType.ALL || selectedLabelName != null ||
+                        selectedAggregationId != null || selectedGroupingId != null
+                    Surface(
+                        onClick = { filtersExpanded = !filtersExpanded },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasActiveFilter) colors.primaryContainer else colors.surface,
+                        contentColor = if (hasActiveFilter) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        border = BorderStroke(1.dp, if (hasActiveFilter) colors.primaryContainer else colors.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 9.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("筛选", style = MaterialTheme.typography.labelMedium)
+                            Icon(
+                                imageVector = if (filtersExpanded) MaterialSymbols.Outlined.Expand_less
+                                    else MaterialSymbols.Outlined.Expand_more,
+                                contentDescription = if (filtersExpanded) "折叠" else "展开",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     Box {
                         IconButton(onClick = { actionsExpanded = true }) {
@@ -736,7 +755,10 @@ fun BaseContactSelector(
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = 3.dp, bottom = 2.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                )
 
                 if (displayedContacts.isEmpty()) {
                     Box(
@@ -770,14 +792,16 @@ fun BaseContactSelector(
                                     ) {
                                         Text(
                                             text = when (letter) {
-                                                SELECTED_SECTION_KEY -> "已选"
+                                                SELECTED_SECTION_KEY -> "已选 · ${contactsInGroup.size}"
                                                 NEWEST_SECTION_KEY -> "新-旧"
                                                 OLDEST_SECTION_KEY -> "旧-新"
                                                 else -> letter
                                             },
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (letter == SELECTED_SECTION_KEY) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -793,7 +817,7 @@ fun BaseContactSelector(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
                                             .then(if (selected) Modifier.background(
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f),
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f),
                                             ) else Modifier)
                                             .selectable(selected = selected, onClick = { onItemClick(contact) })
                                             .heightIn(min = 48.dp)
@@ -928,14 +952,14 @@ private fun ContactPickerDialog(
             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(
                     text = title,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 11.dp),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) { text() }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -952,16 +976,20 @@ private fun ContactPickerDialog(
 @Composable
 private fun ContactPickerSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainerHighest),
+        modifier = modifier.onFocusChanged { focused = it.isFocused }
+            .clip(shape).background(colors.surfaceContainerLow)
+            .border(1.dp, if (focused) colors.primary.copy(alpha = 0.7f) else colors.outlineVariant, shape),
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         singleLine = true,
         decorationBox = { input ->
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 11.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -970,9 +998,17 @@ private fun ContactPickerSearch(value: String, onValueChange: (String) -> Unit, 
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {
                         Text("搜索昵称或微信号", color = colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     input()
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(44.dp)) {
+                        Icon(MaterialSymbols.Outlined.Close, contentDescription = "清除搜索",
+                            modifier = Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                    }
+                } else {
+                    Spacer(Modifier.width(7.dp))
                 }
             }
         },
@@ -995,7 +1031,8 @@ private fun ContactPickerChip(
     ) {
         Surface(
             shape = shape,
-            color = if (selected) colors.primaryContainer else colors.surfaceContainerHighest,
+            color = if (selected) colors.primaryContainer else colors.surface,
+            border = BorderStroke(1.dp, if (selected) colors.primaryContainer else colors.outlineVariant),
             contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
         ) {
             Row(

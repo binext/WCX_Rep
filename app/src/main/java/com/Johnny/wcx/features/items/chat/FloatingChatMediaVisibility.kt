@@ -21,6 +21,8 @@ import java.util.WeakHashMap
 /** 两条悬浮栏随聊天媒体页的生命周期一起隐藏，聊天布局继续保留原占位。 */
 internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallbacks {
     private const val TAG = "FloatingChatMediaVisibility"
+    private const val IMAGE_GALLERY_PAGE = "com.tencent.mm.ui.chatting.gallery.ImageGalleryUI"
+    private const val GALLERY_PAGER_ID_8080 = 0x7f0a34b8
     private const val LAUNCH_TIMEOUT_MS = 1800L
 
     private val mediaPages = WeakHashMap<Activity, Unit>()
@@ -52,6 +54,7 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         if (installed) return
         HostInfo.application.registerActivityLifecycleCallbacks(this)
         installed = true
+        installGalleryLifecycle()
         runCatching {
             val startActivity = Activity::class.java.getDeclaredMethod(
                 "startActivityForResult", Intent::class.java, Int::class.javaPrimitiveType, Bundle::class.java,
@@ -73,6 +76,33 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         }.onSuccess {
             WeLogger.i(TAG, "已监听聊天栏所在窗口的页面启动")
         }.onFailure { WeLogger.w(TAG, "未能提前捕捉媒体打开，继续使用页面生命周期", it) }
+    }
+
+    private fun installGalleryLifecycle() {
+        runCatching {
+            // VAS 模式通过 Fragment 手动触发页面生命周期，系统 Activity 回调不会收到这条路径。
+            val page = HostInfo.application.classLoader.loadClass(IMAGE_GALLERY_PAGE)
+            val created = page.getDeclaredMethod("onCreate", Bundle::class.java)
+            val started = page.getDeclaredMethod("onStart")
+            val stopped = page.getDeclaredMethod("onStop")
+            val destroyed = page.getDeclaredMethod("onDestroy")
+            val entering = object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    enter(param.thisObject as Activity)
+                }
+            }
+            val leaving = object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    leave(param.thisObject as Activity)
+                }
+            }
+            XposedBridge.hookMethod(created, entering)
+            XposedBridge.hookMethod(started, entering)
+            XposedBridge.hookMethod(stopped, leaving)
+            XposedBridge.hookMethod(destroyed, leaving)
+        }.onSuccess {
+            WeLogger.i(TAG, "已监听聊天媒体页原生生命周期")
+        }.onFailure { WeLogger.w(TAG, "聊天媒体页原生生命周期不可用，使用窗口检测", it) }
     }
 
     fun watch(view: View): Boolean {
@@ -98,12 +128,13 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         val current = findInlineViewer(root, root.width * 8 / 10, root.height * 7 / 10)
         if (previous === current) return
         state.viewer = current?.let(::WeakReference)
+        refresh()
         if (current != null) {
-            WeLogger.i(TAG, "检测到聊天窗口内的全屏媒体容器: ${current.javaClass.name}")
+            val hiddenBars = bars.count { (view, suppressed) -> view.rootView === root && suppressed }
+            WeLogger.i(TAG, "检测到聊天窗口内的全屏媒体容器: ${current.javaClass.name}，已隐藏悬浮栏=$hiddenBars")
         } else {
             WeLogger.i(TAG, "聊天窗口内的全屏媒体容器已退出")
         }
-        refresh()
     }
 
     private fun findInlineViewer(view: View, minWidth: Int, minHeight: Int): View? {
@@ -127,6 +158,9 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
 
     private fun hasViewerId(view: View): Boolean {
         if (view.id == View.NO_ID) return false
+        if (HostInfo.versionCode == 3220L && view.id == GALLERY_PAGER_ID_8080 &&
+            view.javaClass.name == "com.tencent.mm.ui.mogic.WxViewPager"
+        ) return true
         return try {
             view.resources.getResourceEntryName(view.id) in viewerIds
         } catch (_: Resources.NotFoundException) {
@@ -145,6 +179,7 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
             if (view.visibility == View.VISIBLE) {
                 bars[view] = true
                 view.visibility = View.INVISIBLE
+                view.rootView.invalidate()
             }
         } else if (suppressed) {
             bars[view] = false
@@ -173,8 +208,9 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
             mainHandler.removeCallbacks(launchTimeout)
         }
         if (mediaPages.put(activity, Unit) == null) {
-            WeLogger.i(TAG, "媒体页面进入: $name，已跟踪悬浮栏=${bars.size}")
             refresh()
+            val hiddenBars = bars.count { (view, suppressed) -> view.isAttachedToWindow && suppressed }
+            WeLogger.i(TAG, "媒体页面进入: $name，已隐藏悬浮栏=$hiddenBars")
         }
     }
 
