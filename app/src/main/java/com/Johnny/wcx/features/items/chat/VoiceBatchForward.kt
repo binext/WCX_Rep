@@ -188,7 +188,6 @@ object VoiceBatchForward : ClickableFeature(), WeChatMessageContextMenuApi.IMenu
                         title = "第 1 步：选择源会话（从哪个聊天里取语音）",
                         contacts = contacts,
                         initialSelectedWxIds = emptySet(),
-                        fullScreen = true,
                         onDismiss = onDismiss,
                         onConfirm = { selectedWxIds ->
                             val source = selectedWxIds.firstOrNull()
@@ -223,7 +222,6 @@ object VoiceBatchForward : ClickableFeature(), WeChatMessageContextMenuApi.IMenu
                         title = "第 2 步：选择目标会话（${voices.size} 条语音）",
                         contacts = contacts,
                         initialSelectedWxIds = emptySet(),
-                        fullScreen = true,
                         onDismiss = onDismiss,
                         onConfirm = { selectedWxIds ->
                             if (selectedWxIds.isEmpty()) {
@@ -256,8 +254,6 @@ object VoiceBatchForward : ClickableFeature(), WeChatMessageContextMenuApi.IMenu
                         title = "选择转发目标（${voices.size} 条语音）",
                         contacts = contacts,
                         initialSelectedWxIds = emptySet(),
-                        // 目标多的时候小窗只能看到几个人，直接给整屏
-                        fullScreen = true,
                         onDismiss = onDismiss,
                         onConfirm = { selectedWxIds ->
                             if (selectedWxIds.isEmpty()) {

@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
@@ -32,6 +33,7 @@ import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
+import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.nul
 import com.Johnny.wcx.utils.reflection.BString
@@ -40,14 +42,16 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @Feature(name = "修改显示余额", categories = ["红包与支付"], description = "伪装钱包余额文字\n零钱与零钱通分开设置：各自支持固定文本或实时增减（发红包后自动变化）")
 object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
 
     private const val TAG = "ModifyWalletBalanceDisplay"
     private const val KINDA_PAGE = "com.tencent.mm.framework.app.UIPageFragmentActivity"
-    private const val LQT_LAUNCH_TIMEOUT_MS = 2_500L
+    private const val WALLET_MALL = "com.tencent.mm.plugin.mall.ui.MallIndexUI"
+    private const val WALLET_CELL = "com.tencent.mm.plugin.mall.ui.MallWalletSectionCellView"
+    private const val WALLET_LAUNCH_TIMEOUT_MS = 2_500L
 
     /** 零钱 */
     private const val KEY_BALANCE = "fake_wallet_balance"
@@ -140,18 +144,18 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
 
     override fun onEnable() {
         if (!methodOpenLqtDetail.isPlaceholder) {
-            methodOpenLqtDetail.hookBefore {
-                pendingLqtLaunch.set(SystemClock.uptimeMillis() + LQT_LAUNCH_TIMEOUT_MS)
+            methodOpenLqtDetail.hookBefore { rememberWalletEntry(true) }
+        }
+        trackWalletEntryClicks()
+        Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java).hookBefore {
+            val activity = thisObject as Activity
+            if (activity.javaClass.name != KINDA_PAGE) return@hookBefore
+            val entry = pendingWalletEntry.get() ?: return@hookBefore
+            if (!pendingWalletEntry.compareAndSet(entry, null) || SystemClock.uptimeMillis() > entry.deadline) {
+                return@hookBefore
             }
-            Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java).hookBefore {
-                val activity = thisObject as Activity
-                if (activity.javaClass.name != KINDA_PAGE) return@hookBefore
-                val deadline = pendingLqtLaunch.get()
-                if (deadline > SystemClock.uptimeMillis() && pendingLqtLaunch.compareAndSet(deadline, 0L)) {
-                    synchronized(lqtPages) { lqtPages[activity] = Unit }
-                    WeLogger.i(TAG, "零钱通入口已关联当前 Kinda 页面")
-                }
-            }
+            synchronized(walletPages) { walletPages[activity] = entry.isLqt }
+            WeLogger.i(TAG, "钱包入口已关联 Kinda 页面，分流=${if (entry.isLqt) "零钱通" else "零钱"}")
         }
         methodSetFirstMoney.hookBefore {
             val raw = args[0] as? String ?: return@hookBefore
@@ -172,9 +176,72 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
     }
 
-    private val pendingLqtLaunch = AtomicLong()
-    private val lqtPages = WeakHashMap<Activity, Unit>()
+    private data class WalletEntry(val isLqt: Boolean, val deadline: Long)
+    private val pendingWalletEntry = AtomicReference<WalletEntry>()
+    private val walletPages = WeakHashMap<Activity, Boolean>()
+    private val walletCells = WeakHashMap<View, Boolean>()
     private val loggedMoneyCallers = ConcurrentHashMap.newKeySet<String>()
+
+    private fun rememberWalletEntry(isLqt: Boolean) {
+        pendingWalletEntry.set(WalletEntry(isLqt, SystemClock.uptimeMillis() + WALLET_LAUNCH_TIMEOUT_MS))
+    }
+
+    private fun trackWalletEntryClicks() {
+        runCatching {
+            val cells = HostInfo.application.classLoader.loadClass(WALLET_CELL)
+            cells.declaredMethods.filter { method ->
+                val types = method.parameterTypes
+                method.returnType == Void.TYPE && types.size == 7 &&
+                    types[1].name == "org.json.JSONObject" && types[2] == Boolean::class.javaPrimitiveType &&
+                    types[3] == String::class.java && types[4] == Boolean::class.javaPrimitiveType
+            }.forEach { method ->
+                method.hookBefore {
+                    val view = thisObject as? View ?: return@hookBefore
+                    val model = args.firstOrNull()
+                    val key = model?.let {
+                        runCatching {
+                            it.javaClass.getDeclaredField("i").apply { isAccessible = true }.get(it) as? String
+                        }.getOrNull()
+                    }
+                    when (key) {
+                        "lqt_cell" -> walletCells[view] = true
+                        "balance_cell" -> walletCells[view] = false
+                        else -> walletCells.remove(view)
+                    }
+                }
+            }
+        }.onFailure { WeLogger.d(TAG, "钱包入口绑定不可用，继续使用可见标签: ${it.message}") }
+        View::class.java.getDeclaredMethod("performClick").hookBefore {
+            val view = thisObject as View
+            val activity = findActivity(view.context) ?: return@hookBefore
+            if (!activity.javaClass.name.startsWith(WALLET_MALL)) return@hookBefore
+            var current: View? = view
+            repeat(5) {
+                val node = current ?: return@hookBefore
+                val entry = walletCells[node] ?: walletLabelIn(node, depth = 2)
+                if (entry != null) {
+                    rememberWalletEntry(entry)
+                    WeLogger.i(TAG, "钱包入口点击: ${if (entry) "零钱通" else "零钱"}")
+                    return@hookBefore
+                }
+                current = node.parent as? View
+            }
+        }
+    }
+
+    private fun walletLabelIn(view: View, depth: Int): Boolean? {
+        if (view.visibility != View.VISIBLE) return null
+        balanceLabel((view as? TextView)?.text)?.let { return it }
+        balanceLabel(view.contentDescription)?.let { return it }
+        if (depth == 0 || view !is ViewGroup) return null
+        var result: Boolean? = null
+        for (index in 0 until view.childCount) {
+            val found = walletLabelIn(view.getChildAt(index), depth - 1) ?: continue
+            if (result != null && result != found) return null
+            result = found
+        }
+        return result
+    }
 
     private tailrec fun findActivity(context: Context?): Activity? = when (context) {
         is Activity -> context
@@ -193,7 +260,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
 
     private fun nearbyBalanceLabel(view: View?): Boolean? {
         balanceLabel(view?.contentDescription)?.let { return it }
-        val group = view?.parent as? android.view.ViewGroup ?: return null
+        val group = view?.parent as? ViewGroup ?: return null
         var found: Boolean? = null
         for (index in 0 until group.childCount) {
             val sibling = group.getChildAt(index)
@@ -222,8 +289,8 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
         val simple = page?.substringAfterLast('.')?.substringBefore('$')
         val activity = findActivity(view?.context)
-        val isLqt = when {
-            activity != null && synchronized(lqtPages) { lqtPages.containsKey(activity) } -> true
+        val pageEntry = activity?.let { synchronized(walletPages) { walletPages[it] } }
+        val isLqt = pageEntry ?: when {
             simple != null -> simple == "WeCoinRechargeView" ||
                 simple.contains("Lqt", ignoreCase = true) ||
                 simple.contains("Lingqiantong", ignoreCase = true)

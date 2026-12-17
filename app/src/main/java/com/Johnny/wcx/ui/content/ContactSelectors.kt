@@ -8,9 +8,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,10 +22,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,12 +38,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,16 +59,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Chat
-import com.composables.icons.materialsymbols.outlined.Compare_arrows
-import com.composables.icons.materialsymbols.outlined.Deselect
+import com.composables.icons.materialsymbols.outlined.More_horiz
 import com.composables.icons.materialsymbols.outlined.Expand_less
 import com.composables.icons.materialsymbols.outlined.Expand_more
 import com.composables.icons.materialsymbols.outlined.Folder
@@ -70,7 +80,6 @@ import com.composables.icons.materialsymbols.outlined.Label
 import com.composables.icons.materialsymbols.outlined.Person
 import com.composables.icons.materialsymbols.outlined.Schedule
 import com.composables.icons.materialsymbols.outlined.Search
-import com.composables.icons.materialsymbols.outlined.Select_all
 import com.composables.icons.materialsymbols.outlined.Sort_by_alpha
 import com.composables.icons.materialsymbols.outlined.Swap_vert
 import com.composables.icons.materialsymbols.outlined.Tag
@@ -304,6 +313,7 @@ fun BaseContactSelector(
     // 默认折叠：筛选胶囊/标签/排序/批量操作默认收起，只留搜索框与箭头，
     // 列表能多吃下十几行（用户反馈：小窗里只能看到几个人）。
     var filtersExpanded by remember { mutableStateOf(false) }
+    var actionsExpanded by remember { mutableStateOf(false) }
 
     var sortMode by remember { mutableStateOf(SortMode.ALPHABETICAL) }
     var sortReversed by remember { mutableStateOf(false) }
@@ -497,33 +507,21 @@ fun BaseContactSelector(
         mapping
     }
 
-    AlertDialogContent(
-        modifier = modifier
-            .fillMaxWidth()
-            .fillMaxHeight(),
-        fillHeight = fullScreen,
-        title = { Text(title) },
+    ContactPickerDialog(
+        modifier = modifier,
+        fullScreen = fullScreen,
+        title = title,
         text = {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    OutlinedTextField(
+                    ContactPickerSearch(
                         value = searchQuery,
                         onValueChange = onSearchQueryChange,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("搜索昵称或微信号") },
-                        leadingIcon = {
-                            Icon(
-                                MaterialSymbols.Outlined.Search,
-                                contentDescription = "搜索联系人",
-                            )
-                        },
-                        singleLine = true
                     )
                     IconButton(onClick = { filtersExpanded = !filtersExpanded }) {
                         Icon(
@@ -534,6 +532,59 @@ fun BaseContactSelector(
                             },
                             contentDescription = if (filtersExpanded) "折叠筛选" else "展开筛选",
                         )
+                    }
+                    Box {
+                        IconButton(onClick = { actionsExpanded = true }) {
+                            if (isSortLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(MaterialSymbols.Outlined.More_horiz, contentDescription = "排序与批量操作")
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = actionsExpanded,
+                            onDismissRequest = { actionsExpanded = false },
+                        ) {
+                            SortMode.entries.forEach { mode ->
+                                val isCurrent = sortMode == mode
+                                DropdownMenuItem(
+                                    text = { Text("排序 · ${mode.displayNameRes(sortReversed)}${if (isCurrent) "（当前）" else ""}") },
+                                    onClick = {
+                                        actionsExpanded = false
+                                        switchSortMode(mode)
+                                    },
+                                    enabled = !isSortLoading,
+                                    leadingIcon = { Icon(mode.icon, contentDescription = null) },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("切换排序方向") },
+                                enabled = !isSortLoading,
+                                onClick = {
+                                    sortReversed = !sortReversed
+                                    actionsExpanded = false
+                                },
+                                leadingIcon = { Icon(MaterialSymbols.Outlined.Swap_vert, contentDescription = null) },
+                            )
+                            if (onSelectAll != null || onDeselectAll != null || onInvertSelection != null) {
+                                HorizontalDivider()
+                                listOf(
+                                    "全选当前结果" to onSelectAll,
+                                    "清除当前结果的选择" to onDeselectAll,
+                                    "反选当前结果" to onInvertSelection,
+                                ).forEach { (label, action) ->
+                                    if (action != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                actionsExpanded = false
+                                                action(displayedContacts)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -554,7 +605,7 @@ fun BaseContactSelector(
                                     val isSelected = selectedType == type
                                     val count = typeCounts[type] ?: 0
                                     val displayName = type.displayNameRes
-                                    FilterChip(
+                                    ContactPickerChip(
                                         selected = isSelected,
                                         onClick = { selectedType = type },
                                         label = {
@@ -590,7 +641,7 @@ fun BaseContactSelector(
                                 item {
                                     val modeIndex = availableFilterModes.indexOf(filterMode).coerceAtLeast(0)
                                     val hasMoreModes = availableFilterModes.size > 1
-                                    FilterChip(
+                                    ContactPickerChip(
                                         selected = true,
                                         onClick = {
                                             if (!hasMoreModes) {
@@ -620,7 +671,7 @@ fun BaseContactSelector(
                                 if (filterMode == ContactFilterMode.LABELS) {
                                     item {
                                         val isSelected = selectedLabelName == null
-                                        FilterChip(
+                                        ContactPickerChip(
                                             selected = isSelected,
                                             onClick = { selectedLabelName = null },
                                             label = { Text("全部") }
@@ -630,11 +681,11 @@ fun BaseContactSelector(
                                     items(availableLabels) { label ->
                                         val isSelected = selectedLabelName == label.labelName
                                         val labelCount = labelCounts[label.labelName] ?: 0
-                                        FilterChip(
+                                        ContactPickerChip(
                                             selected = isSelected,
                                             onClick = { selectedLabelName = if (isSelected) null else label.labelName },
                                             label = {
-                                                Text("%1\$s (".format(label.labelName, labelCount))
+                                                Text("${label.labelName} ($labelCount)")
                                             }
                                         )
                                     }
@@ -650,7 +701,7 @@ fun BaseContactSelector(
                                         } else {
                                             selectedGroupingId == null
                                         }
-                                        FilterChip(
+                                        ContactPickerChip(
                                             selected = isSelected,
                                             onClick = {
                                                 if (filterMode == ContactFilterMode.AGGREGATION) {
@@ -666,7 +717,7 @@ fun BaseContactSelector(
                                         val selectedId = if (filterMode == ContactFilterMode.AGGREGATION) selectedAggregationId else selectedGroupingId
                                         val isSelected = selectedId == option.id
                                         val count = filteredContacts.count { it.wxId in option.wxIds }
-                                        FilterChip(
+                                        ContactPickerChip(
                                             selected = isSelected,
                                             onClick = {
                                                 if (filterMode == ContactFilterMode.AGGREGATION) {
@@ -675,110 +726,13 @@ fun BaseContactSelector(
                                                     selectedGroupingId = if (isSelected) null else option.id
                                                 }
                                             },
-                                            label = { Text("%1\$s (".format(option.name, count)) },
+                                            label = { Text("${option.name} ($count)") },
                                         )
                                     }
                                 }
                             }
                         }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SortMode.entries.forEach { mode ->
-                                val displayName = mode.displayNameRes(sortReversed)
-                                FilterChip(
-                                    selected = sortMode == mode,
-                                    enabled = !isSortLoading,
-                                    onClick = { switchSortMode(mode) },
-                                    label = { Text(displayName) },
-                                    leadingIcon = {
-                                        if (isSortLoading && mode == SortMode.LAST_MESSAGE_TIME) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = mode.icon,
-                                                contentDescription = displayName,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                )
-                            }
-
-                            FilterChip(
-                                selected = sortReversed,
-                                enabled = !isSortLoading,
-                                onClick = { sortReversed = !sortReversed },
-                                label = {
-                                    Icon(
-                                        imageVector = MaterialSymbols.Outlined.Swap_vert,
-                                        contentDescription = "切换排序方向",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            )
-                        }
-
-                        if (onSelectAll != null || onDeselectAll != null || onInvertSelection != null) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                onSelectAll?.let {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { it(displayedContacts) },
-                                        label = { Text("全选") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = MaterialSymbols.Outlined.Select_all,
-                                                contentDescription = "全选",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    )
-                                }
-                                onDeselectAll?.let {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { it(displayedContacts) },
-                                        label = { Text("全不选") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = MaterialSymbols.Outlined.Deselect,
-                                                contentDescription = "全不选",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    )
-                                }
-                                onInvertSelection?.let {
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { it(displayedContacts) },
-                                        label = { Text("反选") },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = MaterialSymbols.Outlined.Compare_arrows,
-                                                contentDescription = "反选",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -812,7 +766,7 @@ fun BaseContactSelector(
                                 stickyHeader(key = "header_$letter") {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                        color = MaterialTheme.colorScheme.surface
                                     ) {
                                         Text(
                                             text = when (letter) {
@@ -821,8 +775,8 @@ fun BaseContactSelector(
                                                 OLDEST_SECTION_KEY -> "旧-新"
                                                 else -> letter
                                             },
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -832,18 +786,23 @@ fun BaseContactSelector(
                                     items = contactsInGroup,
                                     key = { it.wxId }
                                 ) { contact ->
+                                    val selected = isSelected(contact)
                                     Row(
                                         modifier = Modifier
                                             .animateItem()
                                             .fillMaxWidth()
-                                            .clickable { onItemClick(contact) }
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .then(if (selected) Modifier.background(
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f),
+                                            ) else Modifier)
+                                            .selectable(selected = selected, onClick = { onItemClick(contact) })
                                             .heightIn(min = 48.dp)
-                                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                                            .padding(vertical = 3.dp, horizontal = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (leadingControl != null) {
                                             leadingControl(contact)
-                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
                                         }
 
                                         AsyncImage(
@@ -851,21 +810,25 @@ fun BaseContactSelector(
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(RoundedCornerShape(6.dp)),
+                                                .size(30.dp)
+                                                .clip(RoundedCornerShape(7.dp)),
                                             imageLoader = GlobalImageLoader
                                         )
-                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = contact.displayName,
-                                                style = MaterialTheme.typography.bodyLarge
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
                                                 text = subtitleProvider?.invoke(contact) ?: contact.wxId,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
 
@@ -947,6 +910,107 @@ fun BaseContactSelector(
 }
 
 @Composable
+private fun ContactPickerDialog(
+    modifier: Modifier,
+    fullScreen: Boolean,
+    title: String,
+    text: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+    confirmButton: (@Composable () -> Unit)?,
+) {
+    BoxWithConstraints(modifier = modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+        val cardHeight = if (fullScreen) maxHeight else minOf(maxHeight * 0.76f, 560.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(cardHeight),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Text(
+                    text = title,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(Modifier.weight(1f).fillMaxWidth()) { text() }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    dismissButton()
+                    confirmButton?.invoke()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactPickerSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainerHighest),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        singleLine = true,
+        decorationBox = { input ->
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(MaterialSymbols.Outlined.Search, contentDescription = null, modifier = Modifier.size(17.dp),
+                    tint = colors.onSurfaceVariant)
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
+                        Text("搜索昵称或微信号", color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    }
+                    input()
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ContactPickerChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier.heightIn(min = 40.dp).clip(shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = shape,
+            color = if (selected) colors.primaryContainer else colors.surfaceContainerHighest,
+            contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        ) {
+            Row(
+                modifier = Modifier.heightIn(min = 28.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                leadingIcon?.invoke()
+                ProvideTextStyle(MaterialTheme.typography.labelMedium, label)
+            }
+        }
+    }
+}
+
+@Composable
 fun SingleContactSelector(
     title: String,
     contacts: List<IWeContact>,
@@ -1012,7 +1076,7 @@ fun ContactsSelector(
         onSearchQueryChange = { searchQuery = it },
         filteredContacts = filteredContacts,
         allContacts = contacts,
-        confirmButtonText = "确定 (".format(selectedWxIds.size),
+        confirmButtonText = "确定 (${selectedWxIds.size})",
         confirmButtonEnabled = true,
         onDismiss = onDismiss,
         onConfirm = { onConfirm(selectedWxIds) },

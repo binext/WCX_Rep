@@ -3,14 +3,19 @@ package com.Johnny.wcx.features.items.chat
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.content.res.Resources
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /** 两条悬浮栏随聊天媒体页的生命周期一起隐藏，聊天布局继续保留原占位。 */
@@ -20,6 +25,14 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
 
     private val mediaPages = WeakHashMap<Activity, Unit>()
     private val bars = WeakHashMap<View, Boolean>()
+    private val inlineMedia = WeakHashMap<View, InlineMedia>()
+    private val viewerBounds = Rect()
+    private val viewerIds = setOf("image_gallery", "image_gallery_view", "gallery_view_pager", "media_gallery_container")
+
+    private class InlineMedia {
+        var nextCheckAt = 0L
+        var viewer: WeakReference<View>? = null
+    }
     private val reportedPages = mutableSetOf<String>()
     private val reportedLaunchTargets = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -64,8 +77,61 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
 
     fun watch(view: View): Boolean {
         if (!bars.containsKey(view)) bars[view] = false
+        val root = view.rootView
+        if (!shouldHide && view.isAttachedToWindow) inspectInlineMedia(root)
         update(view, bars.getValue(view))
-        return shouldHide
+        return suppresses(view)
+    }
+
+    private fun suppresses(view: View): Boolean =
+        shouldHide || inlineMedia[view.rootView]?.viewer?.get()?.isShown == true
+
+    /** 同窗预览没有 Activity 跳转，只匹配覆盖聊天区域的明确媒体容器。 */
+    private fun inspectInlineMedia(root: View) {
+        if (root.width == 0 || root.height == 0) return
+        val state = inlineMedia.getOrPut(root, ::InlineMedia)
+        val now = SystemClock.uptimeMillis()
+        if (now < state.nextCheckAt) return
+        state.nextCheckAt = now + 240L
+
+        val previous = state.viewer?.get()
+        val current = findInlineViewer(root, root.width * 8 / 10, root.height * 7 / 10)
+        if (previous === current) return
+        state.viewer = current?.let(::WeakReference)
+        if (current != null) {
+            WeLogger.i(TAG, "检测到聊天窗口内的全屏媒体容器: ${current.javaClass.name}")
+        } else {
+            WeLogger.i(TAG, "聊天窗口内的全屏媒体容器已退出")
+        }
+        refresh()
+    }
+
+    private fun findInlineViewer(view: View, minWidth: Int, minHeight: Int): View? {
+        if (!view.isShown || view.alpha < 0.1f || view.width < minWidth || view.height < minHeight) return null
+        val name = view.javaClass.name
+        val knownViewer = name.startsWith("com.tencent.mm.ui.chatting.gallery.") ||
+            name.endsWith("ImageGalleryView") || name.endsWith("GalleryViewPager") ||
+            name.endsWith("MediaGalleryContainerView") || hasViewerId(view)
+        if (knownViewer && view.getGlobalVisibleRect(viewerBounds) &&
+            viewerBounds.width() >= minWidth && viewerBounds.height() >= minHeight
+        ) {
+            return view
+        }
+        if (view is ViewGroup) {
+            for (index in view.childCount - 1 downTo 0) {
+                findInlineViewer(view.getChildAt(index), minWidth, minHeight)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun hasViewerId(view: View): Boolean {
+        if (view.id == View.NO_ID) return false
+        return try {
+            view.resources.getResourceEntryName(view.id) in viewerIds
+        } catch (_: Resources.NotFoundException) {
+            false
+        }
     }
 
     fun forget(view: View) {
@@ -75,7 +141,7 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
     }
 
     private fun update(view: View, suppressed: Boolean) {
-        if (shouldHide) {
+        if (suppresses(view)) {
             if (view.visibility == View.VISIBLE) {
                 bars[view] = true
                 view.visibility = View.INVISIBLE
