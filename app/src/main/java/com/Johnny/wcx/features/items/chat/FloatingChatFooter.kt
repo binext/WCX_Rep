@@ -26,14 +26,17 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
 import com.tencent.mm.pluginsdk.ui.chat.ChattingScrollLayout
 import com.tencent.mm.ui.chatting.ChattingUI
@@ -82,6 +85,11 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
     private const val MIN_ELEVATION = 0
     private const val MAX_ELEVATION = 16
 
+    private const val STYLE_CUSTOM = 0
+    private const val STYLE_TG_LIGHT = 1
+    private const val STYLE_TG_DARK = 2
+
+    private var styleIndex by prefOption("floating_chat_footer_style", STYLE_CUSTOM)
     private var cornerRadiusDp by prefOption("floating_chat_footer_corner_radius", DEFAULT_CORNER_RADIUS)
     private var sideMarginDp by prefOption("floating_chat_footer_side_margin", DEFAULT_SIDE_MARGIN)
     private var bottomGapDp by prefOption("floating_chat_footer_bottom_gap", DEFAULT_BOTTOM_GAP)
@@ -99,7 +107,13 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         runCatching { ChatFooter::class.java.getMethod("getAppPanel") }.getOrNull()
     }
 
+    @Volatile
+    private var healthIssue: String? = null
+
+    override fun runtimeIssue(): String? = if (isEnabled) healthIssue else null
+
     override fun onEnable() {
+        healthIssue = null
         val reflekt = ChatFooter::class.reflekt()
 
         // Outline + elevation can be set immediately after construction (no LayoutParams needed).
@@ -108,7 +122,8 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         // 只有 (Context, AttributeSet) / (Context, AttributeSet, int)，会抛
         // "No constructor matching conditions" —— onEnable 直接失败，整个悬浮输入框就不生效。
         // 这里直接遍历所有构造器逐个挂（和聊天工具栏那次踩的是同一个坑）。
-        runCatching {
+        var hookedConstructors = 0
+        try {
             ChatFooter::class.java.declaredConstructors.forEach { ctor ->
                 runCatching {
                     XposedBridge.hookMethod(
@@ -119,9 +134,16 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                             }
                         },
                     )
+                }.onSuccess {
+                    hookedConstructors++
+                }.onFailure {
+                    WeLogger.w(TAG, "挂 ChatFooter 构造器失败", it)
                 }
             }
-        }.onFailure { com.Johnny.wcx.utils.WeLogger.w(TAG, "挂 ChatFooter 构造器失败", it) }
+        } catch (error: ReflectiveOperationException) {
+            WeLogger.w(TAG, "读取 ChatFooter 构造器失败", error)
+        }
+        if (hookedConstructors == 0) healthIssue = "未能挂载 ChatFooter 构造器"
 
         // Side margins must wait until onAttachedToWindow: LayoutParams is set by the parent
         // ViewGroup (ChattingScrollLayout) when it calls addView(), which happens after the
@@ -153,6 +175,8 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 (thisObject as? ChatFooter)?.let { unwatchBottomGap(it) }
             }
         }.onFailure { com.Johnny.wcx.utils.WeLogger.w(TAG, "挂 onDetachedFromWindow 失败", it) }
+
+        WeLogger.i(TAG, "悬浮输入框已挂载 ${hookedConstructors} 个构造器，背景样式=$styleIndex")
     }
 
     /**
@@ -326,6 +350,9 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         private val shadow = FloatingChatShadow(footer)
         private val nativeSurface = FloatingChatNativeSurface()
         private val fill = ColorDrawable()
+        private val presetFill = GradientDrawable()
+        private var appliedPreset = STYLE_CUSTOM
+        private var presetRadius = -1f
         private val glassFill = FooterGlassBackground()
         private data class InputSurface(val dark: Boolean, val voiceButton: Boolean, val background: StateListDrawable)
 
@@ -350,7 +377,8 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         fun apply(footer: ChatFooter, appPanel: View?, outlineBottom: Int?) {
             val useGlass = glassEnabled
             val transparency = surfaceTransparency
-            if (!useGlass && transparency == 0) {
+            val preset = if (useGlass) STYLE_CUSTOM else styleIndex.coerceIn(STYLE_CUSTOM, STYLE_TG_DARK)
+            if (!useGlass && preset == STYLE_CUSTOM && transparency == 0) {
                 restore(footer)
                 return
             }
@@ -371,8 +399,21 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 nativeSurface.updateBackground(footer, glassFill)
             } else {
                 glassFill.release()
-                if (fill.color != color) fill.color = color
-                nativeSurface.updateBackground(footer, fill)
+                if (preset == STYLE_CUSTOM) {
+                    if (fill.color != color) fill.color = color
+                    nativeSurface.updateBackground(footer, fill)
+                } else {
+                    if (preset != appliedPreset || radius != presetRadius) {
+                        val light = preset == STYLE_TG_LIGHT
+                        presetFill.cornerRadius = radius
+                        presetFill.setColor(if (light) 0xF7FFFFFF.toInt() else 0xE62B2B2B.toInt())
+                        presetFill.setStroke(density.roundToInt().coerceAtLeast(1),
+                            if (light) 0x1F000000 else 0x33FFFFFF)
+                        appliedPreset = preset
+                        presetRadius = radius
+                    }
+                    nativeSurface.updateBackground(footer, presetFill)
+                }
             }
             nativeSurface.clearForeground(footer)
             if (!isTranslucent) {
@@ -843,6 +884,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             var gapInput by remember { mutableFloatStateOf(bottomGapDp.toFloat()) }
             var elevInput by remember { mutableFloatStateOf(elevationDp.toFloat()) }
             var useGlassInput by remember { mutableStateOf(glassEnabled) }
+            var styleInput by remember { mutableIntStateOf(styleIndex.coerceIn(STYLE_CUSTOM, STYLE_TG_DARK)) }
             var transparentInput by remember {
                 mutableFloatStateOf(backgroundTransparency.coerceIn(0, 100).toFloat())
             }
@@ -863,6 +905,20 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                             secondEnabled = Build.VERSION.SDK_INT >= 31,
                             onSelect = { useGlassInput = it },
                         )
+                        if (!useGlassInput) {
+                            val styleName = when (styleInput) {
+                                STYLE_TG_LIGHT -> "Telegram 浅色"
+                                STYLE_TG_DARK -> "Telegram 深色"
+                                else -> "自定义透明度"
+                            }
+                            ListItem(
+                                modifier = Modifier.clickable {
+                                    styleInput = (styleInput + 1) % (STYLE_TG_DARK + 1)
+                                },
+                                headlineContent = { Text("背景样式 · $styleName") },
+                                supportingContent = { Text("点击切换背景预设") },
+                            )
+                        }
                         ListItem(
                             headlineContent = { Text("背景透明度 · ${transparencyInput.roundToInt()}%") },
                             supportingContent = {
@@ -873,6 +929,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                                     },
                                     valueRange = 0f..100f,
                                     steps = 99,
+                                    enabled = useGlassInput || styleInput == STYLE_CUSTOM,
                                 )
                             }
                         )
@@ -930,6 +987,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                         bottomGapDp = gapInput.roundToInt()
                         elevationDp = elevInput.roundToInt()
                         liquidGlass = useGlassInput
+                        styleIndex = styleInput
                         backgroundTransparency = transparentInput.roundToInt()
                         glassTransparency = glassTransparencyInput.roundToInt()
                         reapplyToLiveFooters()

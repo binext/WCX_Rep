@@ -265,7 +265,8 @@ object ImmersiveStatusBar : SwitchFeature() {
     private fun statusBarTop(view: View): Int? {
         val insets = view.rootWindowInsets ?: return null
         return if (Build.VERSION.SDK_INT >= 30) {
-            insets.getInsets(WindowInsets.Type.statusBars()).top
+            // 全屏图片过渡隐藏状态栏时，聊天布局仍保留原有占位。
+            insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
         } else {
             insets.systemWindowInsetTop
         }

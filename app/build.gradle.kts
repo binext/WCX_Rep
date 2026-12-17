@@ -50,7 +50,7 @@ android {
         // Local test APKs may be newer than the published branch history.
         val localVersionCode = providers.gradleProperty("wcxVersionCode").orNull?.toInt()
         versionCode = maxOf(1, commitCount, localVersionCode ?: 0)
-        versionName = "v350"
+        versionName = "v351"
 
         buildConfigField("String", "COMMIT_HASH", "\"${gitHash}\"")
         buildConfigField("String", "TAG", "\"WCX\"")
