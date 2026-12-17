@@ -178,7 +178,7 @@ internal class FloatingChatBackdrop(
 
     private fun colorize(blur: RenderEffect): RenderEffect = RenderEffect.createChainEffect(
         blur,
-        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.5f) })),
+        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.04f) })),
     )
 
     private var pieceIndex = 0
@@ -307,8 +307,8 @@ internal class FloatingChatBackdrop(
             shader.setFloatUniform("halfSize", width * 0.5f, height * 0.5f)
             shader.setFloatUniform("corner", radius)
             shader.setFloatUniform("padding", padding.toFloat())
-            shader.setFloatUniform("depth", 12f * density)
-            shader.setFloatUniform("strength", 24f * density)
+            shader.setFloatUniform("depth", 7f * density)
+            shader.setFloatUniform("strength", 10f * density)
             return RenderEffect.createChainEffect(
                 RenderEffect.createRuntimeShaderEffect(shader, "content"), input,
             )
@@ -339,7 +339,7 @@ internal class FloatingChatBackdrop(
                 float2 displacement = normalize(normal) * sign(centered) * bend * strength;
                 float2 lens = position - displacement;
                 float dispersion = clamp(centered.x * centered.y / (halfSize.x * halfSize.y), -1.0, 1.0);
-                float2 band = displacement * dispersion / 3.0;
+                float2 band = displacement * dispersion * 0.12;
                 half4 r = content.eval(lens + band * 3.0);
                 half4 o = content.eval(lens + band * 2.0);
                 half4 y = content.eval(lens + band);
@@ -408,14 +408,14 @@ internal class FloatingChatShadow(
     private var x = 0
     private var y = 0
 
-    fun update(shapes: List<Piece>, elevationDp: Int) {
+    fun update(shapes: List<Piece>, elevationDp: Int, softened: Boolean = false) {
         if (elevationDp <= 0 || shapes.isEmpty() || !host.isAttachedToWindow) {
             clear()
             return
         }
         val pixels = elevationDp * host.resources.displayMetrics.density
-        val newSpread = pixels * 0.60f
-        val newStrength = (elevationDp / 10f).coerceAtMost(1.6f)
+        val newSpread = pixels * if (softened) 0.45f else 0.60f
+        val newStrength = (elevationDp / 10f).coerceAtMost(1.6f) * if (softened) 0.62f else 1f
         if (pieces != shapes || spread != newSpread || strength != newStrength) {
             pieces = shapes.toList()
             spread = newSpread
@@ -467,6 +467,7 @@ internal class FloatingChatShadow(
     }
 
     override fun draw(canvas: Canvas) {
+        if (!host.isShown) return
         val save = canvas.save()
         canvas.translate(x.toFloat(), y.toFloat())
         canvas.clipOutPath(outline)
@@ -524,7 +525,7 @@ internal class FloatingChatGlassRim {
                 paint.shader = directionalLight?.shader(rect.width(), rect.height(), radius, density)
             } else {
                 paint.strokeWidth = density
-                paint.alpha = 128
+                paint.alpha = 88
             }
             canvas.drawRoundRect(0f, 0f, rect.width(), rect.height(), radius, radius, paint)
         } finally {
@@ -551,11 +552,11 @@ internal class FloatingChatGlassRim {
                     float2 normal = normalize(n) * sign(p);
                     float distance = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - corner;
                     float falloff = 1.0 - smoothstep(0.0, rimWidth, max(0.0, -distance));
-                    float facing = dot(normal, float2(-0.6, -0.8));
+                    float facing = dot(normal, float2(-0.25, -0.97));
                     float light = pow(max(facing, 0.0), 1.4);
                     float shade = pow(max(-facing, 0.0), 1.4);
-                    float white = falloff * (0.05 + 0.84 * light);
-                    float shadow = falloff * 0.24 * shade;
+                    float white = falloff * (0.10 + 0.57 * light);
+                    float shadow = falloff * 0.13 * shade;
                     return half4(half3(white), white + shadow);
                 }
             """.trimIndent())
@@ -564,7 +565,7 @@ internal class FloatingChatGlassRim {
         fun shader(width: Float, height: Float, radius: Float, density: Float): Shader {
             shader.setFloatUniform("halfSize", width * 0.5f, height * 0.5f)
             shader.setFloatUniform("radius", radius)
-            shader.setFloatUniform("rimWidth", 1.8f * density)
+            shader.setFloatUniform("rimWidth", 1.35f * density)
             return shader
         }
     }

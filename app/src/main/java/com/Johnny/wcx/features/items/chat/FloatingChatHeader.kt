@@ -476,7 +476,9 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             val listener = ViewTreeObserver.OnPreDrawListener {
                 if (host.background !== this || !host.isAttachedToWindow || !source.isAttachedToWindow) {
                     stopSampling()
-                } else if (host.isShown && backdrop.needsUpdate()) {
+                } else if (!FloatingChatMediaVisibility.watch(host) && host.isShown &&
+                    (controlsChanged() || backdrop.needsUpdate())
+                ) {
                     host.invalidate()
                 }
                 true
@@ -564,6 +566,78 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         private val leftSegment = RectF()
         private val rightSegment = RectF()
         private val glassRim = FloatingChatGlassRim()
+        private val controlIcons = ArrayList<View>(6)
+        private val controlTitles = ArrayList<TextView>(3)
+        private var backControl: View? = null
+        private var moreControl: View? = null
+        private var backPressed = false
+        private var morePressed = false
+        private val controlLight = controlFill(0xA8FFFFFF.toInt(), 0x16000000)
+        private val controlDark = controlFill(0x40FFFFFF, 0x1E000000)
+        private val controlLightPressed = controlFill(0x2A000000, 0x0E000000)
+        private val controlDarkPressed = controlFill(0x29FFFFFF, 0x10FFFFFF)
+
+        private fun controlFill(top: Int, bottom: Int) =
+            GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
+
+        private fun touchTarget(icon: View): View {
+            var current = icon
+            while (!current.isClickable && current.parent is View && current.parent !== host) {
+                current = current.parent as View
+            }
+            return current
+        }
+
+        private fun controlsChanged(): Boolean {
+            val leftPressed = backControl?.isPressed == true
+            val rightPressed = moreControl?.isPressed == true
+            val changed = leftPressed != backPressed || rightPressed != morePressed
+            backPressed = leftPressed
+            morePressed = rightPressed
+            return changed
+        }
+
+        private fun drawControl(canvas: Canvas, icon: View, pressed: Boolean, dark: Boolean, density: Float) {
+            val half = minOf(17f * density, bounds.height() * 0.4f, bounds.width() * 0.25f)
+            if (half <= 0f) return
+            val x = centerXInHost(icon).coerceIn(bounds.left + half, bounds.right - half)
+            val y = (offsetInHost(icon, false) + icon.height / 2f)
+                .coerceIn(bounds.top + half, bounds.bottom - half)
+            val surface = when {
+                dark && pressed -> controlDarkPressed
+                dark -> controlDark
+                pressed -> controlLightPressed
+                else -> controlLight
+            }
+            surface.cornerRadius = half
+            surface.setBounds((x - half).roundToInt(), (y - half).roundToInt(),
+                (x + half).roundToInt(), (y + half).roundToInt())
+            surface.draw(canvas)
+        }
+
+        private fun drawControlSurfaces(canvas: Canvas, dark: Boolean, density: Float) {
+            val group = host as? ViewGroup ?: return
+            controlIcons.clear()
+            controlTitles.clear()
+            for (index in 0 until group.childCount) collect(group.getChildAt(index), controlIcons, controlTitles, 0)
+            val leftLimit = bounds.left + bounds.width() * 0.26f
+            val rightLimit = bounds.right - bounds.width() * 0.26f
+            val leftIcon = controlIcons.filter { centerXInHost(it) < leftLimit }.minByOrNull(::centerXInHost)
+            val rightIcon = controlIcons.filter { centerXInHost(it) > rightLimit }.maxByOrNull(::centerXInHost)
+            backControl = leftIcon?.let(::touchTarget)
+            moreControl = rightIcon?.let(::touchTarget)
+            controlsChanged()
+            val checkpoint = canvas.save()
+            val radius = minOf(cornerRadiusDp * density, bounds.width() / 2f, bounds.height() / 2f)
+            controlClip.rewind()
+            controlClip.addRoundRect(rect, radius, radius, android.graphics.Path.Direction.CW)
+            canvas.clipPath(controlClip)
+            leftIcon?.let { drawControl(canvas, it, backPressed, dark, density) }
+            rightIcon?.let { drawControl(canvas, it, morePressed, dark, density) }
+            canvas.restoreToCount(checkpoint)
+        }
+
+        private val controlClip = android.graphics.Path()
         private val shadow = FloatingChatShadow(host) { host.background === this }
         private val shadowPieces = ArrayList<FloatingChatShadow.Piece>(3)
 
@@ -583,7 +657,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             try {
                 drawCard(canvas)
             } finally {
-                shadow.update(shadowPieces, elevationDp)
+                shadow.update(shadowPieces, elevationDp, softened = liquidGlass)
             }
         }
 
@@ -601,6 +675,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                 rect.set(bounds)
                 val radius = (cornerRadiusDp * density).coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
                 drawSurface(canvas, radius, fill, if (dark) stroke else Color.TRANSPARENT)
+                if (liquidGlass) drawControlSurfaces(canvas, dark, density)
                 return
             }
 
@@ -777,6 +852,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     override fun onEnable() {
+        FloatingChatMediaVisibility.install()
         cacheAnimationGroupFields()
         methodTipsExpandAnimationUpdate.hookAfter {
             val group = animationGroup(thisObject!!) ?: return@hookAfter
@@ -1021,6 +1097,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     private fun applyHeaderStyle(header: View, source: View? = null) {
+        FloatingChatMediaVisibility.watch(header)
         val current = headerBackgrounds[header]
         val backdrop = if (current != null && header.background === current) {
             current
@@ -1424,6 +1501,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     private fun restoreHeaderBackground(header: View) {
+        FloatingChatMediaVisibility.forget(header)
         headerBackgrounds.remove(header)?.restore()
     }
 
