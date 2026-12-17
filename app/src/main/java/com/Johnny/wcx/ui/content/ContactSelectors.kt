@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -61,13 +62,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -516,6 +523,7 @@ fun BaseContactSelector(
         fullScreen = fullScreen,
         title = title,
         text = {
+            val colors = MaterialTheme.colorScheme
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -527,12 +535,13 @@ fun BaseContactSelector(
                         onValueChange = onSearchQueryChange,
                         modifier = Modifier.weight(1f),
                     )
-                    val colors = MaterialTheme.colorScheme
                     val hasActiveFilter = selectedType != FilterType.ALL || selectedLabelName != null ||
                         selectedAggregationId != null || selectedGroupingId != null
                     Surface(
                         onClick = { filtersExpanded = !filtersExpanded },
-                        modifier = Modifier.heightIn(min = 44.dp),
+                        modifier = Modifier.heightIn(min = 44.dp).semantics {
+                            if (hasActiveFilter) stateDescription = "已应用筛选"
+                        },
                         shape = RoundedCornerShape(12.dp),
                         color = if (hasActiveFilter) colors.primaryContainer else colors.surface,
                         contentColor = if (hasActiveFilter) colors.onPrimaryContainer else colors.onSurfaceVariant,
@@ -544,12 +553,20 @@ fun BaseContactSelector(
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text("筛选", style = MaterialTheme.typography.labelMedium)
-                            Icon(
-                                imageVector = if (filtersExpanded) MaterialSymbols.Outlined.Expand_less
-                                    else MaterialSymbols.Outlined.Expand_more,
-                                contentDescription = if (filtersExpanded) "折叠" else "展开",
-                                modifier = Modifier.size(16.dp),
-                            )
+                            Box(Modifier.size(16.dp)) {
+                                Icon(
+                                    imageVector = if (filtersExpanded) MaterialSymbols.Outlined.Expand_less
+                                        else MaterialSymbols.Outlined.Expand_more,
+                                    contentDescription = if (filtersExpanded) "折叠" else "展开",
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (hasActiveFilter) {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).size(4.dp)
+                                            .background(colors.onPrimaryContainer, CircleShape),
+                                    )
+                                }
+                            }
                         }
                     }
                     Box {
@@ -811,14 +828,21 @@ fun BaseContactSelector(
                                     key = { it.wxId }
                                 ) { contact ->
                                     val selected = isSelected(contact)
+                                    val selectedBackground = colors.primaryContainer.copy(alpha = 0.40f)
                                     Row(
                                         modifier = Modifier
                                             .animateItem()
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .then(if (selected) Modifier.background(
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f),
-                                            ) else Modifier)
+                                            .then(if (selected) Modifier.drawBehind {
+                                                val inset = 0.5.dp.toPx()
+                                                drawRoundRect(
+                                                    color = selectedBackground,
+                                                    topLeft = Offset(0f, inset),
+                                                    size = Size(size.width, size.height - 2 * inset),
+                                                    cornerRadius = CornerRadius(10.dp.toPx()),
+                                                )
+                                            } else Modifier)
                                             .selectable(selected = selected, onClick = { onItemClick(contact) })
                                             .heightIn(min = 48.dp)
                                             .padding(vertical = 3.dp, horizontal = 8.dp),
@@ -844,6 +868,7 @@ fun BaseContactSelector(
                                             Text(
                                                 text = contact.displayName,
                                                 style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
