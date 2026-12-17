@@ -1,5 +1,12 @@
 package com.Johnny.wcx.features.items.payment
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
@@ -31,10 +38,16 @@ import com.Johnny.wcx.utils.reflection.BString
 import com.Johnny.wcx.utils.reflection.bool
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 @Feature(name = "修改显示余额", categories = ["红包与支付"], description = "伪装钱包余额文字\n零钱与零钱通分开设置：各自支持固定文本或实时增减（发红包后自动变化）")
 object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
+
+    private const val TAG = "ModifyWalletBalanceDisplay"
+    private const val KINDA_PAGE = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+    private const val LQT_LAUNCH_TIMEOUT_MS = 2_500L
 
     /** 零钱 */
     private const val KEY_BALANCE = "fake_wallet_balance"
@@ -99,6 +112,14 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
     }
 
+    private val methodOpenLqtDetail by dexMethod(allowFailure = true) {
+        matcher {
+            declaredClass = "com.tencent.kinda.framework.WxCrossServices"
+            name = "startLqtDetailUseCaseWithBalanceInMMProcess"
+            paramTypes("android.content.Context", "long")
+        }
+    }
+
     /** 零钱固定伪装文本（实时模式关闭时生效）。 */
     private var balance by prefOption(KEY_BALANCE, nul<String>())
 
@@ -118,6 +139,20 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     private var lqtRealtimeOffsetYuan by prefOption(KEY_LQT_REALTIME_OFFSET, "")
 
     override fun onEnable() {
+        if (!methodOpenLqtDetail.isPlaceholder) {
+            methodOpenLqtDetail.hookBefore {
+                pendingLqtLaunch.set(SystemClock.uptimeMillis() + LQT_LAUNCH_TIMEOUT_MS)
+            }
+            Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java).hookBefore {
+                val activity = thisObject as Activity
+                if (activity.javaClass.name != KINDA_PAGE) return@hookBefore
+                val deadline = pendingLqtLaunch.get()
+                if (deadline > SystemClock.uptimeMillis() && pendingLqtLaunch.compareAndSet(deadline, 0L)) {
+                    synchronized(lqtPages) { lqtPages[activity] = Unit }
+                    WeLogger.i(TAG, "零钱通入口已关联当前 Kinda 页面")
+                }
+            }
+        }
         methodSetFirstMoney.hookBefore {
             val raw = args[0] as? String ?: return@hookBefore
             args[0] = applyConfig(raw, isLqt = false)
@@ -132,14 +167,46 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
             if (entry.isPlaceholder) continue
             entry.hookBefore {
                 val raw = args[0] as? String ?: return@hookBefore
-                args[0] = applyConfig(raw, isLqt = isLqtRefresh())
+                args[0] = applyConfig(raw, isLqt = isLqtRefresh(thisObject as? View))
             }
         }
     }
 
+    private val pendingLqtLaunch = AtomicLong()
+    private val lqtPages = WeakHashMap<Activity, Unit>()
     private val loggedMoneyCallers = ConcurrentHashMap.newKeySet<String>()
 
-    private fun isLqtRefresh(): Boolean {
+    private tailrec fun findActivity(context: Context?): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> findActivity(context.baseContext)
+        else -> null
+    }
+
+    private fun balanceLabel(text: CharSequence?): Boolean? {
+        val label = text?.toString()?.filterNot(Char::isWhitespace) ?: return null
+        return when (label) {
+            "零钱通", "零钱通余额", "零钱通总额" -> true
+            "零钱", "零钱余额", "钱包余额" -> false
+            else -> null
+        }
+    }
+
+    private fun nearbyBalanceLabel(view: View?): Boolean? {
+        balanceLabel(view?.contentDescription)?.let { return it }
+        val group = view?.parent as? android.view.ViewGroup ?: return null
+        var found: Boolean? = null
+        for (index in 0 until group.childCount) {
+            val sibling = group.getChildAt(index)
+            if (sibling === view || sibling.visibility != View.VISIBLE) continue
+            val role = balanceLabel((sibling as? TextView)?.text) ?: balanceLabel(sibling.contentDescription)
+            if (role == null) continue
+            if (found != null && found != role) return null
+            found = role
+        }
+        return found
+    }
+
+    private fun isLqtRefresh(view: View?): Boolean {
         val callers = Thread.currentThread().stackTrace.map { it.className }
         // 先按明确页面归类，Kinda 本身是公共渲染层。
         val page = callers.firstOrNull { name ->
@@ -154,14 +221,18 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                 )
         }
         val simple = page?.substringAfterLast('.')?.substringBefore('$')
-        val isLqt = simple != null && (
-            simple == "WeCoinRechargeView" ||
+        val activity = findActivity(view?.context)
+        val isLqt = when {
+            activity != null && synchronized(lqtPages) { lqtPages.containsKey(activity) } -> true
+            simple != null -> simple == "WeCoinRechargeView" ||
                 simple.contains("Lqt", ignoreCase = true) ||
                 simple.contains("Lingqiantong", ignoreCase = true)
-            )
+            else -> balanceLabel(activity?.title) ?: nearbyBalanceLabel(view) ?: false
+        }
         val source = page ?: callers.firstOrNull { it.contains("Kinda") || it.contains("WeCoin") }
-        if (source != null && loggedMoneyCallers.add(source)) {
-            WeLogger.i("ModifyWalletBalanceDisplay", "余额刷新来源=$source，分流=${if (isLqt) "零钱通" else "零钱"}")
+        val screen = activity?.javaClass?.name
+        if (source != null && loggedMoneyCallers.add("$source|$screen|$isLqt")) {
+            WeLogger.i(TAG, "余额刷新来源=$source，页面=$screen，分流=${if (isLqt) "零钱通" else "零钱"}")
         }
         return isLqt
     }

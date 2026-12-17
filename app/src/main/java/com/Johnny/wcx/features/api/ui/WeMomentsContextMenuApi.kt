@@ -39,6 +39,7 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
     private val menuItems = MenuRegistry<MenuItem>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val createdItemContexts = WeakHashMap<AndroidMenuItem, MomentsContext>()
+    private val reportedMissingMenuContext = mutableSetOf<Class<*>>()
     private val pendingSelections = mutableMapOf<Int, MomentsContext?>()
 
     fun addProvider(provider: IMenuItemsProvider) {
@@ -293,12 +294,13 @@ object WeMomentsContextMenuApi : ApiFeature(), IResolveDex {
         } else {
             context
         }
-        if (resolved.snsInfo == null) {
-            // 一行诊断：args 类型 + 监听器字段，下一次遇到新的页面结构能直接看出该往哪找。
+        val listener = param.thisObject
+        if (resolved.snsInfo == null && listener != null && reportedMissingMenuContext.add(listener.javaClass)) {
+            // 同一入口只记录一次结构，实际点击失败仍单独记录。
             WeLogger.w(
                 TAG,
-                "菜单参数里也没有 SnsInfo，listener=${param.thisObject?.javaClass?.name}, " +
-                        "args=${describeArgs(param.args)}, fields=${readFieldTypes(param.thisObject ?: return)}"
+                "菜单参数里也没有 SnsInfo，listener=${listener.javaClass.name}, " +
+                    "args=${describeArgs(param.args)}, fields=${readFieldTypes(listener)}",
             )
         }
 

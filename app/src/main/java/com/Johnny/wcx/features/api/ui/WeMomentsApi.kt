@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.os.Looper
@@ -44,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import com.tencent.mm.protocal.protobuf.SnsObject
@@ -52,6 +54,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.LinkedList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.deleteIfExists
@@ -2179,6 +2182,7 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
 
     @Volatile
     private var vfsSizeResolveTried = false
+    private val vfsSizeWarningLogged = AtomicBoolean()
 
     /** 解析并缓存 VFS size 方法, 用一个已知存在的路径 [probePath] 做探针区分 size vs mtime。 */
     private fun resolveVfsSizeMethod(probePath: String?): Method? {
@@ -2205,7 +2209,9 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
             }
         }
         vfsSizeResolveTried = true
-        WeLogger.w(TAG, "could not disambiguate VFS size method (candidates=${methods.map { it.name }})")
+        if (vfsSizeWarningLogged.compareAndSet(false, true)) {
+            WeLogger.w(TAG, "could not disambiguate VFS size method (candidates=${methods.map { it.name }})")
+        }
         return null
     }
 
@@ -2864,7 +2870,10 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
      * 而 imgPath/imgurl 只影响提交; 故要预览正确必须用 imgbuf。
      * 大图 (snsb_) 可能是 0 字节占位, 退回到缩略图 (snst_); 均无内容则返回 null。
      */
-    private fun resolveCardCoverBytes(content: MomentContent): ByteArray? {
+    private fun resolveCardCoverBytes(
+        content: MomentContent,
+        prepare: (ByteArray) -> ByteArray? = { it },
+    ): ByteArray? {
         val media = content.mediaList.firstOrNull() ?: return null
         val nativeMedia = content.nativeMediaList.firstOrNull() ?: return null
         val candidates = listOf(
@@ -2875,15 +2884,56 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
             val bytes = runCatching {
                 if (!imageFileUsable(candidate)) return@runCatching null
                 val path = candidate.asPath
-                if (path.isRegularFile()) {
+                val cached = if (path.isRegularFile()) {
                     path.readBytes()
                 } else {
                     (vfsReadMethod.invoke(null, path.absolutePathString()) as? InputStream)?.use { it.readBytes() }
                 }
+                cached?.takeIf { it.isNotEmpty() }?.let(prepare)
             }.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) return bytes
         }
         return null
+    }
+
+    /** 链接编辑器接收普通 JPEG 缩略图，缓存读取成功后还需要确认图片可解码。 */
+    private fun prepareLinkEditorCover(bytes: ByteArray): ByteArray? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            WeLogger.i(TAG, "链接编辑器封面无法解码，尝试下一份缓存，bytes=${bytes.size}")
+            return null
+        }
+
+        val maxEdge = 160
+        val largestEdge = maxOf(options.outWidth, options.outHeight)
+        var sampleSize = 1
+        while (largestEdge / sampleSize > maxEdge * 2) sampleSize *= 2
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sampleSize
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        try {
+            val scale = minOf(1f, maxEdge.toFloat() / maxOf(bitmap.width, bitmap.height))
+            val preview = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1), true,
+                )
+            } else {
+                bitmap
+            }
+            try {
+                return ByteArrayOutputStream().use { output ->
+                    if (!preview.compress(Bitmap.CompressFormat.JPEG, 88, output)) return null
+                    WeLogger.i(TAG, "链接编辑器封面已转为 JPEG: ${preview.width}x${preview.height}，bytes=${output.size()}")
+                    output.toByteArray()
+                }
+            } finally {
+                if (preview !== bitmap) preview.recycle()
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     /**
@@ -2943,9 +2993,9 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
 
                 content.type == 3 -> {
                     val url = content.cardContentUrl?.takeIf { it.isNotBlank() } ?: return false
-                    val coverBytes = resolveCardCoverBytes(content)
+                    val coverBytes = resolveCardCoverBytes(content, ::prepareLinkEditorCover)
                     postLinkCardInUi(context, url, content.cardTitle, coverUrl = content.cardCoverUrl, coverBytes = coverBytes, text = content.contentText)
-                    WeLogger.i(TAG, "openCardEditor link: type=${content.type}, url=$url, coverBytes=${coverBytes?.size}")
+                    WeLogger.i(TAG, "openCardEditor link: type=${content.type}, coverBytes=${coverBytes?.size}, coverUrl=${!content.cardCoverUrl.isNullOrBlank()}")
                     true
                 }
 

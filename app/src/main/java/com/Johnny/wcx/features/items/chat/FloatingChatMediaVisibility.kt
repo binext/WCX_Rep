@@ -21,6 +21,7 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
     private val mediaPages = WeakHashMap<Activity, Unit>()
     private val bars = WeakHashMap<View, Boolean>()
     private val reportedPages = mutableSetOf<String>()
+    private val reportedLaunchTargets = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingLaunch: String? = null
     private val launchTimeout = Runnable {
@@ -46,12 +47,18 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val owner = param.thisObject as Activity
                     val target = (param.args.firstOrNull() as? Intent)?.component?.className ?: return
-                    if (!isChatMediaPage(target) || Looper.myLooper() != Looper.getMainLooper()) return
+                    if (!target.startsWith("com.tencent.mm.") || Looper.myLooper() != Looper.getMainLooper()) return
                     val root = owner.window.peekDecorView() ?: return
                     if (bars.keys.none { it.isShown && it.rootView === root }) return
-                    beforeMediaLaunch(target)
+                    if (isChatMediaPage(target)) {
+                        beforeMediaLaunch(target)
+                    } else if (reportedLaunchTargets.add(target)) {
+                        WeLogger.i(TAG, "聊天栏所在窗口启动了微信页面: $target")
+                    }
                 }
             })
+        }.onSuccess {
+            WeLogger.i(TAG, "已监听聊天栏所在窗口的页面启动")
         }.onFailure { WeLogger.w(TAG, "未能提前捕捉媒体打开，继续使用页面生命周期", it) }
     }
 
