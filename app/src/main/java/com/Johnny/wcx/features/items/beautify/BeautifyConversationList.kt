@@ -1,10 +1,14 @@
 package com.Johnny.wcx.features.items.beautify
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.View
+import android.widget.ListView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -113,15 +117,20 @@ object BeautifyConversationList : ClickableFeature() {
         data object Missing : RowFieldAccessor
     }
 
+    private data class SelectorState(val original: Drawable?, val transparent: Drawable)
+
     private val rowStates = WeakHashMap<View, RowVisualState>()
+    private val selectors = WeakHashMap<ListView, SelectorState>()
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val unreadFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
     private val flagAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val usernameAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val usernameFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
 
-    private val bindListener = WeConversationListViewApi.IBindViewListener { _, row, conversation, context ->
-        applyRowVisuals(row, conversation, context)
+    private val bindListener = WeConversationListViewApi.IBindViewListener { param, row, conversation, context ->
+        val preset = selectedPreset
+        (param.args[2] as? ListView)?.let { list -> updateListSelector(list, preset) }
+        applyRowVisuals(row, conversation, context, preset)
     }
 
     override fun onEnable() {
@@ -135,6 +144,7 @@ object BeautifyConversationList : ClickableFeature() {
             if (isActive) return@runOnUiThread
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
+            restoreListSelectors()
             WeConversationListViewApi.removeDividerOwner(this)
         }
         unreadAccessorCache.clear()
@@ -153,6 +163,7 @@ object BeautifyConversationList : ClickableFeature() {
             fun applyChanges(highlight: Boolean, dividers: Boolean) {
                 highlightUnreadEnabled = highlight
                 hideDividersEnabled = dividers
+                if (preset == ConversationListPreset.NO_LAYOUT) restoreListSelectors()
                 updateDividerRequest()
             }
 
@@ -225,12 +236,41 @@ object BeautifyConversationList : ClickableFeature() {
         }
     }
 
+    private fun updateListSelector(list: ListView, preset: ConversationListPreset) {
+        if (preset == ConversationListPreset.NO_LAYOUT) {
+            selectors.remove(list)?.let { restoreListSelector(list, it) }
+            return
+        }
+        val previous = selectors[list]
+        if (previous != null && list.selector === previous.transparent) return
+
+        // ListView 的选择层和行背景分开绘制，返回时仍可能叠加原生的灰色按压层。
+        val original = list.selector
+        original?.jumpToCurrentState()
+        val padding = Rect()
+        original?.getPadding(padding)
+        val transparent = InsetDrawable(
+            ColorDrawable(Color.TRANSPARENT), padding.left, padding.top, padding.right, padding.bottom,
+        )
+        selectors[list] = SelectorState(original, transparent)
+        list.selector = transparent
+    }
+
+    private fun restoreListSelectors() {
+        selectors.forEach(::restoreListSelector)
+        selectors.clear()
+    }
+
+    private fun restoreListSelector(list: ListView, state: SelectorState) {
+        if (list.selector === state.transparent) list.selector = state.original
+    }
+
     private fun applyRowVisuals(
         row: View,
         conversation: Any,
         context: WeConversationListViewApi.BindContext,
+        preset: ConversationListPreset,
     ) {
-        val preset = selectedPreset
         if (preset == ConversationListPreset.NO_LAYOUT) {
             rowStates.remove(row)?.let { restoreRowBaseline(row, it) }
             WeConversationListViewApi.setRowDividerHidden(this, row, false)

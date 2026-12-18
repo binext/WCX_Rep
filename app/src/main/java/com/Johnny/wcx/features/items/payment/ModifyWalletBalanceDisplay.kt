@@ -41,6 +41,7 @@ import com.Johnny.wcx.utils.nul
 import com.Johnny.wcx.utils.reflection.BString
 import com.Johnny.wcx.utils.reflection.bool
 import de.robv.android.xposed.XposedBridge
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -201,6 +202,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     private data class MoneyRefresh(val text: String, val stopLoading: Boolean, val useNewMoneySetter: Boolean)
 
     private val nativeRows = WeakHashMap<View, MoneyRole>()
+    private val serviceWalletAmountFields = mutableMapOf<Class<*>, Field>()
     private val kindaIds = WeakHashMap<View, String>()
     private val kindaPages = WeakHashMap<View, String>()
     private val kindaMoney = WeakHashMap<View, Unit>()
@@ -213,6 +215,16 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         val refresh = widget.getDeclaredMethod(
             "f", String::class.java, primitiveBoolean, primitiveBoolean, primitiveBoolean,
         )
+        // 8.0.80：服务页的余额由 updateBalanceNum 直接写入自己的金额控件。
+        for ((owner, fieldName) in listOf(WALLET_MALL to "F", "${WALLET_MALL}v2" to "K")) {
+            runCatching {
+                val page = loader.loadClass(owner)
+                val field = page.getDeclaredField(fieldName)
+                check(field.type == widget)
+                field.isAccessible = true
+                serviceWalletAmountFields[page] = field
+            }.onFailure { WeLogger.w(TAG, "服务页的钱包金额控件不可用：$owner", it) }
+        }
         runCatching { installNativeRowBinding(loader) }
             .onFailure { WeLogger.w(TAG, "钱包条目模型不可用", it) }
         runCatching { installKindaViewBinding(loader) }
@@ -249,6 +261,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         synchronized(walletPages) { walletPages.clear() }
         walletCells.clear()
         nativeRows.clear()
+        serviceWalletAmountFields.clear()
         kindaIds.clear()
         kindaPages.clear()
         kindaMoney.clear()
@@ -329,6 +342,10 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
 
         val activity = findActivity(view.context)
+        val serviceAmount = activity?.let { serviceWalletAmountFields[it.javaClass]?.get(it) }
+        if (serviceAmount === view) {
+            return MoneyTarget(MoneyRole.BALANCE, "服务页钱包金额")
+        }
         val isWalletMall = activity?.javaClass?.name?.startsWith(WALLET_MALL) == true
         val isLqtDetail = page.equals("LQT|DetailUIPage", ignoreCase = true) ||
             page.equals("lqtDetailUIPage", ignoreCase = true)
