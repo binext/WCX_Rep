@@ -13,7 +13,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -634,7 +646,16 @@ object ScheduledMessage : ClickableFeature() {
                 AlertDialogContent(
                     modifier = Modifier.padding(horizontal = 12.dp),
                     title = { Text("发送时间") },
-                    text = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TimeInput(state) } },
+                    text = {
+                        // 恢复 1539 已验证可用的表盘，不再使用会读到宿主错误字符串的 TimeInput。
+                        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            val density = LocalDensity.current
+                            val scale = (maxWidth.value / 310f).coerceIn(0.60f, 0.88f)
+                            CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale)) {
+                                TimePicker(state = state)
+                            }
+                        }
+                    },
                     dismissButton = { TextButton({ editor = "" }) { Text("取消") } },
                     confirmButton = { Button(onClick = { hour = state.hour; minute = state.minute; editor = "" }) { Text("确定") } },
                 )
@@ -653,7 +674,8 @@ object ScheduledMessage : ClickableFeature() {
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(last, { last = it })
-                                Text("每月最后一天", Modifier.clickable { last = !last })
+                                Text("每月最后一天", Modifier.weight(1f).clickable { last = !last })
+                                TextButton({ picked = emptySet(); last = false }) { Text("清空") }
                             }
                             Text("当月没有所选日期时跳过；与最后一天重合仅发送一次。", style = MaterialTheme.typography.bodySmall)
                         }
@@ -703,7 +725,7 @@ object ScheduledMessage : ClickableFeature() {
                                                 model = avatar, contentDescription = recipient.name, imageLoader = GlobalImageLoader,
                                                 contentScale = ContentScale.Crop, modifier = Modifier.size(34.dp))
                                         }
-                                        Text(recipient.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                        Text(recipient.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                     }
                                 }
                                 if (recipients.size > 4) Box(Modifier.weight(1f).height(34.dp), contentAlignment = Alignment.Center) {
@@ -714,8 +736,22 @@ object ScheduledMessage : ClickableFeature() {
                     }
                     AppearanceSettingsSection("发送计划") {
                         CompactEntry("发送时间", "%02d:%02d".format(hour, minute)) { editor = "time" }
-                        AppearanceSettingsSegments(SchedulePeriod.entries.map { it.title }, period.ordinal) {
-                            period = SchedulePeriod.entries[it]
+                        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SchedulePeriod.entries.forEach { candidate ->
+                                val checked = candidate == period
+                                Surface(
+                                    modifier = Modifier.weight(1f).heightIn(min = 36.dp)
+                                        .selectable(checked, role = Role.RadioButton) { period = candidate },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (checked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                ) {
+                                    Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(if (candidate == SchedulePeriod.DATES) "指定" else candidate.title,
+                                            maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
                         }
                         when (period) {
                             SchedulePeriod.DAILY -> Unit
@@ -829,14 +865,14 @@ object ScheduledMessage : ClickableFeature() {
             modifier = Modifier.padding(horizontal = 12.dp),
             title = { Text("指定发送日期") },
             text = {
-                DefaultColumn(scrollable = true) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton({ month = month.minusMonths(1) }, enabled = month > YearMonth.from(today)) {
+                        IconButton({ month = month.minusMonths(1) }, enabled = month > YearMonth.from(today), modifier = Modifier.size(34.dp)) {
                             Icon(MaterialSymbols.Outlined.Chevron_left, "上月")
                         }
                         Text("${month.year}年${month.monthValue}月", Modifier.weight(1f),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        IconButton({ month = month.plusMonths(1) }) { Icon(MaterialSymbols.Outlined.Chevron_right, "下月") }
+                        IconButton({ month = month.plusMonths(1) }, modifier = Modifier.size(34.dp)) { Icon(MaterialSymbols.Outlined.Chevron_right, "下月") }
                     }
                     Row(Modifier.fillMaxWidth()) {
                         weekLabels.forEach { day -> Text(day, Modifier.weight(1f),
@@ -851,13 +887,14 @@ object ScheduledMessage : ClickableFeature() {
                                 else {
                                     val date = month.atDay(d)
                                     val chosen = date.toString() in selected
+                                    val available = date >= today
                                     Surface(onClick = {
                                         val key = date.toString()
                                         selected = if (chosen) selected - key else selected + key
-                                    }, modifier = Modifier.weight(1f).height(32.dp),
-                                        enabled = date >= today || chosen, shape = RoundedCornerShape(7.dp),
-                                        color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                                    }, modifier = Modifier.weight(1f).height(30.dp),
+                                        enabled = available, shape = RoundedCornerShape(7.dp),
+                                        color = when { !available -> MaterialTheme.colorScheme.surface; chosen -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.surfaceVariant },
+                                        contentColor = when { !available -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f); chosen -> MaterialTheme.colorScheme.onPrimary; else -> MaterialTheme.colorScheme.onSurfaceVariant }) {
                                         Box(contentAlignment = Alignment.Center) { Text(d.toString(), style = MaterialTheme.typography.bodySmall) }
                                     }
                                 }
@@ -869,19 +906,39 @@ object ScheduledMessage : ClickableFeature() {
                         Text("已选 ${selected.size} 个日期", Modifier.weight(1f))
                         TextButton({ selected = emptySet() }) { Text("清空") }
                     }
-                    if (selected.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 88.dp)) {
-                        items(selected.sorted()) { date ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(date, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                TextButton({ selected = selected - date }) { Text("移除") }
-                            }
-                        }
-                    }
+                    if (selected.isNotEmpty()) CompactDateList(selected.sorted()) { selected = selected - it }
                 }
             },
             dismissButton = { TextButton(onDismiss) { Text("取消") } },
             confirmButton = { Button(onClick = { onConfirm(selected) }) { Text("确定") } },
         )
+    }
+
+    @Composable
+    private fun CompactDateList(dates: List<String>, onRemove: (String) -> Unit) {
+        val scroll = rememberScrollState()
+        var viewport by remember { mutableStateOf(0) }
+        Box(Modifier.fillMaxWidth().heightIn(max = 120.dp)) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { viewport = it.height }
+                .verticalScroll(scroll).padding(end = 9.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                dates.forEach { date ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(date, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Text("移除", Modifier.clickable(role = Role.Button) { onRemove(date) }.padding(horizontal = 10.dp, vertical = 7.dp),
+                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            val max = scroll.maxValue
+            if (max > 0 && max < Int.MAX_VALUE && viewport > 0) {
+                val density = LocalDensity.current
+                val thumb = (viewport.toFloat() * viewport / (viewport.toFloat() + max)).coerceIn(minOf(24f, viewport.toFloat()), viewport.toFloat())
+                val offset = (viewport - thumb) * scroll.value.toFloat() / max
+                Box(Modifier.align(Alignment.TopEnd).width(3.dp).height(with(density) { thumb.toDp() })
+                    .offset(y = with(density) { offset.toDp() })
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), RoundedCornerShape(2.dp)))
+            }
+        }
     }
 
     @Composable

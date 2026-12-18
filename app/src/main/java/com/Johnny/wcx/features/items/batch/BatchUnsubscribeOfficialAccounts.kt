@@ -32,6 +32,8 @@ import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
 import com.Johnny.wcx.features.api.core.models.OfficialAccountKind
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
 import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.ContactsSelector
@@ -83,10 +85,8 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
     override val noSwitchWidget = true
 
     private const val PREF_NATIVE = "batch_unsub_official_use_native"
-    private const val PREF_SORT_ACTIVE = "batch_unsub_official_sort_active"
 
     private var useNative by WePrefs.prefOption(PREF_NATIVE, true)
-    private var sortByActive by WePrefs.prefOption(PREF_SORT_ACTIVE, true)
 
     private const val CONCURRENCY = 2
     private const val PACE_MS = 60L
@@ -189,64 +189,76 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
     // ------------------------------------------------------------------ UI
 
     override fun onClick(context: ComponentActivity) {
-        val sc = ensureScope()
-        showToast("正在读取公众号列表…")
-        sc.launch {
-            val accounts = withContext(Dispatchers.IO) {
-                runCatching { loadAccounts() }
-                    .onFailure { WeLogger.e(TAG, "读取公众号列表失败", it) }
-                    .getOrDefault(emptyList())
-            }
-            withContext(Dispatchers.Main) {
-                if (accounts.isEmpty()) {
-                    showToast("没有读到关注的公众号（详见日志）")
-                } else {
-                    showSelector(context, accounts)
-                }
-            }
-        }
-    }
-
-    private fun showSelector(context: ComponentActivity, accounts: List<BizAccount>) {
-        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val times = accounts.associate { it.username to it.lastMessage }
-        val contacts = accounts.map { WeOfficialAccount(it.username, it.title, it.avatarUrl, it.kind) }
         showComposeDialog(context) {
-            var byActive by remember { mutableStateOf(sortByActive) }
             var native by remember { mutableStateOf(useNative) }
-            ContactsSelector(
-                title = "公众号批量取关（${accounts.size} 个）",
-                contacts = contacts,
-                initialSelectedWxIds = emptySet(),
-                confirmLabel = "确认取关",
-                subtitleProvider = { contact ->
-                    val lastMessage = times[contact.wxId] ?: 0L
-                    val kind = (contact as? WeOfficialAccount)?.kind?.label ?: "类型未知"
-                    if (lastMessage > 0L) "$kind · 最近消息 ${formatter.format(Date(lastMessage))}"
-                    else "$kind · 暂无消息记录"
-                },
-                header = {
-                    AppearanceSettingsSection("取关方式") {
-                        AppearanceSettingsSwitch("使用微信原生批量取关", native, "关闭后仅解除本地关注") {
-                            native = it
+            var loading by remember { mutableStateOf(false) }
+            var accounts by remember { mutableStateOf<List<BizAccount>?>(null) }
+            var selecting by remember { mutableStateOf(false) }
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+            if (selecting && accounts != null) {
+                val loaded = accounts.orEmpty()
+                val formatter = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+                val times = remember(loaded) { loaded.associate { it.username to it.lastMessage } }
+                val contacts = remember(loaded) { loaded.map { WeOfficialAccount(it.username, it.title, it.avatarUrl, it.kind) } }
+                ContactsSelector(
+                    title = "公众号批量取关（${loaded.size} 个）",
+                    contacts = contacts,
+                    initialSelectedWxIds = emptySet(),
+                    confirmLabel = "确认取关",
+                    subtitleProvider = { contact ->
+                        val time = times[contact.wxId] ?: 0L
+                        val kind = (contact as? WeOfficialAccount)?.kind?.label.orEmpty()
+                        if (time > 0L) "$kind · 最近消息 ${formatter.format(Date(time))}"
+                        else "$kind · 暂无消息记录"
+                    },
+                    initialRecentTimes = times,
+                    initialSortMode = SortMode.ALPHABETICAL,
+                    preferenceKey = "batch_unsub_official_picker_v2",
+                    onDismiss = { selecting = false; accounts = null },
+                    onConfirm = { selected ->
+                        if (selected.isEmpty()) {
+                            showToast("请先选择要取关的公众号")
+                            return@ContactsSelector
                         }
-                    }
-                },
-                initialRecentTimes = times,
-                initialSortMode = if (sortByActive) SortMode.LAST_MESSAGE_TIME else SortMode.ALPHABETICAL,
-                onSortModeChanged = { byActive = it == SortMode.LAST_MESSAGE_TIME },
-                onDismiss = onDismiss,
-                onConfirm = { selected ->
-                    if (selected.isEmpty()) {
-                        showToast("请先选择要取关的公众号")
-                        return@ContactsSelector
-                    }
-                    sortByActive = byActive
-                    useNative = native
-                    onDismiss()
-                    confirmUnsubscribe(context, selected.toList(), native)
-                },
-            )
+                        onDismiss()
+                        confirmUnsubscribe(context, selected.toList(), native)
+                    },
+                )
+            } else {
+                AlertDialogContent(
+                    title = { Text("公众号批量取关") },
+                    text = {
+                        AppearanceSettingsColumn {
+                            AppearanceSettingsListItem(
+                                headlineContent = { Text(if (loading) "正在读取公众号…" else "选择公众号") },
+                                supportingContent = { Text("选择需要取消关注的公众号") },
+                                modifier = Modifier.clickable(enabled = !loading) {
+                                    loading = true
+                                    scope.launch {
+                                        val loaded = withContext(Dispatchers.IO) {
+                                            runCatching { loadAccounts() }
+                                                .onFailure { WeLogger.e(TAG, "读取公众号列表失败", it) }
+                                                .getOrDefault(emptyList())
+                                        }
+                                        loading = false
+                                        if (loaded.isEmpty()) showToast("没有读到关注的公众号")
+                                        else { accounts = loaded; selecting = true }
+                                    }
+                                },
+                                opensPicker = true,
+                            )
+                            AppearanceSettingsSection {
+                                AppearanceSettingsSwitch("使用微信原生批量取关", native, "关闭后仅解除本地关注，可能被服务端还原") {
+                                    native = it
+                                    useNative = it
+                                }
+                            }
+                        }
+                    },
+                    dismissButton = { TextButton(onDismiss) { Text("关闭") } },
+                )
+            }
         }
     }
 

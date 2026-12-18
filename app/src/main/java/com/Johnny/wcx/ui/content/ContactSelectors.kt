@@ -131,7 +131,6 @@ enum class FilterType(val displayNameRes: String) {
     OFFICIAL_ACCOUNTS("公众号"),
     SUBSCRIPTIONS("订阅号"),
     SERVICES("服务号"),
-    OFFICIAL_UNKNOWN("类型未知"),
     OTHERS("其他"),
 }
 
@@ -190,6 +189,7 @@ fun BaseContactSelector(
     initialRecentTimes: Map<String, Long>? = null,
     initialSortMode: SortMode = SortMode.ALPHABETICAL,
     onSortModeChanged: ((SortMode) -> Unit)? = null,
+    preferenceKey: String? = null,
     onItemClick: (IWeContact) -> Unit,
     onSelectAll: ((List<IWeContact>) -> Unit)? = null,
     onDeselectAll: ((List<IWeContact>) -> Unit)? = null,
@@ -315,7 +315,7 @@ fun BaseContactSelector(
         }
     }
 
-    var selectedType by remember { mutableStateOf(FilterType.ALL) }
+    var selectedType by remember { mutableStateOf(preferenceKey?.let { key -> FilterType.entries.firstOrNull { it.name == WePrefs.getString(key + "_type") } } ?: FilterType.ALL) }
     var filterMode by remember {
         val persistedMode = ContactFilterMode.entries.firstOrNull {
             it.name == persistedContactFilterMode
@@ -337,8 +337,8 @@ fun BaseContactSelector(
     var filtersExpanded by remember { mutableStateOf(false) }
     var actionsExpanded by remember { mutableStateOf(false) }
 
-    var sortMode by remember { mutableStateOf(initialSortMode) }
-    var sortReversed by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf(preferenceKey?.let { key -> SortMode.entries.firstOrNull { it.name == WePrefs.getString(key + "_sort") } } ?: initialSortMode) }
+    var sortReversed by remember { mutableStateOf(preferenceKey?.let { WePrefs.getString(it + "_reverse") == "true" } ?: false) }
     var lastMessageTimes by remember { mutableStateOf(initialRecentTimes) }
     var isSortLoading by remember { mutableStateOf(false) }
 
@@ -346,12 +346,14 @@ fun BaseContactSelector(
         if (target == sortMode || isSortLoading) return
         if (target == SortMode.ALPHABETICAL) {
             sortMode = SortMode.ALPHABETICAL
+            preferenceKey?.let { WePrefs.putString(it + "_sort", sortMode.name) }
             onSortModeChanged?.invoke(sortMode)
             return
         }
         // 切换到按最近消息时间排序
         if (lastMessageTimes != null) {
             sortMode = SortMode.LAST_MESSAGE_TIME
+            preferenceKey?.let { WePrefs.putString(it + "_sort", sortMode.name) }
             onSortModeChanged?.invoke(sortMode)
             return
         }
@@ -371,6 +373,7 @@ fun BaseContactSelector(
             } else {
                 lastMessageTimes = times
                 sortMode = SortMode.LAST_MESSAGE_TIME
+                preferenceKey?.let { WePrefs.putString(it + "_sort", sortMode.name) }
                 onSortModeChanged?.invoke(sortMode)
             }
             isSortLoading = false
@@ -388,14 +391,14 @@ fun BaseContactSelector(
             return when (kind) {
                 OfficialAccountKind.SUBSCRIPTION -> FilterType.SUBSCRIPTIONS
                 OfficialAccountKind.SERVICE -> FilterType.SERVICES
-                OfficialAccountKind.UNKNOWN -> FilterType.OFFICIAL_UNKNOWN
+                OfficialAccountKind.UNKNOWN -> FilterType.OTHERS
             }
         }
-        return if (contact.wxId in friendWxIds || contact is WeContact && contact.type and 1 != 0)
+        return if (contact.wxId in friendWxIds)
             FilterType.FRIENDS else FilterType.OTHERS
     }
 
-    val officialTypes = setOf(FilterType.SUBSCRIPTIONS, FilterType.SERVICES, FilterType.OFFICIAL_UNKNOWN)
+    val officialTypes = setOf(FilterType.SUBSCRIPTIONS, FilterType.SERVICES)
     fun matchesType(contact: IWeContact, type: FilterType): Boolean =
         type == FilterType.ALL || classify(contact).let {
             if (type == FilterType.OFFICIAL_ACCOUNTS) it in officialTypes else it == type
@@ -421,8 +424,11 @@ fun BaseContactSelector(
         }
     }
     val showTypeFilterRow = remember(availableTypes, isFiltersLoaded) { isFiltersLoaded && availableTypes.size > 2 }
-    LaunchedEffect(availableTypes) {
-        if (selectedType !in availableTypes) selectedType = FilterType.ALL
+    LaunchedEffect(availableTypes, isFiltersLoaded) {
+        if (isFiltersLoaded && selectedType !in availableTypes) {
+            selectedType = FilterType.ALL
+            preferenceKey?.let { WePrefs.putString(it + "_type", selectedType.name) }
+        }
     }
 
     val labelCounts = remember(filteredContacts, labelContactsMap) {
@@ -594,6 +600,7 @@ fun BaseContactSelector(
                                 enabled = !isSortLoading,
                                 onClick = {
                                     sortReversed = !sortReversed
+                                    preferenceKey?.let { WePrefs.putString(it + "_reverse", sortReversed.toString()) }
                                     actionsExpanded = false
                                 },
                                 leadingIcon = { Icon(MaterialSymbols.Outlined.Swap_vert, contentDescription = null) },
@@ -639,7 +646,10 @@ fun BaseContactSelector(
                                     val displayName = type.displayNameRes
                                     ContactPickerChip(
                                         selected = isSelected,
-                                        onClick = { selectedType = type },
+                                        onClick = {
+                                            selectedType = type
+                                            preferenceKey?.let { WePrefs.putString(it + "_type", type.name) }
+                                        },
                                         label = {
                                             Text(
                                                 "%1\$s (%2\$d)".format(displayName, count),
@@ -651,7 +661,7 @@ fun BaseContactSelector(
                                                     FilterType.ALL -> MaterialSymbols.Outlined.Search
                                                     FilterType.FRIENDS -> MaterialSymbols.Outlined.Person
                                                     FilterType.GROUPS -> MaterialSymbols.Outlined.Groups
-                                                    FilterType.OFFICIAL_ACCOUNTS, FilterType.SUBSCRIPTIONS, FilterType.SERVICES, FilterType.OFFICIAL_UNKNOWN -> MaterialSymbols.Outlined.Chat
+                                                    FilterType.OFFICIAL_ACCOUNTS, FilterType.SUBSCRIPTIONS, FilterType.SERVICES -> MaterialSymbols.Outlined.Chat
                                                     FilterType.OTHERS -> MaterialSymbols.Outlined.Tag
                                                 },
                                                 contentDescription = displayName,
@@ -1128,6 +1138,7 @@ fun ContactsSelector(
     initialRecentTimes: Map<String, Long>? = null,
     initialSortMode: SortMode = SortMode.ALPHABETICAL,
     onSortModeChanged: ((SortMode) -> Unit)? = null,
+    preferenceKey: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit,
 ) {
@@ -1188,6 +1199,7 @@ fun ContactsSelector(
         initialRecentTimes = initialRecentTimes,
         initialSortMode = initialSortMode,
         onSortModeChanged = onSortModeChanged,
+        preferenceKey = preferenceKey,
         fullScreen = fullScreen,
     )
 }

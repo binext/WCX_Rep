@@ -349,7 +349,7 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
             SELECT $OFFICIAL_ACCOUNT_FIELDS
             FROM rcontact r
             $LEFT_JOIN_IMG_FLAG
-            WHERE r.username LIKE 'gh_%'
+            WHERE r.username GLOB 'gh_*' AND (r.verifyFlag & 8) != 0
         """.trimIndent()
 
         // =========================================

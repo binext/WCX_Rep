@@ -10,6 +10,13 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
+import android.widget.AbsListView
+import android.graphics.Canvas
+import com.Johnny.wcx.ui.utils.findViewWhich
+import com.tencent.mm.view.recyclerview.WxRecyclerView
 import androidx.core.view.doOnPreDraw
 import android.widget.AdapterView
 import android.widget.ListView
@@ -115,6 +122,7 @@ object BeautifyConversationList : ClickableFeature() {
         var baselinePaddingBottom: Int,
         var moduleBackground: Drawable? = null,
         var backgroundKey: RowBackgroundKey? = null,
+        var conversationKey: Any? = null,
     )
 
     private sealed interface RowFieldAccessor {
@@ -126,6 +134,18 @@ object BeautifyConversationList : ClickableFeature() {
 
     private var clickedRow: WeakReference<View>? = null
     private var clickedList: WeakReference<ListView>? = null
+    private var clickedKey: Any? = null
+    private var downRow: WeakReference<View>? = null
+    private var downList: WeakReference<ListView>? = null
+    private var downX = 0f
+    private var downY = 0f
+    private data class ListWatch(
+        val observer: ViewTreeObserver,
+        val listener: ViewTreeObserver.OnPreDrawListener,
+    )
+    private val watches = WeakHashMap<ListView, ListWatch>()
+    private val attachListeners = WeakHashMap<ListView, View.OnAttachStateChangeListener>()
+    private val bindLogged = WeakHashMap<ListView, Boolean>()
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
@@ -136,12 +156,16 @@ object BeautifyConversationList : ClickableFeature() {
     private val usernameFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
 
     private val bindListener = WeConversationListViewApi.IBindViewListener { param, row, conversation, context ->
-        if (clickedRow?.get() === row && row.parent == null) {
-            clickedRow = null
-            clickedList = null
-        }
         val preset = selectedPreset
-        (param.args[2] as? ListView)?.let { list -> updateListSelector(list, preset) }
+        (param.args[2] as? ListView)?.let { list ->
+            updateListSelector(list, preset)
+            if (preset != ConversationListPreset.NO_LAYOUT) {
+                observeList(list)
+                if (bindLogged.put(list, true) == null) {
+                    WeLogger.i(TAG, "会话点击态 bind list=${list.javaClass.name} row=${row.javaClass.name}")
+                }
+            }
+        }
         applyRowVisuals(row, conversation, context, preset)
     }
 
@@ -149,23 +173,140 @@ object BeautifyConversationList : ClickableFeature() {
         WeConversationListViewApi.addListener(bindListener)
         installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
+        WeLogger.i(TAG, "会话点击态 init preset=${selectedPreset.name}")
         updateDividerRequest()
     }
 
-    /** 在宿主 onItemClick / 聊天预览截图之前终止真正触发导航的那一行的按压态。 */
+    /** 点击监听不依赖单一父类实现。触摸只记录，不吞事件或提前解除按压。 */
     private fun installConversationClickCleanup() {
-        val method = AdapterView::class.java.getDeclaredMethod(
-            "performItemClick", View::class.java, Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!,
-        )
-        method.hookBefore {
-            if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return@hookBefore
-            val list = thisObject as? ListView ?: return@hookBefore
-            val row = args[0] as? View ?: return@hookBefore
-            if (row !in rowStates || list !in selectors) return@hookBefore
-            clickedRow = WeakReference(row)
-            clickedList = WeakReference(list)
-            cleanClickedRow("click")
+        val signature = arrayOf(View::class.java, Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!)
+        listOf(AdapterView::class.java, AbsListView::class.java).forEach { type ->
+            runCatching {
+                type.getDeclaredMethod("performItemClick", *signature).hookBefore {
+                    val list = thisObject as? ListView ?: return@hookBefore
+                    if (!isActive || list !in selectors) return@hookBefore
+                    val row = args[0] as? View ?: return@hookBefore
+                    if (rememberClick(list, row, "performItemClick")) cleanClickedRow("click")
+                }
+                WeLogger.i(TAG, "会话点击态 hook ${type.simpleName}.performItemClick")
+            }.onFailure { WeLogger.w(TAG, "会话点击态 hook ${type.simpleName} unavailable: ${it.message}") }
         }
+        runCatching {
+            // 8.0.80 真实列表可能使用自定义点击监听，ViewGroup 分发是独立的记录入口。
+            ViewGroup::class.java.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java).hookBefore {
+                val list = thisObject as? ListView ?: return@hookBefore
+                if (!isActive || list !in selectors) return@hookBefore
+                val event = args[0] as? MotionEvent ?: return@hookBefore
+                fun rowAt(): View? {
+                    val position = list.pointToPosition(event.x.toInt(), event.y.toInt())
+                    return if (position == AdapterView.INVALID_POSITION) null else list.getChildAt(position - list.firstVisiblePosition)
+                }
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downList = WeakReference(list)
+                        downRow = rowAt()?.let { WeakReference(it) }
+                        downX = event.x; downY = event.y
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val slop = ViewConfiguration.get(list.context).scaledTouchSlop
+                        if (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop) downRow = null
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val row = rowAt()
+                        if (downList?.get() === list && row != null && row === downRow?.get() &&
+                            event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
+                            rememberClick(list, row, "touch-up")
+                        }
+                        downRow = null; downList = null
+                    }
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> { downRow = null; downList = null }
+                }
+            }
+            WeLogger.i(TAG, "会话点击态 hook dispatchTouchEvent")
+        }.onFailure { WeLogger.w(TAG, "会话点击态 touch hook unavailable", it) }
+        runCatching {
+            // 只保护已美化行的实际绘制背景。宿主重设按压背景时，避免把原色绘到屏幕。
+            HostInfo.application.classLoader.loadClass("com.tencent.mm.ui.conversation.ConversationListView")
+                .getMethod("dispatchDraw", Canvas::class.java).hookBefore {
+                    val list = thisObject as? ListView ?: return@hookBefore
+                    if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT || list !in selectors) return@hookBefore
+                    var changed = 0
+                    for (i in 0 until list.childCount) {
+                        val row = list.getChildAt(i)
+                        val state = rowStates[row] ?: continue
+                        val background = state.moduleBackground ?: continue
+                        if (row.background !== background) {
+                            setRowBackground(row, state, background)
+                            changed++
+                        }
+                    }
+                    if (changed > 0) WeLogger.i(TAG, "会话点击态 draw-before backgroundRestore=$changed")
+                }
+            WeLogger.i(TAG, "会话点击态 hook dispatchDraw")
+        }.onFailure { WeLogger.w(TAG, "会话点击态 draw hook unavailable", it) }
+    }
+
+    private fun rememberClick(list: ListView, row: View, source: String): Boolean {
+        val state = rowStates[row]
+        if (state?.conversationKey == null) {
+            WeLogger.i(TAG, "会话点击态 $source skip=unbound")
+            return false
+        }
+        clickedRow = WeakReference(row)
+        clickedList = WeakReference(list)
+        clickedKey = state.conversationKey
+        WeLogger.i(TAG, "会话点击态 $source captured ${describeClickedRow(row)}")
+        return true
+    }
+
+    private fun observeList(list: ListView) {
+        if (list !in attachListeners) {
+            val attach = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { (v as? ListView)?.let(::observeList) }
+                override fun onViewDetachedFromWindow(v: View) { (v as? ListView)?.let(::removeWatch) }
+            }
+            attachListeners[list] = attach
+            list.addOnAttachStateChangeListener(attach)
+        }
+        if (!list.isAttachedToWindow || list in watches) return
+        val observed = list.viewTreeObserver
+        val listRef = WeakReference(list)
+        // 与 FAB 相同的首页可见性探针，但同时监测真实 ListView。
+        val probeRef = WeakReference(list.rootView.findViewWhich<View> { it is WxRecyclerView })
+        fun shown(target: ListView): Boolean = target.isShown && (probeRef.get()?.isShown ?: true)
+        var visible = shown(list)
+        var returnFrames = 0
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            val target = listRef.get() ?: return@OnPreDrawListener true
+            if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return@OnPreDrawListener true
+            val now = shown(target)
+            if (now != visible) {
+                visible = now
+                WeLogger.i(TAG, "会话点击态 visibility shown=$now captured=${clickedKey != null}")
+                if (clickedList?.get() === target) {
+                    if (!now) cleanClickedRow("covered")
+                    else returnFrames = 3
+                }
+            }
+            if (returnFrames > 0 && now) {
+                cleanClickedRow("visible-frame-${4 - returnFrames}")
+                if (--returnFrames == 0) clearClick()
+            }
+            true
+        }
+        observed.addOnPreDrawListener(listener)
+        watches[list] = ListWatch(observed, listener)
+        WeLogger.i(TAG, "会话点击态 observer attached visible=$visible probe=${probeRef.get()?.javaClass?.simpleName}")
+    }
+
+    private fun removeWatch(list: ListView) {
+        watches.remove(list)?.let { watch ->
+            if (watch.observer.isAlive) watch.observer.removeOnPreDrawListener(watch.listener)
+        }
+    }
+
+    private fun clearClick() {
+        clickedRow = null; clickedList = null; clickedKey = null
     }
 
     /** 不改变选中、激活、置顶或未读状态，只结束按压及 Drawable 的退出动画。 */
@@ -188,19 +329,28 @@ object BeautifyConversationList : ClickableFeature() {
 
     private fun cleanClickedRow(stage: String) {
         if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return
-        val row = clickedRow?.get() ?: return
-        val list = clickedList?.get() ?: return
-        if (row.parent !== list || !row.isAttachedToWindow) return
-        val state = rowStates[row] ?: return
+        val key = clickedKey
+        val list = clickedList?.get()
+        if (key == null || list == null) {
+            WeLogger.i(TAG, "会话点击态 $stage skip=no-target")
+            return
+        }
+        val row = clickedRow?.get()?.takeIf { it.parent === list && rowStates[it]?.conversationKey == key }
+            ?: (0 until list.childCount).asSequence().map { list.getChildAt(it) }
+                .firstOrNull { rowStates[it]?.conversationKey == key }
+        val state = row?.let { rowStates[it] }
+        if (row == null || state == null || !row.isAttachedToWindow) {
+            WeLogger.i(TAG, "会话点击态 $stage skip=target-not-bound")
+            return
+        }
         val before = describeClickedRow(row)
         if (list.isPressed) list.isPressed = false
         list.jumpDrawablesToCurrentState()
         val count = clearPressedTree(row)
-        // 只针对未发生重绑的当前行恢复已计算好的美化背景，不改整表或返回窗口。
-        state.moduleBackground?.let { background ->
-            if (row.background !== background) setRowBackground(row, state, background)
-        }
-        WeLogger.i(TAG, "会话点击态 $stage clear=$count $before -> ${describeClickedRow(row)}")
+        val replaced = state.moduleBackground != null && row.background !== state.moduleBackground
+        if (replaced) setRowBackground(row, state, state.moduleBackground)
+        updateListSelector(list, selectedPreset)
+        WeLogger.i(TAG, "会话点击态 $stage clear=$count replace=$replaced $before -> ${describeClickedRow(row)}")
     }
 
     private fun installLiveConversationReturn() {
@@ -228,18 +378,20 @@ object BeautifyConversationList : ClickableFeature() {
             if (!decor.isAttachedToWindow) return@hookAfter
             decor.doOnPreDraw {
                 cleanClickedRow("return-first-draw")
-                clickedRow = null
-                clickedList = null
             }
         }
     }
 
     override fun onDisable() {
         WeConversationListViewApi.removeListener(bindListener)
-        clickedRow = null
-        clickedList = null
+        clearClick()
+        downRow = null; downList = null
         runOnUiThread {
             if (isActive) return@runOnUiThread
+            watches.keys.toList().forEach(::removeWatch)
+            attachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
+            attachListeners.clear()
+            bindLogged.clear()
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
             restoreListSelectors()
@@ -383,6 +535,10 @@ object BeautifyConversationList : ClickableFeature() {
         val state = rowStates[row]
             ?: RowVisualState(row.background, row.paddingLeft, row.paddingTop, row.paddingRight, row.paddingBottom)
                 .also { rowStates[row] = it }
+        state.conversationKey = runCatching {
+            val accessor = usernameAccessorCache.computeIfAbsent(conversation.javaClass, ::findUsernameAccessor)
+            (accessor as? RowFieldAccessor.Field)?.get?.invoke(conversation) as? String
+        }.getOrNull() ?: conversation
         if (state.moduleBackground != null && row.background !== state.moduleBackground) {
             state.baselineBackground = row.background
             state.baselinePaddingLeft = row.paddingLeft
