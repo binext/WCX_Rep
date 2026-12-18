@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.view.doOnPreDraw
 import android.widget.ImageView
 import android.widget.ListView
@@ -159,16 +160,37 @@ object BeautifyConversationList : ClickableFeature() {
             }
             close.hookBefore {
                 val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
-                val launcher = launcherForReturn(activity) ?: return@hookBefore
-                val hadSnapshot = clearLauncherSnapshot(activity, launcher)
+                launcherForReturn(activity)?.let { clearLauncherSnapshot(activity, it) }
+            }
+            close.hookAfter {
+                if (result == false) return@hookAfter
+                val activity = activityField.get(thisObject) as? Activity ?: return@hookAfter
+                val launcher = launcherForReturn(activity) ?: return@hookAfter
+                // 宿主可能在 closeChatting 内重新挂载预览，回调结束后再检查一次。
+                val removed = clearLauncherSnapshot(activity, launcher)
                 val decor = activity.window.decorView
+                if (!decor.isAttachedToWindow) return@hookAfter
                 decor.doOnPreDraw {
-                    if (!isActive || !launcher.isShown) return@doOnPreDraw
-                    val windowColor = (decor.background as? ColorDrawable)?.color
-                    WeLogger.d(TAG, "会话返回首帧 snapshotRemoved=$hadSnapshot window=${windowColor?.toUInt()?.toString(16)}")
+                    if (!isActive) return@doOnPreDraw
+                    val first = describeReturnFrame(decor, launcher)
+                    decor.postOnAnimation {
+                        if (!isActive || !decor.isAttachedToWindow) return@postOnAnimation
+                        val next = describeReturnFrame(decor, launcher)
+                        WeLogger.i(TAG, "会话返回绘制：snapshotCleared=$removed first=$first next=$next")
+                    }
                 }
             }
         }.onFailure { WeLogger.w(TAG, "会话返回兼容入口不可用", it) }
+    }
+
+    private fun describeReturnFrame(decor: View, launcher: View): String {
+        val snapshot = decor.findViewById<ImageView>(CHATTING_SNAPSHOT_ID)
+        val windowColor = (decor.background as? ColorDrawable)?.color?.toUInt()?.toString(16)
+        val list = selectors.keys.firstOrNull { it.rootView === decor && it.isShown }
+        val launcherChildren = (launcher as? ViewGroup)?.childCount
+        return "home=${launcher.visibility}/${launcher.alpha}/${launcher.width}x${launcher.height}" +
+            "/children=$launcherChildren listRows=${list?.childCount} pendingLayout=${launcher.isLayoutRequested}" +
+            " preview=${snapshot?.visibility}/${snapshot?.drawable != null} window=$windowColor"
     }
 
     private fun launcherForReturn(activity: Activity): View? {

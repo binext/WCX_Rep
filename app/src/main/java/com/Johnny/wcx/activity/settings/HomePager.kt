@@ -250,6 +250,8 @@ fun HomePager(
     val allItems = VisibleHookItems
     // 单页模式：功能搜索（分类网格上方）——输入即过滤，点结果直达所属分类
     var featureQuery by remember { mutableStateOf("") }
+    val searchGroups = rememberFeatureSearchGroups(featureQuery)
+    val featureSearchStates = remember { mutableStateMapOf<String, Boolean>() }
     val enabledCount = remember {
         allItems.count { WePrefs.getBoolOrFalse(it.name) }
     }
@@ -442,13 +444,7 @@ fun HomePager(
             if (featureQuery.isBlank()) {
                 item { CategoryGrid(onOpenCategory = onOpenCategory) }
             } else {
-                item {
-                    FeatureSearchResult(
-                        query = featureQuery,
-                        onOpenCategory = onOpenCategory,
-                        modifier = Modifier.fxReveal(1),
-                    )
-                }
+                featureSearchResults(searchGroups, featureSearchStates, onOpenCategory)
             }
         }
 
@@ -887,110 +883,6 @@ private fun FeatureSearchBox(
  * 之前单页模式只给一行文字、点了只能跳分类，想开一个功能得先进分类再翻；
  * 这里把开关直接放到结果行上，搜到就能开/关。
  */
-@Composable
-private fun FeatureSearchResult(
-    query: String,
-    onOpenCategory: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val q = query.trim()
-    // 与「功能」页同一口径：当前微信版本不支持的功能不出现
-    val matched = remember(q) {
-        if (q.isEmpty()) emptyList()
-        else VisibleHookItems
-            .filter { it.unavailableReason == null }
-            .filter { it.name.contains(q, ignoreCase = true) || it.description.contains(q, ignoreCase = true) }
-            .take(60)
-    }
-    val switchStates = remember { mutableStateMapOf<String, Boolean>() }
-
-    // 与 FeaturesPager.CatRow / SettingsActivity.FeatureRow 完全一致的开关流程
-    fun toggle(feature: com.Johnny.wcx.features.core.SwitchFeature, requested: Boolean) {
-        val unavailable = if (requested) feature.unavailableReason else null
-        if (unavailable != null) {
-            com.Johnny.wcx.utils.android.showToast(unavailable)
-            return
-        }
-        if (feature.onBeforeToggle(requested, context)) {
-            WePrefs.putBool(feature.name, requested)
-            feature.isEnabled = requested
-            switchStates[feature.name] = requested
-        }
-    }
-
-    SoftCard(contentPadding = 0, modifier = modifier) {
-        Column {
-            if (matched.isEmpty()) {
-                Text(
-                    text = "没有找到匹配「" + q + "」的功能",
-                    fontSize = 13.sp,
-                    color = WxPalette.textSecondary(),
-                    modifier = Modifier.padding(18.dp),
-                )
-            } else {
-                Text(
-                    text = "找到 " + matched.size + " 个功能（可直接开关）",
-                    fontSize = 11.sp,
-                    color = WxPalette.textSecondary(),
-                    modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 2.dp),
-                )
-                matched.forEachIndexed { index, feature ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    feature.categories.firstOrNull()?.let { onOpenCategory(it) }
-                                }
-                                .padding(vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = feature.name,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = WxPalette.textPrimary(),
-                            )
-                            if (feature.description.isNotBlank()) {
-                                Text(
-                                    text = feature.description,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = WxPalette.textSecondary(),
-                                    maxLines = 2,
-                                )
-                            }
-                            if (feature.categories.isNotEmpty()) {
-                                Text(
-                                    text = feature.categories.joinToString(" · "),
-                                    fontSize = 10.sp,
-                                    color = WxPalette.textSecondary(),
-                                )
-                            }
-                        }
-                        val switchable = feature is com.Johnny.wcx.features.core.SwitchFeature &&
-                            !(feature is com.Johnny.wcx.features.core.ClickableFeature && feature.noSwitchWidget)
-                        if (switchable) {
-                            Spacer(Modifier.width(8.dp))
-                            val switchFeature = feature as com.Johnny.wcx.features.core.SwitchFeature
-                            Switch(
-                                checked = switchStates[feature.name] ?: switchFeature.isEnabled,
-                                onCheckedChange = { requested -> toggle(switchFeature, requested) },
-                            )
-                        }
-                    }
-                    if (index != matched.lastIndex) SoftDivider(modifier = Modifier.padding(start = 14.dp))
-                }
-            }
-        }
-    }
-}
-
 /** 功能分类网格（单页模式）：4 列彩色圆图标 + 名称 + 启用比例，点进分类详情。 */
 @Composable
 private fun CategoryGrid(onOpenCategory: (String) -> Unit) {

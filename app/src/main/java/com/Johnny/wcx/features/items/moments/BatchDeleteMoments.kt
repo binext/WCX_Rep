@@ -826,8 +826,8 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
         val preview: String,
         /** 微信内部本地 id（形如 `sns_table_xxx`），详情页靠它定位这条朋友圈。 */
         val localId: String,
-        /** 缩略图地址（最多 3 张，来自 TimeLineObject 里的 MediaList）。 */
-        val images: List<String> = emptyList(),
+        /** 最多三个预览，每个预览有按优先级排列的缓存文件和图片地址。 */
+        val images: List<List<String>> = emptyList(),
         /** 这条朋友圈实际含有的媒体数量（即使拿不到 URL，也能据此提示「含 N 张图/视频」）。 */
         val imageCount: Int = 0,
     )
@@ -1020,21 +1020,13 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
         val cols = snsInfoColumns()
         if (cols.isEmpty()) return emptyList()
 
-        val hasUser = "userName" in cols
-        val hasTime = "createTime" in cols
-        if (!hasTime) {
-            WeLogger.w(TAG, "SnsInfo 缺少 createTime 列，无法按时间筛选")
+        if ("userName" !in cols || "createTime" !in cols) {
+            WeLogger.w(TAG, "SnsInfo 缺少账号或时间列，停止扫描")
             return emptyList()
         }
 
-        val where = buildString {
-            append(" WHERE ")
-            if (hasUser) append("userName = ?")
-            else append("1=1")
-        }
-
-        val sql = "SELECT snsId, createTime, type, content FROM SnsInfo$where ORDER BY createTime DESC"
-        val args = if (hasUser) arrayOf(self) else null
+        val sql = "SELECT snsId, createTime, type, content FROM SnsInfo WHERE userName = ? ORDER BY createTime DESC"
+        val args = arrayOf(self)
 
         // 详情页要的 localId、以及正文 ContentDesc，都得走 SnsInfo 对象；
         // SnsInfo 由 DAO（f2）按 snsId 查出来，DAO 用 storage 构造。
@@ -1079,19 +1071,27 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     // 先读结构化缩略图，再从微信缓存、原生媒体和 XML 补足。
                     val protoMedia = WeMomentsApi.getTimelineProto(snsInfo)?.contentObj?.mediaList.orEmpty()
                     imageCount = maxOf(imageCount, protoMedia.size)
-                    val structured = protoMedia.mapNotNull { media ->
-                        sequenceOf(media.thumbUrl, media.url).filterNotNull()
-                            .map(::normalizeImageUrl).firstOrNull(::isLoadableImageUrl)
-                    }
-                    val cachedVideoCover = if (type == 15 && structured.isEmpty()) {
-                        WeMomentsApi.getNativeTimeline(snsInfo)
-                            ?.let(WeMomentsApi::getNativeMediaList)
-                            ?.let(WeMomentsApi::fetchVideoThumbPath)
-                            ?.takeIf { File(it).isFile }
+                    val nativeMedia = if (protoMedia.isNotEmpty() || type == 15) {
+                        WeMomentsApi.getNativeTimeline(snsInfo)?.let(WeMomentsApi::getNativeMediaList)
                     } else null
-                    val fallback = if (structured.isEmpty()) images + extractImageUrlsFromXml(rawXml) else structured
-                    val finalImages = (listOfNotNull(cachedVideoCover) + fallback.filter(::isLoadableImageUrl))
-                        .distinct().take(3)
+                    val cachedVideoCover = if (type == 15) {
+                        nativeMedia?.let(WeMomentsApi::fetchVideoThumbPath)?.takeIf { File(it).isFile }
+                    } else null
+                    val structured = protoMedia.asSequence().take(3).mapIndexedNotNull { index, media ->
+                        val cached = if (type == 15) {
+                            cachedVideoCover.takeIf { index == 0 }
+                        } else {
+                            nativeMedia?.getOrNull(index)?.let { WeMomentsApi.getCachedImagePath(media, it) }
+                                ?.takeIf { File(it).isFile }
+                        }
+                        (listOfNotNull(cached) + listOfNotNull(media.thumbUrl, media.url)
+                            .map(::normalizeImageUrl).filter(::isLoadableImageUrl))
+                            .distinct().takeIf { it.isNotEmpty() }
+                    }.toList()
+                    val finalImages = structured.ifEmpty {
+                        (listOfNotNull(cachedVideoCover) + (images + extractImageUrlsFromXml(rawXml)).filter(::isLoadableImageUrl))
+                            .distinct().take(3).map { listOf(it) }
+                    }
                     if (!sampleLogged) {
                         sampleLogged = true
                         WeLogger.i(
@@ -1105,7 +1105,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     // 只有这条才能看出真实图片地址长什么样。
                     if (!urlLogged && finalImages.isNotEmpty()) {
                         urlLogged = true
-                        WeLogger.i(TAG, "首条缩略图域名：${android.net.Uri.parse(finalImages.first()).host.orEmpty()}")
+                        WeLogger.i(TAG, "首条缩略图域名：${android.net.Uri.parse(finalImages.first().first()).host.orEmpty()}")
                     }
                     val localId = snsInfoLocalId(snsInfo, snsId)
 
@@ -1132,7 +1132,8 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
             "（self=$self, storage=${storageObj != null}, dao=${dao != null}）"
         lastParseStats = statsLine
         runCatching {
-            lastProbeUrl = result.firstOrNull { it.images.isNotEmpty() }?.images?.firstOrNull()
+            lastProbeUrl = result.asSequence().flatMap { it.images.asSequence() }
+                .flatMap { it.asSequence() }.firstOrNull(::isLoadableImageUrl)
         }
         WeLogger.i(TAG, "枚举到 $statsLine")
         return result
@@ -1620,8 +1621,8 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                         SoftCard(gradient = WxPalette.GradBlue) {
                             SectionLabel("扫描范围")
                             StyleRow(
-                                title = "全部朋友圈",
-                                subtitle = "不做任何筛选，直接列出本账号发过的所有朋友圈\n列表会按「年 / 月」分组，逐条勾选后删除",
+                                title = "本机已同步的朋友圈",
+                                subtitle = "读取微信已下载的本账号记录。个人朋友圈继续加载后，可以回来重新扫描。",
                             )
                         }
 
@@ -1698,7 +1699,17 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
             var loading by remember { mutableStateOf(true) }
             var items by remember { mutableStateOf<List<MomentItem>>(emptyList()) }
 
-            LaunchedEffect(Unit) {
+            var scanRequest by remember { mutableStateOf(0) }
+            val selected = remember { mutableStateMapOf<Long, Boolean>() }
+            val rescan = {
+                selected.clear()
+                loading = true
+                scanRequest++
+                Unit
+            }
+            LaunchedEffect(scanRequest) {
+                loading = true
+                selected.clear()
                 val loaded = runCatching {
                     withContext(Dispatchers.IO) { loadMyMoments(options) }
                 }.getOrElse {
@@ -1723,15 +1734,11 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                 AlertDialogContent(
                     title = { StyleTitle("没有可删除的朋友圈") },
                     text = { Text("当前筛选条件下没有找到你自己的朋友圈。可以返回放宽年份范围或调大数量上限。") },
-                    confirmButton = { Button(onClick = onDismiss) { Text("知道了") } },
-                    dismissButton = {},
+                    confirmButton = { Button(onClick = rescan) { Text("重新扫描") } },
+                    dismissButton = { TextButton(onDismiss) { Text("返回") } },
                 )
                 return@showComposeDialog
             }
-
-            // 第二步：列表勾选。默认全选，用户可逐条取消。
-            val selected = remember { mutableStateMapOf<Long, Boolean>() }
-            if (selected.isEmpty()) items.forEach { selected[it.snsId] = true }
 
             val selectedCount = selected.count { it.value }
             val listBg = Color(0xFFF2F2F7)
@@ -1798,7 +1805,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                         }
 
                         Text(
-                            text = "点卡片可切换勾选；缩略图若加载失败请以微信原朋友圈为准",
+                            text = "默认不勾选。点卡片可勾选，点预览可核对原帖。",
                             fontSize = 11.sp,
                             color = textSub,
                             modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 0.dp),
@@ -1857,10 +1864,14 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                             onDismiss()
                             confirmAndDelete(context, picked, options)
                         },
+                        enabled = selectedCount > 0,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("删除选中（$selectedCount）") }
                 },
-                dismissButton = { TextButton(onDismiss) { Text("返回") } },
+                dismissButton = {
+                    TextButton(onDismiss) { Text("返回") }
+                    TextButton(rescan) { Text("重新扫描") }
+                },
             )
         }
     }
@@ -1874,18 +1885,21 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
      */
     @Composable
     private fun MomentThumb(
-        url: String,
+        sources: List<String>,
         cacheKey: String,
         modifier: Modifier = Modifier,
         contentScale: ContentScale = ContentScale.Crop,
     ) {
         var bitmap by remember(cacheKey) { mutableStateOf(thumbCache.get(cacheKey)) }
         var failed by remember(cacheKey) { mutableStateOf(false) }
-        LaunchedEffect(cacheKey, url) {
+        LaunchedEffect(cacheKey, sources) {
             if (bitmap != null) return@LaunchedEffect
-            val loaded = loadBitmap(cacheKey, url)
-            bitmap = loaded
-            failed = loaded == null
+            for (source in sources) {
+                val loaded = loadBitmap(cacheKey, source) ?: continue
+                bitmap = loaded
+                return@LaunchedEffect
+            }
+            failed = true
         }
         // 加载中显示「…」，失败显示「×」，成功才画图。
         // 这样界面上不会出现「什么都没有」的灰块，也便于区分「没下载到」和「没渲染」。
@@ -1920,9 +1934,9 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
     ): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
         thumbCache.get(cacheKey)?.let { return@withContext it }
         if (url.startsWith("/")) {
-            return@withContext android.graphics.BitmapFactory.decodeFile(url)?.also {
-                thumbCache.put(cacheKey, it)
-            }
+            return@withContext decodePreview { options ->
+                android.graphics.BitmapFactory.decodeFile(url, options)
+            }?.also { thumbCache.put(cacheKey, it) }
         }
         if (!isLoadableImageUrl(url)) return@withContext null
         // 微信 CDN 有 http-only 的老域名，也有只认 https 的；强制升级会整批失败，
@@ -1973,6 +1987,19 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
         return null
     }
 
+    private fun decodePreview(
+        decode: (android.graphics.BitmapFactory.Options) -> android.graphics.Bitmap?,
+    ): android.graphics.Bitmap? {
+        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        decode(options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(options.outWidth, options.outHeight) / sample > 768) sample *= 2
+        options.inSampleSize = sample
+        options.inJustDecodeBounds = false
+        return decode(options)
+    }
+
     /**
      * 真正下载一张图。
      *
@@ -2013,7 +2040,9 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     WeLogger.w(TAG, "图片响应为空（0 字节）：$url")
                     return@withContext null
                 }
-                val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bitmap = decodePreview { options ->
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                }
                 if (bitmap == null) {
                     val head = bytes.take(16).joinToString("") { "%02X".format(it) }
                     WeLogger.w(TAG, "图片解码失败（${bytes.size} 字节，头 $head）：$url")
@@ -2146,10 +2175,10 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     color = Color(0xFF8E8E93),
                 )
             } else {
-                item.images.forEach { url ->
+                item.images.forEachIndexed { index, sources ->
                     MomentThumb(
-                        url = url,
-                        cacheKey = "${item.snsId}_$url",
+                        sources = sources,
+                        cacheKey = "${item.snsId}_${index}_${sources.hashCode()}",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2248,10 +2277,10 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                 if (item.images.isNotEmpty()) {
                     Spacer(Modifier.height(5.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        item.images.forEach { url ->
+                        item.images.forEachIndexed { index, sources ->
                             MomentThumb(
-                                url = url,
-                                cacheKey = "${item.snsId}_$url",
+                                sources = sources,
+                                cacheKey = "${item.snsId}_${index}_${sources.hashCode()}",
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(RoundedCornerShape(8.dp))

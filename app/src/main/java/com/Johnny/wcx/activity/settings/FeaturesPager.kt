@@ -103,23 +103,7 @@ fun FeaturesPager(onOpenCategory: (String) -> Unit) {
     val query = queryState.text.toString()
     val searching = query.isNotBlank()
 
-    // 设置页搜索**显式排除「密友功能」分类**：避免随便搜一个词就把密友入口暴露出来。
-    // 密友入口固定在分类列表最后一项；直接进入分类仍可看到其中的开关。
-    val searchableItems = remember {
-        VisibleHookItems
-            .filterIsInstance<SwitchFeature>()
-            .filter { item -> "密友功能" !in item.categories }
-            // 当前微信版本上已被微信移除/改版、开了也不会生效的功能：直接不出现，
-            // 不显示「失效/需适配」之类提示（用户看到只会以为模块坏了、想点修复）。
-            .filter { item -> item.unavailableReason == null }
-    }
-    val filteredItems = remember(query) {
-        if (!searching) emptyList()
-        else searchableItems.filter {
-            it.name.contains(query, ignoreCase = true) ||
-                    it.description.contains(query, ignoreCase = true)
-        }
-    }
+    val searchGroups = rememberFeatureSearchGroups(query)
     val switchStates = remember { mutableStateMapOf<String, Boolean>() }
 
     // 每个分类的启用概况（已启用 / 总数），用于分类卡片副标题
@@ -223,38 +207,7 @@ fun FeaturesPager(onOpenCategory: (String) -> Unit) {
         }
 
         if (searching) {
-            // Search results replace the category list while a query is active
-            if (filteredItems.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "未匹配到任何相关功能",
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                }
-            } else {
-                itemsIndexed(filteredItems, key = { _, item -> item.name }) { index, item ->
-                    Column(
-                        modifier = Modifier
-                            .then(if (index == 0) Modifier.padding(top = 12.dp) else Modifier)
-                            .groupedCardItem(index, filteredItems.size),
-                    ) {
-                        FeatureRow(
-                            item = item,
-                            // 开关显示以运行时真值为准（SwitchFeature.isEnabled 即 WePrefs 的封装），
-                            // 本地 map 只缓存本次会话的点击结果，避免「显示关了实际开着」的错位。
-                            checked = switchStates[item.name] ?: ((item as? SwitchFeature)?.isEnabled == true),
-                            onCheckedChange = { switchStates[item.name] = it },
-                        )
-                    }
-                }
-            }
+            featureSearchResults(searchGroups, switchStates, onOpenCategory)
         } else {
             if (showAprilFools) {
                 item {

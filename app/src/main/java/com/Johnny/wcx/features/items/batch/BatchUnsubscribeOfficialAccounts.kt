@@ -143,22 +143,31 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
         val username: String,
         val nickname: String,
         val remark: String,
-        val lastActive: Long
+        val lastActive: Long,
+        val avatarUrl: String,
     ) {
         val title: String get() = remark.ifBlank { nickname }.ifBlank { username }
     }
 
-    /** 读取全部关注的公众号（rcontact.username like 'gh_%'），join rconversation 取最后活跃时间。 */
+    /** 已关注、微信识别为公众号且登记为订阅号或服务号的账号。 */
     private fun loadAccounts(): List<BizAccount> {
         val rows = WeDatabaseApi.executeQuery(
             """
             SELECT r.username AS username,
                    IFNULL(r.nickname, '') AS nickname,
                    IFNULL(r.conRemark, '') AS conRemark,
-                   IFNULL(c.conversationTime, 0) AS conversationTime
+                   IFNULL(c.conversationTime, 0) AS conversationTime,
+                   COALESCE(NULLIF(i.reserved2, ''), i.reserved1, '') AS avatarUrl
             FROM rcontact r
+            LEFT JOIN img_flag i ON i.username = r.username
             LEFT JOIN rconversation c ON c.username = r.username
-            WHERE r.username LIKE 'gh_%'
+            WHERE r.username GLOB 'gh_*'
+              AND (r.type & 1) != 0
+              AND (r.verifyFlag & 8) != 0
+              AND EXISTS (
+                  SELECT 1 FROM bizinfo b
+                  WHERE b.username = r.username AND b.type IN (0, 1)
+              )
             """.trimIndent()
         )
         val result = ArrayList<BizAccount>(rows.size)
@@ -169,7 +178,8 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
                 username = username,
                 nickname = row["nickname"]?.toString().orEmpty(),
                 remark = row["conRemark"]?.toString().orEmpty(),
-                lastActive = (row["conversationTime"] as? Number)?.toLong() ?: 0L
+                lastActive = (row["conversationTime"] as? Number)?.toLong() ?: 0L,
+                avatarUrl = row["avatarUrl"]?.toString().orEmpty(),
             )
         }
         return result
@@ -199,7 +209,7 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
     private fun showSelector(context: ComponentActivity, accounts: List<BizAccount>) {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         val times = accounts.associate { it.username to it.lastActive }
-        val contacts = accounts.map { WeOfficialAccount(it.username, it.title, "") }
+        val contacts = accounts.map { WeOfficialAccount(it.username, it.title, it.avatarUrl) }
         showComposeDialog(context) {
             var byActive by remember { mutableStateOf(sortByActive) }
             var native by remember { mutableStateOf(useNative) }

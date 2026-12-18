@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,7 @@ import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.fs.KnownPaths
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,9 +106,9 @@ object ScheduledMessage : ClickableFeature() {
         val hour: Int = 9,
         val minute: Int = 0,
         val repeatDaily: Boolean = true,
-        var enabled: Boolean = true,
+        val enabled: Boolean = true,
         val oneTimeOnly: Boolean = false,
-        var nextSendTime: Long = 0,
+        val nextSendTime: Long = 0,
         val segments: List<MessageSegment> = emptyList()
     ) : java.io.Serializable
 
@@ -119,7 +121,15 @@ object ScheduledMessage : ClickableFeature() {
         LINK("链接")
     }
 
-    private var schedules by prefOption("scheduled_messages", emptyList<ScheduleConfig>())
+    private var storedSchedules by prefOption("scheduled_messages", emptyList<ScheduleConfig>())
+    private val scheduleLock = Any()
+    private val scheduleState by lazy { MutableStateFlow(storedSchedules) }
+    private val schedules: List<ScheduleConfig> get() = scheduleState.value
+
+    private fun storeSchedules(next: List<ScheduleConfig>) {
+        storedSchedules = next
+        scheduleState.value = next
+    }
     private val activeAlarms = ConcurrentHashMap<String, PendingIntent>()
     private val timerJobs = ConcurrentHashMap<String, Job>()
 
@@ -172,7 +182,8 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    private fun scheduleAlarm(schedule: ScheduleConfig, allowCatchUp: Boolean = true) {
+    private fun scheduleAlarm(schedule: ScheduleConfig, allowCatchUp: Boolean = true) = synchronized(scheduleLock) {
+        if (!schedule.enabled || schedules.none { it == schedule }) return@synchronized
         val context = HostInfo.application
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(ALARM_ACTION).apply {
@@ -188,12 +199,12 @@ object ScheduledMessage : ClickableFeature() {
 
         val triggerTime =
             if (allowCatchUp) calculateNextTriggerTime(schedule) else calculateNextOccurrence(schedule)
-        if (triggerTime <= 0) return
-        schedule.nextSendTime = triggerTime
-        updateSchedule(schedule)
+        if (triggerTime <= 0) return@synchronized
+        val scheduled = schedule.copy(nextSendTime = triggerTime)
+        updateSchedule(scheduled, expected = schedule)
 
         // 进程内定时器：只要微信进程存活就保证准点触发，不受系统闹钟权限/省电策略影响
-        scheduleInProcess(schedule)
+        scheduleInProcess(scheduled)
 
         runCatching {
             val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -228,6 +239,7 @@ object ScheduledMessage : ClickableFeature() {
                 WeLogger.e(TAG, "fallback alarm also failed for ${schedule.id}", e2)
             }
         }
+        Unit
     }
 
     /**
@@ -308,10 +320,11 @@ object ScheduledMessage : ClickableFeature() {
 
         // 发送前先把每日任务的 nextSendTime 推进到下一个自然日并落库：
         // 迟到/重复的同刻触发会被上面的时间守卫直接拦截，确保同一时间窗内只发送一次
-        if (!schedule.oneTimeOnly && schedule.repeatDaily) {
-            schedule.nextSendTime = calculateNextOccurrence(schedule)
-            updateSchedule(schedule)
-        }
+        val next = if (!schedule.oneTimeOnly && schedule.repeatDaily) {
+            schedule.copy(nextSendTime = calculateNextOccurrence(schedule)).also {
+                if (!updateSchedule(it, expected = schedule)) return
+            }
+        } else schedule
 
         runCatching {
             if (schedule.segments.isNotEmpty()) {
@@ -330,13 +343,13 @@ object ScheduledMessage : ClickableFeature() {
             WeLogger.e(TAG, "failed to send scheduled message", it)
         }
 
-        if (schedule.oneTimeOnly) {
-            schedule.enabled = false
-            updateSchedule(schedule)
-            cancelAlarm(schedule)
-        } else if (schedule.repeatDaily) {
-            // 发送完成后的重排严格取下一个自然日，不进补发窗口（补发仅限启用/注册时的错过场景）
-            scheduleAlarm(schedule, allowCatchUp = false)
+        if (next.oneTimeOnly) {
+            synchronized(scheduleLock) {
+                if (updateSchedule(next.copy(enabled = false), expected = next)) cancelAlarm(next)
+            }
+        } else if (next.repeatDaily) {
+            // 重排前核对当前任务，避免刚刚暂停或删除的任务被重新启用。
+            scheduleAlarm(next, allowCatchUp = false)
         }
     }
 
@@ -418,20 +431,28 @@ object ScheduledMessage : ClickableFeature() {
         }.onFailure { WeLogger.w(TAG, "cancel alarm failed for ${schedule.id}", it) }
     }
 
-    private fun addSchedule(schedule: ScheduleConfig) {
-        schedules = schedules + schedule
-        if (schedule.enabled) {
-            scheduleAlarm(schedule)
+    private fun addSchedule(schedule: ScheduleConfig) = synchronized(scheduleLock) {
+        storeSchedules(schedules + schedule)
+        if (schedule.enabled) scheduleAlarm(schedule)
+    }
+
+    private fun updateSchedule(schedule: ScheduleConfig, expected: ScheduleConfig? = null): Boolean =
+        synchronized(scheduleLock) {
+            val current = schedules.firstOrNull { it.id == schedule.id } ?: return@synchronized false
+            if (expected != null && current != expected) return@synchronized false
+            storeSchedules(schedules.map { if (it.id == schedule.id) schedule else it })
+            true
         }
-    }
 
-    private fun updateSchedule(schedule: ScheduleConfig) {
-        schedules = schedules.map { if (it.id == schedule.id) schedule else it }
-    }
-
-    private fun deleteSchedule(schedule: ScheduleConfig) {
+    private fun replaceSchedule(schedule: ScheduleConfig) = synchronized(scheduleLock) {
+        if (!updateSchedule(schedule)) return@synchronized
         cancelAlarm(schedule)
-        schedules = schedules.filter { it.id != schedule.id }
+        if (schedule.enabled) scheduleAlarm(schedule)
+    }
+
+    private fun deleteSchedule(schedule: ScheduleConfig) = synchronized(scheduleLock) {
+        storeSchedules(schedules.filter { it.id != schedule.id })
+        cancelAlarm(schedule)
     }
 
     private fun segmentsSummary(segments: List<MessageSegment>): String {
@@ -535,6 +556,25 @@ object ScheduledMessage : ClickableFeature() {
             var showAddDialog by remember { mutableStateOf(false) }
             var showEditDialog by remember { mutableStateOf(false) }
             var editingSchedule by remember { mutableStateOf<ScheduleConfig?>(null) }
+            var pendingDeletion by remember { mutableStateOf<ScheduleConfig?>(null) }
+            val visibleSchedules by scheduleState.collectAsState()
+            val deletion = pendingDeletion
+
+            if (deletion != null) {
+                AlertDialogContent(
+                    title = { Text("删除定时任务？") },
+                    text = { Text("发给 ${deletion.talkerName} 的这项定时任务将被取消。") },
+                    dismissButton = { TextButton({ pendingDeletion = null }) { Text("取消") } },
+                    confirmButton = {
+                        Button(onClick = {
+                            deleteSchedule(deletion)
+                            pendingDeletion = null
+                            showToast("定时任务已删除")
+                        }) { Text("删除") }
+                    },
+                )
+                return@showComposeDialog
+            }
 
             if (showAddDialog) {
                 ScheduleEditorDialog(
@@ -549,27 +589,29 @@ object ScheduledMessage : ClickableFeature() {
                 ScheduleEditorDialog(
                     onDismiss = { showEditDialog = false },
                     onSave = { schedule ->
-                        updateSchedule(schedule)
-                        // 编辑后重新计算并设置闹钟（时间可能已变更）
-                        if (schedule.enabled) scheduleAlarm(schedule)
+                        replaceSchedule(schedule)
                         showToast("定时任务已更新")
                         showEditDialog = false
                     },
-                    existing = editingSchedule!!
+                    existing = editingSchedule!!,
+                    onDelete = {
+                        pendingDeletion = editingSchedule
+                        showEditDialog = false
+                    },
                 )
             } else {
                 AlertDialogContent(
                     title = { Text("定时发送消息") },
                     text = {
                         DefaultColumn(scrollable = true) {
-                            if (schedules.isEmpty()) {
+                            if (visibleSchedules.isEmpty()) {
                                 Text(
                                     "还没有定时任务，点击下方按钮添加",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 16.dp)
                                 )
                             } else {
-                                schedules.forEach { schedule ->
+                                visibleSchedules.forEach { schedule ->
                                     AppearanceSettingsListItem(
                                         modifier = Modifier.clickable {
                                             editingSchedule = schedule
@@ -591,13 +633,7 @@ object ScheduledMessage : ClickableFeature() {
                                             Switch(
                                                 checked = schedule.enabled,
                                                 onCheckedChange = { enabled ->
-                                                    schedule.enabled = enabled
-                                                    if (enabled) {
-                                                        scheduleAlarm(schedule)
-                                                    } else {
-                                                        cancelAlarm(schedule)
-                                                    }
-                                                    updateSchedule(schedule)
+                                                    replaceSchedule(schedule.copy(enabled = enabled))
                                                 }
                                             )
                                         }
@@ -620,7 +656,8 @@ object ScheduledMessage : ClickableFeature() {
     private fun ScheduleEditorDialog(
         onDismiss: () -> Unit,
         onSave: (ScheduleConfig) -> Unit,
-        existing: ScheduleConfig? = null
+        existing: ScheduleConfig? = null,
+        onDelete: (() -> Unit)? = null,
     ) {
         val isEditing = existing != null
         val contacts = remember {
@@ -739,7 +776,10 @@ object ScheduledMessage : ClickableFeature() {
                     )
                 }
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+            dismissButton = {
+                if (onDelete != null) TextButton(onDelete) { Text("删除任务") }
+                TextButton(onDismiss) { Text("取消") }
+            },
             confirmButton = {
                 Button(onClick = {
                     val h = timePickerState.hour

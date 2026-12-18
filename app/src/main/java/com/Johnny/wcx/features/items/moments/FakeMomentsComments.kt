@@ -1,6 +1,7 @@
 package com.Johnny.wcx.features.items.moments
 
-import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -26,7 +27,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -146,19 +146,20 @@ object FakeMomentsComments : ClickableFeature(), WeMomentsContextMenuApi.IMenuIt
                             style = MaterialTheme.typography.bodySmall,
                         )
 
-                        AppearanceSettingsListItem(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { randomMode = !randomMode },
-                            headlineContent = { Text("随机分配") },
-                            supportingContent = {
-                                Text(
-                                    if (randomMode) "每位好友各自随机取一条，同批可能重复"
-                                    else "轮转分配：洗牌后依次发给不同好友，同批不重复"
-                                )
-                            },
-                            trailingContent = { Switch(checked = randomMode, onCheckedChange = null) },
-                        )
+                        AppearanceSettingsSection("模板分配") {
+                            AppearanceSettingsSegments(
+                                options = listOf("轮转分配", "随机分配"),
+                                selectedIndex = if (randomMode) 1 else 0,
+                            ) { randomMode = it == 1 }
+                            Text(
+                                "轮转分配（默认）：先打乱模板顺序，用完一轮才重新从头分配。",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                "随机分配：每位好友独立抽一条。同一批可能重复，也可能有模板没被抽到。",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
 
                         HorizontalDivider()
 

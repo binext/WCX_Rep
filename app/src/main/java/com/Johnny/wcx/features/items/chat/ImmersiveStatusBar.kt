@@ -52,7 +52,7 @@ object ImmersiveStatusBar : SwitchFeature() {
         val statusPainter: View?,
         val standalone: Boolean,
         var statusTop: Int,
-        val launcherList: RecyclerView? = null,
+        val launcherList: View? = null,
         var waitedForHomeRows: Boolean = false,
         var launcherWasCovered: Boolean = false,
         var launcherChromeActive: Boolean = false,
@@ -129,7 +129,8 @@ object ImmersiveStatusBar : SwitchFeature() {
             val window = activity.window
             val launcherList = if (sharedLauncher) {
                 decor.findViewById<View>(LAUNCHER_TAB_CONTAINER)
-                    ?.findViewWhich<View> { it is WxRecyclerView } as? RecyclerView
+                    ?.findViewWhich<View> { it is WxRecyclerView }
+                    ?: decor.findViewWhich<View> { it is WxRecyclerView }
             } else null
             ChatWindow(
                 layout, window.statusBarColor,
@@ -199,7 +200,7 @@ object ImmersiveStatusBar : SwitchFeature() {
                     applyTitleInset(state)
                 } else {
                     updateLauncherChrome(activity, state)
-                    val list = state.launcherList
+                    val list = state.launcherList as? RecyclerView
                     if (state.launcherChromeActive && !state.waitedForHomeRows && list != null &&
                         list.isShown && list.childCount == 0 && (list.adapter?.itemCount ?: 0) > 0
                     ) {
@@ -372,7 +373,7 @@ object ImmersiveStatusBar : SwitchFeature() {
         if (!state.launcherChromeActive) {
             state.launcherChromeActive = true
             restoreStatusBar(activity, state)
-            WeLogger.i(TAG, "内嵌聊天返回：已在过渡前恢复首页状态栏")
+            WeLogger.i(TAG, "内嵌聊天返回：原生关闭回调恢复首页状态栏")
         }
     }
 
