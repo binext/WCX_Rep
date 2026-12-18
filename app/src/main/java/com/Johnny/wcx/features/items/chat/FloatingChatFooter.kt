@@ -356,8 +356,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             }
             val dark = footer.context.isDarkMode
             val density = footer.resources.displayMetrics.density
-            val baseOpacity = (100 - transparency) * 255 / 100
-            val opacity = if (useGlass) floatingChatGlassOpacity(baseOpacity, dark) else baseOpacity
+            val opacity = (100 - transparency) * 255 / 100
             val color = (opacity shl 24) or (if (dark) 0x242424 else 0xFFFFFF)
             val visibleBottom = (outlineBottom ?: footer.height).coerceIn(0, footer.height)
             val radius = minOf(cornerRadiusDp * density, footer.width / 2f, visibleBottom / 2f)
@@ -577,7 +576,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
 
         private fun applyInputHint(view: EditText, dark: Boolean) {
             val previous = inputHints[view]
-            val color = if (dark) 0xFFD6D6D6.toInt() else 0xFF414141.toInt()
+            val color = if (dark) 0xFFD6D6D6.toInt() else 0xFF252525.toInt()
             val current = view.hintTextColors ?: return
             if (previous?.applied === current && current.defaultColor == color) return
             val applied = ColorStateList.valueOf(color)
@@ -594,18 +593,19 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         private fun inputSurface(view: TextView, dark: Boolean, voiceButton: Boolean): Drawable {
             inputSurfaces[view]?.takeIf { it.dark == dark && it.voiceButton == voiceButton && it.glass == glassEnabled }
                 ?.let { return it.background }
-            val softened = glassEnabled && !voiceButton
+            val glassField = glassEnabled && !voiceButton
             val idleFill = when {
+                glassField && dark -> 0x52242424
+                glassField -> 0x6AFFFFFF
                 dark -> 0x12FFFFFF
-                softened -> 0x0D000000
                 else -> 0x08000000
             }
-            val idleStroke = if (dark) 0x31FFFFFF else if (softened) 0x20000000 else 0x17000000
-            val activeStroke = if (dark) 0x50FFFFFF else 0x38000000
+            val idleStroke = if (dark) 0x2AFFFFFF else 0x18000000
+            val activeStroke = if (dark) 0x48FFFFFF else 0x30000000
             val background = StateListDrawable().apply {
                 addState(
                     intArrayOf(if (voiceButton) android.R.attr.state_pressed else android.R.attr.state_focused),
-                    fieldShape(view, if (dark) 0x26FFFFFF else 0x11000000, activeStroke),
+                    fieldShape(view, if (glassField) idleFill else if (dark) 0x26FFFFFF else 0x11000000, activeStroke),
                 )
                 addState(intArrayOf(), fieldShape(view, idleFill, idleStroke))
             }

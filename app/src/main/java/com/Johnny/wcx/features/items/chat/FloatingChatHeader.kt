@@ -588,8 +588,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             if (bounds.width() <= 0 || bounds.height() <= 0) return
             val density = host.resources.displayMetrics.density
             val dark = host.context.isDarkMode
-            val baseOpacity = (100 - surfaceTransparency) * 255 / 100
-            val opacity = if (liquidGlass) floatingChatGlassOpacity(baseOpacity, dark) else baseOpacity
+            val opacity = (100 - surfaceTransparency) * 255 / 100
             val fill = (opacity shl 24) or (if (dark) 0x242424 else 0xFFFFFF)
             val stroke = ((opacity * (if (dark) 36 else 31) / 255) shl 24) or
                 (if (dark) 0xFFFFFF else 0x000000)

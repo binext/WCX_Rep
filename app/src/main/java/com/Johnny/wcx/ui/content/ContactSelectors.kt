@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -855,8 +856,10 @@ fun BaseContactSelector(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (leadingControl != null) {
-                                            leadingControl(contact)
-                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
+                                                leadingControl(contact)
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
                                         }
 
                                         AsyncImage(
@@ -973,8 +976,10 @@ private fun ContactPickerDialog(
     dismissButton: @Composable () -> Unit,
     confirmButton: (@Composable () -> Unit)?,
 ) {
-    BoxWithConstraints(modifier = modifier.widthIn(max = 480.dp).fillMaxWidth()) {
-        val cardHeight = if (fullScreen) maxHeight else minOf(maxHeight * 0.76f, 560.dp)
+    val compactHeight = minOf(LocalConfiguration.current.screenHeightDp.dp * 0.72f, 500.dp)
+    val maxWidth = if (fullScreen) 480.dp else 400.dp
+    BoxWithConstraints(modifier = modifier.widthIn(max = maxWidth).fillMaxWidth()) {
+        val cardHeight = if (fullScreen) maxHeight else minOf(maxHeight * 0.76f, compactHeight)
         Surface(
             modifier = Modifier.fillMaxWidth().height(cardHeight),
             shape = RoundedCornerShape(22.dp),

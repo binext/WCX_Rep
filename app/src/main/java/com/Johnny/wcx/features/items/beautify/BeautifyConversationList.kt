@@ -165,7 +165,7 @@ object BeautifyConversationList : ClickableFeature() {
                 decor.doOnPreDraw {
                     if (!isActive || !launcher.isShown) return@doOnPreDraw
                     val windowColor = (decor.background as? ColorDrawable)?.color
-                    WeLogger.d(TAG, "会话返回 snapshot=$hadSnapshot window=${windowColor?.toUInt()?.toString(16)}")
+                    WeLogger.d(TAG, "会话返回首帧 snapshotRemoved=$hadSnapshot window=${windowColor?.toUInt()?.toString(16)}")
                 }
             }
         }.onFailure { WeLogger.w(TAG, "会话返回兼容入口不可用", it) }

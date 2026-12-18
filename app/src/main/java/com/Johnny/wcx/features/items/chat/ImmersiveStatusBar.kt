@@ -13,6 +13,7 @@ import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import androidx.core.view.WindowCompat
 import com.Johnny.wcx.ui.utils.allViews
+import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.utils.android.runOnUiThread
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
@@ -20,6 +21,7 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.HostInfo
 import com.tencent.mm.pluginsdk.ui.chat.ChattingUILayout
 import com.tencent.mm.ui.chatting.ChattingUI
+import com.tencent.mm.view.recyclerview.WxRecyclerView
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 
@@ -33,6 +35,7 @@ object ImmersiveStatusBar : SwitchFeature() {
     override val defaultEnabled: Boolean = false
 
     private const val TAG = "ImmersiveStatusBar"
+    private const val LAUNCHER_TAB_CONTAINER = 2131377614
     private const val ACTION_BAR = "androidx.appcompat.widget.ActionBarContainer"
     private const val WINDOW_ACTION_BAR = "androidx.appcompat.widget.ActionBarOverlayLayout"
     private const val EDGE_WRAPPER = "com.tencent.mm.ui.widget.EdgeToEdgeWrapperLayout"
@@ -48,6 +51,10 @@ object ImmersiveStatusBar : SwitchFeature() {
         val statusPainter: View?,
         val standalone: Boolean,
         var statusTop: Int,
+        val launcherList: View? = null,
+        var launcherWasCovered: Boolean = false,
+        var launcherChromeActive: Boolean = false,
+        var returningToLauncher: Boolean = false,
         val clearedTopPadding: MutableMap<View, Int> = mutableMapOf(),
         var lastGeometry: String? = null,
         var title: View? = null,
@@ -71,7 +78,26 @@ object ImmersiveStatusBar : SwitchFeature() {
         if (HostInfo.versionCode == 3220L) {
             suppressHostStatusBarPaint()
             installStandaloneLayout()
+            installLauncherReturn()
         }
+    }
+
+    private fun installLauncherReturn() {
+        runCatching {
+            val controller = HostInfo.application.classLoader.loadClass("com.tencent.mm.ui.NewChattingTabUI")
+            val launcherField = controller.getDeclaredField("a").apply { isAccessible = true }
+            val boolean = Boolean::class.javaPrimitiveType
+            controller.getDeclaredMethod("g", boolean).hookAfter {
+                if (result == false) return@hookAfter
+                val activity = launcherField.get(thisObject) as? Activity ?: return@hookAfter
+                restoreLauncherChromeForReturn(activity)
+            }
+            controller.getDeclaredMethod("a", boolean, Int::class.javaPrimitiveType).hookAfter {
+                if (args[0] != true) return@hookAfter
+                val activity = launcherField.get(thisObject) as? Activity ?: return@hookAfter
+                restoreLauncherChromeForReturn(activity)
+            }
+        }.onFailure { WeLogger.w(TAG, "无法提前恢复内嵌聊天的共享状态栏", it) }
     }
 
     internal fun prepareLayout(layout: ChattingUILayout) {
@@ -99,10 +125,15 @@ object ImmersiveStatusBar : SwitchFeature() {
                 }
             } else null
             val window = activity.window
+            val launcherList = if (sharedLauncher) {
+                decor.findViewById<View>(LAUNCHER_TAB_CONTAINER)
+                    ?.findViewWhich<View> { it is WxRecyclerView }
+            } else null
             ChatWindow(
                 layout, window.statusBarColor,
                 if (Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced else null,
                 flags and LAYOUT_FLAGS, changeWindow, wrapper, statusPainter, activity is ChattingUI, statusTop,
+                launcherList = launcherList, launcherWasCovered = launcherList?.isShown == false,
             ).also {
                 activeChats[activity] = it
                 if (changeWindow) WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -110,15 +141,40 @@ object ImmersiveStatusBar : SwitchFeature() {
             }
         }
         observeChat(activity, layout)
+        if (state.launcherChromeActive) return
         state.statusTop = statusTop
         if (!state.standalone) {
             state.wrapper?.takeIf { it === layout.parent }?.let { clearTopInset(state, it) }
             clearTopInset(state, layout)
         }
+        applyChatStatusBar(activity)
+    }
+
+    private fun applyChatStatusBar(activity: Activity) {
         val window = activity.window
         if (window.statusBarColor != Color.TRANSPARENT) window.statusBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 29 && window.isStatusBarContrastEnforced) {
             window.isStatusBarContrastEnforced = false
+        }
+    }
+
+    private fun updateLauncherChrome(activity: Activity, state: ChatWindow) {
+        val list = state.launcherList ?: return
+        if (state.returningToLauncher) return
+        if (list.isShown) {
+            if (state.launcherWasCovered && !state.launcherChromeActive) {
+                state.launcherChromeActive = true
+                restoreStatusBar(activity, state)
+                WeLogger.i(TAG, "内嵌聊天返回：首页列表首帧恢复状态栏")
+            }
+        } else {
+            state.launcherWasCovered = true
+            if (state.launcherChromeActive) {
+                // 侧滑返回取消后，实时列表会再次被遮住。
+                state.launcherChromeActive = false
+                state.statusPainter?.invalidate()
+                applyChatStatusBar(activity)
+            }
         }
     }
 
@@ -139,6 +195,8 @@ object ImmersiveStatusBar : SwitchFeature() {
                 } else if (state.standalone) {
                     // 独立窗口的标题仍由 AppCompat 排版，只平移标题卡以避开状态栏。
                     applyTitleInset(state)
+                } else {
+                    updateLauncherChrome(activity, state)
                 }
             }
             true
@@ -210,7 +268,7 @@ object ImmersiveStatusBar : SwitchFeature() {
             registerUnhook(XposedBridge.hookMethod(draw, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) = executeHookAction(param) {
                     val view = thisObject as? View ?: return@executeHookAction
-                    if (!isEffective || activeChats.values.none { it.statusPainter === view && it.layout.isShown }) {
+                    if (!isEffective || activeChats.values.none { it.statusPainter === view && it.layout.isShown && !it.launcherChromeActive }) {
                         return@executeHookAction
                     }
                     // 只在当前聊天容器的这次绘制中透明化宿主色块。
@@ -291,24 +349,46 @@ object ImmersiveStatusBar : SwitchFeature() {
         return (statusTop - location[1] - layout.paddingTop).coerceIn(0, statusTop)
     }
 
+    /**
+     * 微信已确认离开聊天时先交还共享窗口的状态栏。
+     * 聊天视图的 padding 等到原生动画结束、视图隐藏后再恢复。
+     */
+    private fun restoreLauncherChromeForReturn(activity: Activity) {
+        if (activity.javaClass.name != "com.tencent.mm.ui.LauncherUI") return
+        val state = activeChats[activity] ?: return
+        if (state.standalone || state.returningToLauncher) return
+        state.returningToLauncher = true
+        if (!state.launcherChromeActive) {
+            state.launcherChromeActive = true
+            restoreStatusBar(activity, state)
+            WeLogger.i(TAG, "内嵌聊天返回：已在过渡前恢复首页状态栏")
+        }
+    }
+
+    private fun restoreStatusBar(activity: Activity, state: ChatWindow) {
+        state.statusPainter?.invalidate()
+        val window = activity.window
+        if (window.statusBarColor == Color.TRANSPARENT) window.statusBarColor = state.color
+        if (Build.VERSION.SDK_INT >= 29 && state.contrast != null &&
+            window.isStatusBarContrastEnforced != state.contrast
+        ) {
+            window.isStatusBarContrastEnforced = state.contrast
+        }
+    }
+
     private fun restore(activity: Activity) {
         val state = activeChats.remove(activity) ?: return
         if (activity.isFinishing || activity.isDestroyed || !activity.window.decorView.isAttachedToWindow) return
-        val window = activity.window
         restoreTitle(state)
         for ((view, top) in state.clearedTopPadding) {
             if (view.paddingTop == 0) {
                 view.setPadding(view.paddingLeft, top, view.paddingRight, view.paddingBottom)
             }
         }
-        state.statusPainter?.invalidate()
         if (state.changedWindowLayout) {
             restoreWindowLayout(activity, state.originalLayoutFlags)
         }
-        if (window.statusBarColor == Color.TRANSPARENT) window.statusBarColor = state.color
-        if (Build.VERSION.SDK_INT >= 29 && state.contrast != null) {
-            window.isStatusBarContrastEnforced = state.contrast
-        }
+        if (!state.launcherChromeActive) restoreStatusBar(activity, state)
         if (state.layout.isAttachedToWindow && FloatingChatHeader.isActive) {
             FloatingChatHeader.onImmersiveLayoutReady(state.layout)
         }

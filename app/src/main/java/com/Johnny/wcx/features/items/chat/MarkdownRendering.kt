@@ -17,20 +17,12 @@ import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import androidx.core.graphics.withTranslation
 import com.tencent.mm.ui.widget.MMNeat7extView
@@ -43,7 +35,11 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
-import com.Johnny.wcx.ui.content.TextButton
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
+import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.isDarkMode
@@ -311,72 +307,42 @@ object MarkdownRendering : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("Markdown 渲染") },
                 text = {
-                    Column {
+                    AppearanceSettingsColumn {
                         var useMarkwon by remember { mutableStateOf(WePrefs.getBoolOrFalse(KEY_USE_MARKWON)) }
-
-                        Text(
-                            "解析与渲染引擎",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                useMarkwon = false
-                                WePrefs.putBool(KEY_USE_MARKWON, false)
-                            },
-                            trailingContent = { RadioButton(!useMarkwon, null) },
-                            supportingContent = { Text("使用 Rust crate 解析并转换为 HTML, 再使用 android.text.HTML 渲染") },
-                            headlineContent = { Text("markdown-rs + Html") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                useMarkwon = true
-                                WePrefs.putBool(KEY_USE_MARKWON, true)
-                            },
-                            trailingContent = { RadioButton(useMarkwon, null) },
-                            supportingContent = { Text("使用 Markwon Java 库直接渲染 Markdown") },
-                            headlineContent = { Text("Markwon") },
-                        )
-
-                        var noTextSizing by
-                        remember { mutableStateOf(WePrefs.getBoolOrFalse(KEY_NO_TEXT_SIZING)) }
-                        Text(
-                            "通用引擎设定",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                noTextSizing = !noTextSizing
-                                WePrefs.putBool(KEY_NO_TEXT_SIZING, noTextSizing)
-                            },
-                            trailingContent = { Switch(noTextSizing, null) },
-                            supportingContent = { Text("不对 Headers, Subheaders 等组件改变字体大小") },
-                            headlineContent = { Text("禁止改变字体大小") },
-                        )
-
-                        var compactHtml by
-                        remember { mutableStateOf(WePrefs.getBoolOrFalse(KEY_COMPACT_HTML)) }
-                        Text(
-                            "markdown-rs + Html 引擎设定",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                compactHtml = !compactHtml
-                                WePrefs.putBool(KEY_COMPACT_HTML, compactHtml)
-                            },
-                            trailingContent = { Switch(compactHtml, null) },
-                            supportingContent = { Text("使用一个而非两个换行来分段") },
-                            headlineContent = { Text("使用紧凑 HTML 渲染") },
-                        )
+                        var noTextSizing by remember { mutableStateOf(WePrefs.getBoolOrFalse(KEY_NO_TEXT_SIZING)) }
+                        var compactHtml by remember { mutableStateOf(WePrefs.getBoolOrFalse(KEY_COMPACT_HTML)) }
+                        AppearanceSettingsSection("解析与渲染引擎") {
+                            AppearanceSettingsSegments(
+                                options = listOf("markdown-rs", "Markwon"),
+                                selectedIndex = if (useMarkwon) 1 else 0,
+                            ) {
+                                useMarkwon = it == 1
+                                WePrefs.putBool(KEY_USE_MARKWON, useMarkwon)
+                            }
+                            Text(
+                                if (useMarkwon) "使用 Markwon 直接渲染 Markdown"
+                                else "使用 markdown-rs 解析并转换为 HTML",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        AppearanceSettingsSection("显示") {
+                            AppearanceSettingsSwitch(
+                                "禁止改变字体大小", noTextSizing, "保留标题等元素原来的字号",
+                            ) {
+                                noTextSizing = it
+                                WePrefs.putBool(KEY_NO_TEXT_SIZING, it)
+                            }
+                            AppearanceSettingsSwitch(
+                                "紧凑 HTML 渲染", compactHtml, "markdown-rs 分段时只换一行",
+                                enabled = !useMarkwon,
+                            ) {
+                                compactHtml = it
+                                WePrefs.putBool(KEY_COMPACT_HTML, it)
+                            }
+                        }
                     }
                 },
-                confirmButton = { TextButton(onDismiss) { Text("关闭") } }
+                confirmButton = { Button(onDismiss) { Text("关闭") } }
             )
         }
     }

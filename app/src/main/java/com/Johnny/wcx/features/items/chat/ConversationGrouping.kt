@@ -93,9 +93,13 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.items.contacts.HideContacts
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.IconButton
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.InjectedUiTheme
@@ -382,117 +386,31 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("对话分组") },
                 text = {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    ) {
-                        // 总开关
-                        ListItem(
-                            modifier = Modifier.clickable { masterEnabled = !masterEnabled },
-                            trailingContent = {
-                                Switch(checked = masterEnabled, onCheckedChange = null)
-                            },
-                            headlineContent = { Text("总开关", fontWeight = FontWeight.SemiBold) },
-                            supportingContent = {
-                                Text("向主页顶部添加 Tab 栏，将对话分组\n建议同时启用「界面美化/隐藏主页下滑「最近」页」")
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("主页显示") {
+                            AppearanceSettingsSwitch(
+                                "显示对话分组", masterEnabled, "在会话列表顶部显示分组标签",
+                            ) { masterEnabled = it }
+                        }
+                        AppearanceSettingsSection("顶部标签外观") {
+                            AppearanceSettingsSlider("字体大小", textSpInput, TAB_TEXT_SP_MIN..TAB_TEXT_SP_MAX, suffix = " sp") {
+                                textSpInput = it
                             }
-                        )
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        // 顶部标签外观（字号 / 按钮内边距）：旧版写死 14sp + 18/9dp 偏大
-                        Text(
-                            text = "顶部标签外观",
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                        ListItem(
-                            headlineContent = { Text("字体大小：${textSpInput} sp") },
-                            supportingContent = {
-                                Slider(
-                                    value = textSpInput.toFloat(),
-                                    onValueChange = {
-                                        textSpInput = it.toInt().coerceIn(TAB_TEXT_SP_MIN, TAB_TEXT_SP_MAX)
-                                    },
-                                    valueRange = TAB_TEXT_SP_MIN.toFloat()..TAB_TEXT_SP_MAX.toFloat(),
-                                    steps = TAB_TEXT_SP_MAX - TAB_TEXT_SP_MIN - 1,
-                                )
+                            AppearanceSettingsSlider("横向内边距", padHInput, TAB_PAD_H_MIN..TAB_PAD_H_MAX) {
+                                padHInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("按钮横向内边距：${padHInput} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = padHInput.toFloat(),
-                                    onValueChange = {
-                                        padHInput = it.toInt().coerceIn(TAB_PAD_H_MIN, TAB_PAD_H_MAX)
-                                    },
-                                    valueRange = TAB_PAD_H_MIN.toFloat()..TAB_PAD_H_MAX.toFloat(),
-                                    steps = TAB_PAD_H_MAX - TAB_PAD_H_MIN - 1,
-                                )
+                            AppearanceSettingsSlider("纵向内边距", padVInput, TAB_PAD_V_MIN..TAB_PAD_V_MAX) {
+                                padVInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("按钮纵向内边距：${padVInput} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = padVInput.toFloat(),
-                                    onValueChange = {
-                                        padVInput = it.toInt().coerceIn(TAB_PAD_V_MIN, TAB_PAD_V_MAX)
-                                    },
-                                    valueRange = TAB_PAD_V_MIN.toFloat()..TAB_PAD_V_MAX.toFloat(),
-                                    steps = TAB_PAD_V_MAX - TAB_PAD_V_MIN - 1,
-                                )
-                            }
-                        )
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        // 新增自定义分组
-                        Button(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            onClick = {
+                        }
+                        AppearanceSettingsSection("自定义分组") {
+                            AppearanceSettingsEntry("新增分组", "为对话建立一个新分组") {
                                 showCreateGroupDialog(context)
                             }
-                        ) {
-                            Icon(
-                                imageVector = MaterialSymbols.Outlined.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("新增自定义分组")
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        // 已创建分组列表
-                        if (groups.isEmpty()) {
-                            Text(
-                                "暂无自定义分组",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        } else {
                             groups.forEach { group ->
-                                ListItem(
-                                    modifier = Modifier.clickable {
-                                        showEditGroupDialog(
-                                            context = context,
-                                            group = group
-                                        )
-                                    },
-                                    headlineContent = { Text(group.name) },
-                                    trailingContent = {
-                                        Icon(
-                                            imageVector = MaterialSymbols.Outlined.Settings,
-                                            contentDescription = "配置分组",
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                )
+                                AppearanceSettingsEntry(group.name, "编辑分组") {
+                                    showEditGroupDialog(context = context, group = group)
+                                }
                             }
                         }
                     }
@@ -1409,174 +1327,174 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
         }
 
         AlertDialogContent(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(),
             title = { Text(title) },
             text = {
-                DefaultColumn {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("分组名称") },
-                        singleLine = true
-                    )
+                AppearanceSettingsColumn {
+                    AppearanceSettingsSection("基本信息") {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("分组名称") },
+                            singleLine = true
+                        )
 
-                    var typeExpanded by remember { mutableStateOf(false) }
-                    Column {
-                        Text("归拢模式", style = MaterialTheme.typography.labelSmall)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { typeExpanded = true }
-                                .padding(vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = when (type) {
-                                    GroupType.MANUAL -> "手动选择"
-                                    GroupType.PRESET_UNREAD -> "自动所有未读"
-                                    GroupType.PRESET_GROUPS -> "自动所有群聊"
-                                    GroupType.PRESET_OFFICIALS -> "自动所有公众号"
-                                    GroupType.SQL -> "自定义 SQL 规则"
-                                },
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = typeExpanded,
-                            onDismissRequest = { typeExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("手动选择") },
-                                onClick = {
-                                    type = GroupType.MANUAL
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自动所有未读") },
-                                onClick = {
-                                    type = GroupType.PRESET_UNREAD
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自动所有群聊") },
-                                onClick = {
-                                    type = GroupType.PRESET_GROUPS
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自动所有公众号") },
-                                onClick = {
-                                    type = GroupType.PRESET_OFFICIALS
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自定义 SQL 规则") },
-                                onClick = {
-                                    type = GroupType.SQL
-                                    typeExpanded = false
-                                }
-                            )
-                        }
-                    }
-
-                    when (type) {
-                        GroupType.MANUAL -> {
-                            Text("已选择 $matchedCount 个对话")
-                            val context = LocalContext.current
-                            Button(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    showComposeDialog(context) {
-                                        // Load contacts asynchronously to avoid blocking the main
-                                        // thread and causing scrolling lag in the selection list.
-                                        var contacts by remember { mutableStateOf<List<IWeContact>?>(null) }
-
-                                        LaunchedEffect(Unit) {
-                                            withContext(Dispatchers.IO) {
-                                                contacts = WeDatabaseApi.getContacts()
-                                            }
-                                        }
-
-                                        val loadedContacts = contacts
-                                        if (loadedContacts != null) {
-                                            ContactsSelector(
-                                                title = "选择对话",
-                                                contacts = loadedContacts,
-                                                initialSelectedWxIds = members,
-                                                onDismiss = this.onDismiss,
-                                                onConfirm = {
-                                                    members = it
-                                                    this.onDismiss()
-                                                }
-                                            )
-                                        } else {
-                                            AlertDialogContent(
-                                                title = { Text("选择对话") },
-                                                text = {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(200.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        CircularProgressIndicator()
-                                                    }
-                                                },
-                                                dismissButton = {
-                                                    TextButton(this.onDismiss) { Text("取消") }
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
+                        var typeExpanded by remember { mutableStateOf(false) }
+                        Column {
+                            Text("分组方式", style = MaterialTheme.typography.labelSmall)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { typeExpanded = true }
+                                    .padding(vertical = 8.dp)
                             ) {
-                                Text("选择对话")
+                                Text(
+                                    text = when (type) {
+                                        GroupType.MANUAL -> "手动选择"
+                                        GroupType.PRESET_UNREAD -> "自动所有未读"
+                                        GroupType.PRESET_GROUPS -> "自动所有群聊"
+                                        GroupType.PRESET_OFFICIALS -> "自动所有公众号"
+                                        GroupType.SQL -> "自定义 SQL 规则"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = typeExpanded,
+                                onDismissRequest = { typeExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("手动选择") },
+                                    onClick = {
+                                        type = GroupType.MANUAL
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自动所有未读") },
+                                    onClick = {
+                                        type = GroupType.PRESET_UNREAD
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自动所有群聊") },
+                                    onClick = {
+                                        type = GroupType.PRESET_GROUPS
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自动所有公众号") },
+                                    onClick = {
+                                        type = GroupType.PRESET_OFFICIALS
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自定义 SQL 规则") },
+                                    onClick = {
+                                        type = GroupType.SQL
+                                        typeExpanded = false
+                                    }
+                                )
                             }
                         }
+                    }
+                    AppearanceSettingsSection("匹配规则") {
+                        when (type) {
+                            GroupType.MANUAL -> {
+                                Text("已选择 $matchedCount 个对话")
+                                val context = LocalContext.current
+                                Button(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        showComposeDialog(context) {
+                                            // Load contacts asynchronously to avoid blocking the main
+                                            // thread and causing scrolling lag in the selection list.
+                                            var contacts by remember { mutableStateOf<List<IWeContact>?>(null) }
 
-                        GroupType.PRESET_UNREAD -> {
-                            Text("自动归拢所有未读对话（当前匹配到 $matchedCount 个对话）")
-                        }
+                                            LaunchedEffect(Unit) {
+                                                withContext(Dispatchers.IO) {
+                                                    contacts = WeDatabaseApi.getContacts()
+                                                }
+                                            }
 
-                        GroupType.PRESET_GROUPS -> {
-                            Text("自动归拢所有群聊（当前匹配到 $matchedCount 个对话）")
-                        }
+                                            val loadedContacts = contacts
+                                            if (loadedContacts != null) {
+                                                ContactsSelector(
+                                                    title = "选择对话",
+                                                    contacts = loadedContacts,
+                                                    initialSelectedWxIds = members,
+                                                    onDismiss = this.onDismiss,
+                                                    onConfirm = {
+                                                        members = it
+                                                        this.onDismiss()
+                                                    }
+                                                )
+                                            } else {
+                                                AlertDialogContent(
+                                                    title = { Text("选择对话") },
+                                                    text = {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(200.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CircularProgressIndicator()
+                                                        }
+                                                    },
+                                                    dismissButton = {
+                                                        TextButton(this.onDismiss) { Text("取消") }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("选择对话")
+                                }
+                            }
 
-                        GroupType.PRESET_OFFICIALS -> {
-                            Text("自动归拢所有公众号（当前匹配到 $matchedCount 个对话）")
-                        }
+                            GroupType.PRESET_UNREAD -> {
+                                Text("自动归拢所有未读对话（当前匹配到 $matchedCount 个对话）")
+                            }
 
-                        GroupType.SQL -> {
-                            OutlinedTextField(
-                                value = selectFields,
-                                onValueChange = { selectFields = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("SELECT 字段") },
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                value = whereClause,
-                                onValueChange = { whereClause = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("WHERE 条件") },
-                                singleLine = false,
-                                maxLines = 4
-                            )
-                            Text(
-                                text = "当前匹配到 $matchedCount 个对话",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "数据源自 rcontact r, img_flag i, rconversation c\n示例: c.unReadCount > 0 AND r.username LIKE '%@chatroom'",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            GroupType.PRESET_GROUPS -> {
+                                Text("自动归拢所有群聊（当前匹配到 $matchedCount 个对话）")
+                            }
+
+                            GroupType.PRESET_OFFICIALS -> {
+                                Text("自动归拢所有公众号（当前匹配到 $matchedCount 个对话）")
+                            }
+
+                            GroupType.SQL -> {
+                                OutlinedTextField(
+                                    value = selectFields,
+                                    onValueChange = { selectFields = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("SELECT 字段") },
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = whereClause,
+                                    onValueChange = { whereClause = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("WHERE 条件") },
+                                    singleLine = false,
+                                    maxLines = 4
+                                )
+                                Text(
+                                    text = "当前匹配到 $matchedCount 个对话",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "数据源自 rcontact r, img_flag i, rconversation c\n示例: c.unReadCount > 0 AND r.username LIKE '%@chatroom'",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -1602,7 +1520,7 @@ object ConversationGrouping : ClickableFeature(), IResolveDex {
                         onSave(next)
                         showToast("已保存")
                     }
-                ) { Text("确定") }
+                ) { Text("保存") }
             }
         )
     }

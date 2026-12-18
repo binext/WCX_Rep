@@ -71,10 +71,13 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.items.chat.ConversationAggregation.syncFoldersToDatabase
 import com.Johnny.wcx.features.items.contacts.CustomLocalFriendAvatars
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.BaseContactSelector
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.EditIcon
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -2591,74 +2594,53 @@ object ConversationAggregation : ClickableFeature(),
             var memberEnabled by remember { mutableStateOf(mentionMemberEnabled) }
 
             AlertDialogContent(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(),
                 title = { Text("对话归拢") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 420.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("摘要颜色")
-                                    WeColorField(label = "[全体]/[有人@我]", value = atColor, onValueChange = { atColor = it })
-                                    WeColorField(label = "[N个聊天]/[N个消息]", value = countColor, onValueChange = { countColor = it })
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("[自己]", modifier = Modifier.weight(1f))
-                                        Switch(checked = selfEnabled, onCheckedChange = { selfEnabled = it })
-                                    }
-                                    if (selfEnabled) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            AppearanceSettingsSection("摘要与标题颜色") {
+                                WeColorField(label = "[全体]/[有人@我]", value = atColor, onValueChange = { atColor = it })
+                                WeColorField(label = "[N个聊天]/[N个消息]", value = countColor, onValueChange = { countColor = it })
+                                AppearanceSettingsSwitch("[自己]", selfEnabled) { selfEnabled = it }
+                                if (selfEnabled) {
                                     WeColorField(label = "[自己]", value = selfColor, onValueChange = { selfColor = it })
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("(群成员)", modifier = Modifier.weight(1f))
-                                        Switch(checked = memberEnabled, onCheckedChange = { memberEnabled = it })
-                                    }
-                                    if (memberEnabled) {
+                                }
+                                AppearanceSettingsSwitch("(群成员)", memberEnabled) { memberEnabled = it }
+                                if (memberEnabled) {
                                     WeColorField(label = "(群成员)", value = memberColor, onValueChange = { memberColor = it })
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("文件夹标题染色", modifier = Modifier.weight(1f))
-                                        Switch(checked = titleEnabled, onCheckedChange = { titleEnabled = it })
-                                    }
-                                    if (titleEnabled) {
-                                        WeColorField(label = "文件夹标题", value = titleColor, onValueChange = { titleColor = it })
-                                    }
+                                }
+                                AppearanceSettingsSwitch("文件夹标题染色", titleEnabled) { titleEnabled = it }
+                                if (titleEnabled) {
+                                    WeColorField(label = "文件夹标题", value = titleColor, onValueChange = { titleColor = it })
                                 }
                             }
-                            if (folders.isEmpty()) {
-                                item {
-                                    Text("暂无文件夹, 点击「新建」来创建一个")
+                        }
+                        item {
+                            AppearanceSettingsSection("文件夹管理") {
+                                AppearanceSettingsEntry("新建文件夹", "按成员或规则归拢对话") {
+                                    showCreateFolderDialog(context) { folders = loadFolders() }
+                                }
+                                AppearanceSettingsEntry("重载文件夹索引", "按已保存的规则重建") {
+                                    syncFoldersToDatabase()
+                                    showToast("已重建文件夹索引")
                                 }
                             }
-                            items(folders, key = { it.id }) { folder ->
+                        }
+                        items(folders, key = { it.id }) { folder ->
+                            AppearanceSettingsSection {
                                 FolderRow(folder) {
                                     showEditFolderDialog(
                                         context = context,
                                         folder = folder,
                                         onFolderUpdated = { folders = loadFolders() },
-                                        onFolderDeleted = { folders = loadFolders() }
+                                        onFolderDeleted = { folders = loadFolders() },
                                     )
                                 }
                             }
                         }
                     }
                 },
-                dismissButton = {
-                    TextButton(onDismiss) { Text("关闭") }
-                    TextButton(onClick = {
-                        syncFoldersToDatabase()
-                        showToast("已重建文件夹索引")
-                    }) { Text("重载") }
-                    TextButton(onClick = {
-                        showCreateFolderDialog(context) {
-                            folders = loadFolders()
-                        }
-                    }) { Text("新建") }
-                },
+                dismissButton = { TextButton(onDismiss) { Text("取消") } },
                 confirmButton = {
                     Button(onClick = {
                         mentionAtColor = atColor
@@ -2786,274 +2768,276 @@ object ConversationAggregation : ClickableFeature(),
         }
 
         AlertDialogContent(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
             title = { Text(title) },
             text = {
-                DefaultColumn {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("文件夹名称") },
-                        singleLine = true
-                    )
+                AppearanceSettingsColumn {
+                    AppearanceSettingsSection("基本信息") {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("文件夹名称") },
+                            singleLine = true
+                        )
 
-                    var typeExpanded by remember { mutableStateOf(false) }
-                    Column {
-                        Text("归拢模式", style = MaterialTheme.typography.labelSmall)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { typeExpanded = true }
-                                .padding(vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = when (type) {
-                                    FolderType.MANUAL -> "手动选择"
-                                    FolderType.PRESET_GROUPS -> "自动所有群聊"
-                                    FolderType.PRESET_OFFICIALS -> "自动所有公众号"
-                                    FolderType.SQL -> "自定义 SQL 规则"
-                                },
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = typeExpanded,
-                            onDismissRequest = { typeExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("手动选择") },
-                                onClick = {
-                                    type = FolderType.MANUAL
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自动所有群聊") },
-                                onClick = {
-                                    type = FolderType.PRESET_GROUPS
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自动所有公众号") },
-                                onClick = {
-                                    type = FolderType.PRESET_OFFICIALS
-                                    typeExpanded = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("自定义 SQL 规则") },
-                                onClick = {
-                                    type = FolderType.SQL
-                                    typeExpanded = false
-                                }
-                            )
+                        var typeExpanded by remember { mutableStateOf(false) }
+                        Column {
+                            Text("归拢方式", style = MaterialTheme.typography.labelSmall)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { typeExpanded = true }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = when (type) {
+                                        FolderType.MANUAL -> "手动选择"
+                                        FolderType.PRESET_GROUPS -> "自动所有群聊"
+                                        FolderType.PRESET_OFFICIALS -> "自动所有公众号"
+                                        FolderType.SQL -> "自定义 SQL 规则"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = typeExpanded,
+                                onDismissRequest = { typeExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("手动选择") },
+                                    onClick = {
+                                        type = FolderType.MANUAL
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自动所有群聊") },
+                                    onClick = {
+                                        type = FolderType.PRESET_GROUPS
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自动所有公众号") },
+                                    onClick = {
+                                        type = FolderType.PRESET_OFFICIALS
+                                        typeExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("自定义 SQL 规则") },
+                                    onClick = {
+                                        type = FolderType.SQL
+                                        typeExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
-
-                    when (type) {
-                        FolderType.MANUAL -> {
-                            Text("已选择 $matchedCount 个对话")
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val context = LocalContext.current
-                                Button(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        showComposeDialog(context) {
-                                            ContactsSelector(
-                                                title = "选择对话",
-                                                contacts = remember { WeDatabaseApi.getContacts() },
-                                                initialSelectedWxIds = members,
-                                                onDismiss = this.onDismiss,
-                                                onConfirm = {
-                                                    members = it
-                                                    this.onDismiss()
-                                                }
-                                            )
-                                        }
-                                    }
-                                ) {
-                                    Text("选择对话")
-                                }
-
-                                if (hasAvatar) {
-                                    Button(onClick = {
-                                        CustomLocalFriendAvatars.removeAvatar(folderId)
-                                        hasAvatar = false
-                                    }) {
-                                        Text("清除头像")
-                                    }
-                                }
-                                Button(onClick = {
-                                    if (!CustomLocalFriendAvatars.isEnabled) {
-                                        showToast("请启用「自定义好友本地头像」以使用头像相关功能!")
-                                    }
-
-                                    CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                }) {
-                                    Text(if (hasAvatar) "更换头像" else "设置头像")
-                                }
-                            }
-                            if (folder != null) {
-                                val context = LocalContext.current
-                                Button(
+                    AppearanceSettingsSection("匹配规则") {
+                        when (type) {
+                            FolderType.MANUAL -> {
+                                Text("已选择 $matchedCount 个对话")
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
-                                        if (members.isEmpty()) {
-                                            showToast("文件夹暂无成员可移出")
-                                            return@Button
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val context = LocalContext.current
+                                    Button(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            showComposeDialog(context) {
+                                                ContactsSelector(
+                                                    title = "选择对话",
+                                                    contacts = remember { WeDatabaseApi.getContacts() },
+                                                    initialSelectedWxIds = members,
+                                                    onDismiss = this.onDismiss,
+                                                    onConfirm = {
+                                                        members = it
+                                                        this.onDismiss()
+                                                    }
+                                                )
+                                            }
                                         }
-                                        val others = loadFolders().filter { it.id != folderId && it.type == FolderType.MANUAL }
-                                        if (others.isEmpty()) {
-                                            showToast("没有其他手动文件夹可移出")
-                                            return@Button
-                                        }
-                                        showComposeDialog(context) {
-                                            val dismiss = this.onDismiss
-                                            ContactsSelector(
-                                                title = "选择要移出的对话",
-                                                contacts = remember { WeDatabaseApi.getContacts().filter { it.wxId in members } },
+                                    ) {
+                                        Text("选择对话")
+                                    }
 
-                                                initialSelectedWxIds = emptySet(),
-                                                onDismiss = dismiss,
-                                                onConfirm = { toMove ->
-                                                    dismiss()
-                                                    showComposeDialog(context) {
-                                                        val innerDismiss = this.onDismiss
-                                                        AlertDialogContent(
-                                                            title = { Text("移出到其他文件夹") },
-                                                            text = {
-                                                                LazyColumn {
-                                                                    items(others) { target ->
-                                                                        Text(
-                                                                            target.name,
-                                                                            modifier = Modifier
-                                                                                .fillMaxWidth()
-                                                                                .clickable {
-                                                                                    val current = loadFolders()
-                                                                                    val curList = current.map { if (it.id == folderId) it.copy(members = it.members - toMove) else it }
-                                                                                    val finalList = curList.map { if (it.id == target.id) it.copy(members = (it.members + toMove).distinct().sorted()) else it }
-                                                                                    saveFolders(finalList)
-                                                                                    members = members - toMove
-                                                                                    innerDismiss()
-                                                                                    dismiss()
-                                                                                    onSave(folder.copy(members = (members - toMove).sorted()))
-                                                                                }
-                                                                                .padding(12.dp)
-                                                                        )
+                                    if (hasAvatar) {
+                                        Button(onClick = {
+                                            CustomLocalFriendAvatars.removeAvatar(folderId)
+                                            hasAvatar = false
+                                        }) {
+                                            Text("清除头像")
+                                        }
+                                    }
+                                    Button(onClick = {
+                                        if (!CustomLocalFriendAvatars.isEnabled) {
+                                            showToast("请启用「自定义好友本地头像」以使用头像相关功能!")
+                                        }
+
+                                        CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
+                                    }) {
+                                        Text(if (hasAvatar) "更换头像" else "设置头像")
+                                    }
+                                }
+                                if (folder != null) {
+                                    val context = LocalContext.current
+                                    Button(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            if (members.isEmpty()) {
+                                                showToast("文件夹暂无成员可移出")
+                                                return@Button
+                                            }
+                                            val others = loadFolders().filter { it.id != folderId && it.type == FolderType.MANUAL }
+                                            if (others.isEmpty()) {
+                                                showToast("没有其他手动文件夹可移出")
+                                                return@Button
+                                            }
+                                            showComposeDialog(context) {
+                                                val dismiss = this.onDismiss
+                                                ContactsSelector(
+                                                    title = "选择要移出的对话",
+                                                    contacts = remember { WeDatabaseApi.getContacts().filter { it.wxId in members } },
+
+                                                    initialSelectedWxIds = emptySet(),
+                                                    onDismiss = dismiss,
+                                                    onConfirm = { toMove ->
+                                                        dismiss()
+                                                        showComposeDialog(context) {
+                                                            val innerDismiss = this.onDismiss
+                                                            AlertDialogContent(
+                                                                title = { Text("移出到其他文件夹") },
+                                                                text = {
+                                                                    LazyColumn {
+                                                                        items(others) { target ->
+                                                                            Text(
+                                                                                target.name,
+                                                                                modifier = Modifier
+                                                                                    .fillMaxWidth()
+                                                                                    .clickable {
+                                                                                        val current = loadFolders()
+                                                                                        val curList = current.map { if (it.id == folderId) it.copy(members = it.members - toMove) else it }
+                                                                                        val finalList = curList.map { if (it.id == target.id) it.copy(members = (it.members + toMove).distinct().sorted()) else it }
+                                                                                        saveFolders(finalList)
+                                                                                        members = members - toMove
+                                                                                        innerDismiss()
+                                                                                        dismiss()
+                                                                                        onSave(folder.copy(members = (members - toMove).sorted()))
+                                                                                    }
+                                                                                    .padding(12.dp)
+                                                                            )
+                                                                        }
                                                                     }
                                                                 }
-                                                            }
-                                                        )
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                            )
+                                                )
+                                            }
+                                        }
+                                    ) {
+                                        Text("移出到其他文件夹")
+                                    }
+                                }
+                            }
+
+                            FolderType.PRESET_GROUPS -> {
+                                Text("自动归拢所有群聊（当前匹配到 $matchedCount 个对话）")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (hasAvatar) {
+                                        Button(onClick = {
+                                            CustomLocalFriendAvatars.removeAvatar(folderId)
+                                            hasAvatar = false
+                                        }) {
+                                            Text("清除头像")
                                         }
                                     }
-                                ) {
-                                    Text("移出到其他文件夹")
+                                    Button(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
+                                        }
+                                    ) {
+                                        Text(if (hasAvatar) "更换头像" else "设置头像")
+                                    }
                                 }
                             }
-                        }
 
-                        FolderType.PRESET_GROUPS -> {
-                            Text("自动归拢所有群聊（当前匹配到 $matchedCount 个对话）")
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (hasAvatar) {
-                                    Button(onClick = {
-                                        CustomLocalFriendAvatars.removeAvatar(folderId)
-                                        hasAvatar = false
-                                    }) {
-                                        Text("清除头像")
-                                    }
-                                }
-                                Button(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                    }
+                            FolderType.PRESET_OFFICIALS -> {
+                                Text("自动归拢所有公众号（当前匹配到 $matchedCount 个对话）")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(if (hasAvatar) "更换头像" else "设置头像")
+                                    if (hasAvatar) {
+                                        Button(onClick = {
+                                            CustomLocalFriendAvatars.removeAvatar(folderId)
+                                            hasAvatar = false
+                                        }) {
+                                            Text("清除头像")
+                                        }
+                                    }
+                                    Button(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
+                                        }
+                                    ) {
+                                        Text(if (hasAvatar) "更换头像" else "设置头像")
+                                    }
                                 }
                             }
-                        }
 
-                        FolderType.PRESET_OFFICIALS -> {
-                            Text("自动归拢所有公众号（当前匹配到 $matchedCount 个对话）")
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (hasAvatar) {
-                                    Button(onClick = {
-                                        CustomLocalFriendAvatars.removeAvatar(folderId)
-                                        hasAvatar = false
-                                    }) {
-                                        Text("清除头像")
-                                    }
-                                }
-                                Button(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                    }
+                            FolderType.SQL -> {
+                                OutlinedTextField(
+                                    value = selectFields,
+                                    onValueChange = { selectFields = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("SELECT 字段") },
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = whereClause,
+                                    onValueChange = { whereClause = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("WHERE 条件") },
+                                    singleLine = false,
+                                    maxLines = 4
+                                )
+                                Text(
+                                    text = "当前匹配到 $matchedCount 个对话",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "数据源自 rcontact r, img_flag i, rconversation c\n示例: c.unReadCount > 0 AND r.username LIKE '%@chatroom'",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(if (hasAvatar) "更换头像" else "设置头像")
-                                }
-                            }
-                        }
-
-                        FolderType.SQL -> {
-                            OutlinedTextField(
-                                value = selectFields,
-                                onValueChange = { selectFields = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("SELECT 字段") },
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                value = whereClause,
-                                onValueChange = { whereClause = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("WHERE 条件") },
-                                singleLine = false,
-                                maxLines = 4
-                            )
-                            Text(
-                                text = "当前匹配到 $matchedCount 个对话",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "数据源自 rcontact r, img_flag i, rconversation c\n示例: c.unReadCount > 0 AND r.username LIKE '%@chatroom'",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (hasAvatar) {
-                                    Button(onClick = {
-                                        CustomLocalFriendAvatars.removeAvatar(folderId)
-                                        hasAvatar = false
-                                    }) {
-                                        Text("清除头像")
+                                    if (hasAvatar) {
+                                        Button(onClick = {
+                                            CustomLocalFriendAvatars.removeAvatar(folderId)
+                                            hasAvatar = false
+                                        }) {
+                                            Text("清除头像")
+                                        }
                                     }
-                                }
-                                Button(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
+                                    Button(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
+                                        }
+                                    ) {
+                                        Text(if (hasAvatar) "更换头像" else "设置头像")
                                     }
-                                ) {
-                                    Text(if (hasAvatar) "更换头像" else "设置头像")
                                 }
                             }
                         }
@@ -3083,7 +3067,7 @@ object ConversationAggregation : ClickableFeature(),
                         onSave(next)
                         showToast("已保存")
                     }
-                ) { Text("确定") }
+                ) { Text("保存") }
             }
         )
     }

@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import androidx.activity.ComponentActivity
 import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.utils.AppearanceDialogBuilder
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
@@ -231,16 +232,19 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
             showToast("未读取到群聊列表（微信数据库可能未就绪）")
             return
         }
-        val names = groups.map { runCatching { it.displayName }.getOrDefault(it.wxId) }.toTypedArray()
-        AppearanceDialogBuilder(ctx)
-            .setTitle("选择群聊")
-            .setItems(names) { _, which ->
-                val group = groups[which]
-                val existing = loadRules().firstOrNull { it.g == group.wxId }
-                pickMembers(ctx, existing ?: GroupRule(g = group.wxId))
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        showComposeDialog(ctx) {
+            SingleContactSelector(
+                title = "选择群聊",
+                contacts = groups,
+                initialSelectedWxId = null,
+                onDismiss = onDismiss,
+                onConfirm = { groupId ->
+                    val existing = loadRules().firstOrNull { it.g == groupId }
+                    onDismiss()
+                    pickMembers(ctx, existing ?: GroupRule(g = groupId))
+                },
+            )
+        }
     }
 
     /** 选成员：多选，确认后写入规则。 */

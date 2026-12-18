@@ -28,7 +28,7 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -369,16 +369,15 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                 }
             }
 
-            ContactsSelector(
+            SingleContactSelector(
                 title = "选择要单独配置的群",
                 contacts = groups,
-                initialSelectedWxIds = emptySet(),
+                initialSelectedWxId = null,
                 onDismiss = onDismiss,
-                onConfirm = { selected ->
-                    val gid = selected.firstOrNull()
+                onConfirm = { groupId ->
                     onDismiss()
-                    if (gid != null) onPicked(gid)
-                }
+                    onPicked(groupId)
+                },
             )
         }
     }
