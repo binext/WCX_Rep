@@ -6,12 +6,7 @@ import android.os.Build
 import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -24,11 +19,13 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import java.lang.reflect.Modifier
-import kotlin.math.roundToInt
 
 @Feature(name = "对话框窗口级背景模糊", categories = ["界面美化"], description = "为模块与微信的对话框添加窗口级模糊处理 [需 SDK >= 31]")
 object ApplyDialogBackgroundBlur : ClickableFeature(), IResolveDex {
@@ -119,46 +116,23 @@ object ApplyDialogBackgroundBlur : ClickableFeature(), IResolveDex {
                         )
                     }
 
-                    Text("如果本对话框背景没有模糊, 说明系统 Android 版本过低 (SDK < 31) 或未在开发者选项中启用")
-                    HorizontalDivider()
-                    ListItem(
-                        supportingContent = {
-                            IntSlider(
-                                blurRadius,
-                                {
-                                    blurRadius = it
-                                    WePrefs.putInt(KEY_BLUR_RADIUS, blurRadius)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        window.attributes.blurBehindRadius = blurRadius
-                                        window.attributes = window.attributes // trigger onWindowAttributesChanged
-                                    } else {
-                                        WeLogger.w(TAG, "sdk < 31, not applying blur behind dialog")
-                                    }
-                                },
-                                5..30
-                            )
-                        },
-                        headlineContent = { Text("模糊半径 (实时生效)") },
-                    )
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("背景模糊") {
+                            Text("需要 Android 12 或更新版本，并开启系统窗口模糊。")
+                            AppearanceSettingsSlider("模糊半径", blurRadius, 5..30, suffix = "") {
+                                blurRadius = it
+                                WePrefs.putInt(KEY_BLUR_RADIUS, it)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    window.attributes.blurBehindRadius = it
+                                    window.attributes = window.attributes
+                                } else {
+                                    WeLogger.w(TAG, "sdk < 31, not applying blur behind dialog")
+                                }
+                            }
+                        }
+                    }
                 },
                 confirmButton = { Button(onDismiss) { Text("关闭") } })
         }
-    }
-}
-
-@Composable
-private fun IntSlider(
-    value: Int,
-    onValueChange: (Int) -> Unit,
-    valueRange: IntRange = 0..100
-) {
-    Column {
-        Text(text = "当前值: $value")
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { onValueChange(it.roundToInt()) },
-            valueRange = valueRange.first.toFloat()..valueRange.last.toFloat(),
-            steps = valueRange.last - valueRange.first - 1
-        )
     }
 }

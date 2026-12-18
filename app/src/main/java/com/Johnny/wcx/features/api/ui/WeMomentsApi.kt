@@ -2878,10 +2878,6 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
                 }
             }.getOrNull()
             if (bytes == null || bytes.isEmpty()) continue
-            if (preferThumb) {
-                val source = if (candidate == thumb) "微信缩略图" else "缓存大图"
-                WeLogger.i(TAG, "链接编辑器使用$source，bytes=${bytes.size}")
-            }
             return bytes
         }
         return null
@@ -2947,7 +2943,12 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
                     // 微信链接编辑页有 URL 时直接走 CDN 加载，即使同时传入原始缩略图也会跳过它。
                     val coverUrl = content.cardCoverUrl.takeIf { coverBytes == null }
                     postLinkCardInUi(context, url, content.cardTitle, coverUrl = coverUrl, coverBytes = coverBytes, text = content.contentText)
-                    WeLogger.i(TAG, "openCardEditor link: type=${content.type}, coverBytes=${coverBytes?.size}, coverUrl=${!coverUrl.isNullOrBlank()}")
+                    val source = when {
+                        coverBytes != null -> "本地封面"
+                        !coverUrl.isNullOrBlank() -> "远程封面"
+                        else -> "无封面"
+                    }
+                    WeLogger.d(TAG, "文章预览封面来源：$source")
                     true
                 }
 

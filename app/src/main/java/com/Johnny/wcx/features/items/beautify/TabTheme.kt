@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -52,6 +51,9 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.IconButton
@@ -469,77 +471,49 @@ object TabTheme : ClickableFeature() {
         AlertDialogContent(
             title = { Text("四 Tab 主题背景") },
             text = {
-                DefaultColumn(scrollable = true) {
-                    ListItem(
-                        modifier = Modifier.clickable { enabledState = !enabledState },
-                        trailingContent = {
-                            Switch(checked = enabledState, onCheckedChange = null)
-                        },
-                        headlineContent = { Text("启用 Tab 主题") },
-                        supportingContent = { Text("为四个 Tab 分别设置背景图片") }
-                    )
-
-                    Text(
-                        text = "透明度: ${(opacityState * 100).toInt()}%",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                    Slider(
-                        value = opacityState,
-                        onValueChange = { opacityState = it },
-                        valueRange = 0.05f..0.6f
-                    )
-
-                    ListItem(
-                        modifier = Modifier.clickable {
-                            transparentStatusBarState = !transparentStatusBarState
-                        },
-                        trailingContent = {
-                            Switch(checked = transparentStatusBarState, onCheckedChange = null)
-                        },
-                        headlineContent = { Text("沉浸式全屏") },
-                        supportingContent = { Text("背景完整铺满屏幕，消除上下白条") }
-                    )
-
-                    Text(
-                        "Tab 背景设置",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 16.dp)
-                    )
-
-                    tabNames.forEach { (index, name) ->
-                        TabBackgroundItem(
-                            activity = activity,
-                            tabIndex = index,
-                            tabName = name,
-                            hasImage = hasImageStates[index] ?: false,
-                            imageVersion = imageVersions[index] ?: 0,
-                            onImagePicked = {
-                                hasImageStates[index] = true
-                                imageVersions[index] = (imageVersions[index] ?: 0) + 1
-                            },
-                            onImageDeleted = {
-                                hasImageStates[index] = false
-                                imageVersions[index] = (imageVersions[index] ?: 0) + 1
-                            }
+                AppearanceSettingsColumn {
+                    AppearanceSettingsSection("背景效果") {
+                        AppearanceSettingsSwitch("启用 Tab 主题", enabledState) { enabledState = it }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("背景透明度", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Text("${(opacityState * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Slider(
+                            value = opacityState,
+                            onValueChange = { opacityState = it },
+                            valueRange = 0.05f..0.6f,
                         )
+                        AppearanceSettingsSwitch(
+                            "沉浸式全屏", transparentStatusBarState, description = "背景延伸到状态栏和导航栏",
+                        ) { transparentStatusBarState = it }
                     }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenThemeList,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("主题管理") }
-                        Button(
-                            onClick = onSaveAs,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("保存为主题") }
+                    AppearanceSettingsSection("各 Tab 背景") {
+                        tabNames.forEach { (index, name) ->
+                            TabBackgroundItem(
+                                activity = activity,
+                                tabIndex = index,
+                                tabName = name,
+                                hasImage = hasImageStates[index] ?: false,
+                                imageVersion = imageVersions[index] ?: 0,
+                                onImagePicked = {
+                                    hasImageStates[index] = true
+                                    imageVersions[index] = (imageVersions[index] ?: 0) + 1
+                                },
+                                onImageDeleted = {
+                                    hasImageStates[index] = false
+                                    imageVersions[index] = (imageVersions[index] ?: 0) + 1
+                                },
+                            )
+                        }
+                    }
+                    AppearanceSettingsSection("主题管理") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onOpenThemeList, modifier = Modifier.weight(1f)) { Text("主题列表") }
+                            Button(onClick = onSaveAs, modifier = Modifier.weight(1f)) { Text("保存为主题") }
+                        }
                     }
                 }
             },
@@ -571,6 +545,7 @@ object TabTheme : ClickableFeature() {
         onImageDeleted: () -> Unit
     ) {
         ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier.clickable {
                 pickImageForTab(activity, tabIndex, onImagePicked)
             },

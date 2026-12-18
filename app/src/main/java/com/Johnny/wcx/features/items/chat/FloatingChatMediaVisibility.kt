@@ -35,14 +35,17 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         var nextCheckAt = 0L
         var viewer: WeakReference<View>? = null
     }
-    private val reportedPages = mutableSetOf<String>()
-    private val reportedLaunchTargets = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingLaunch: String? = null
+    private var lastTimeoutWarningAt = -1L
     private val launchTimeout = Runnable {
         val name = pendingLaunch ?: return@Runnable
         pendingLaunch = null
-        WeLogger.i(TAG, "媒体页面未进入，恢复悬浮栏: $name")
+        val now = SystemClock.uptimeMillis()
+        if (lastTimeoutWarningAt < 0 || now - lastTimeoutWarningAt >= 60_000L) {
+            lastTimeoutWarningAt = now
+            WeLogger.w(TAG, "媒体页面未进入，恢复悬浮栏: $name")
+        }
         refresh()
     }
     private var installed = false
@@ -63,18 +66,12 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val owner = param.thisObject as Activity
                     val target = (param.args.firstOrNull() as? Intent)?.component?.className ?: return
-                    if (!target.startsWith("com.tencent.mm.") || Looper.myLooper() != Looper.getMainLooper()) return
+                    if (!isChatMediaPage(target) || Looper.myLooper() != Looper.getMainLooper()) return
                     val root = owner.window.peekDecorView() ?: return
                     if (bars.keys.none { it.isShown && it.rootView === root }) return
-                    if (isChatMediaPage(target)) {
-                        beforeMediaLaunch(target)
-                    } else if (reportedLaunchTargets.add(target)) {
-                        WeLogger.i(TAG, "聊天栏所在窗口启动了微信页面: $target")
-                    }
+                    beforeMediaLaunch(target)
                 }
             })
-        }.onSuccess {
-            WeLogger.i(TAG, "已监听聊天栏所在窗口的页面启动")
         }.onFailure { WeLogger.w(TAG, "未能提前捕捉媒体打开，继续使用页面生命周期", it) }
     }
 
@@ -100,8 +97,6 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
             XposedBridge.hookMethod(started, entering)
             XposedBridge.hookMethod(stopped, leaving)
             XposedBridge.hookMethod(destroyed, leaving)
-        }.onSuccess {
-            WeLogger.i(TAG, "已监听聊天媒体页原生生命周期")
         }.onFailure { WeLogger.w(TAG, "聊天媒体页原生生命周期不可用，使用窗口检测", it) }
     }
 
@@ -130,10 +125,9 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         state.viewer = current?.let(::WeakReference)
         refresh()
         if (current != null) {
-            val hiddenBars = bars.count { (view, suppressed) -> view.rootView === root && suppressed }
-            WeLogger.i(TAG, "检测到聊天窗口内的全屏媒体容器: ${current.javaClass.name}，已隐藏悬浮栏=$hiddenBars")
+            WeLogger.d(TAG, "检测到聊天窗口内的全屏媒体容器: ${current.javaClass.name}")
         } else {
-            WeLogger.i(TAG, "聊天窗口内的全屏媒体容器已退出")
+            WeLogger.d(TAG, "聊天窗口内的全屏媒体容器已退出")
         }
     }
 
@@ -196,7 +190,7 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         pendingLaunch = name
         mainHandler.removeCallbacks(launchTimeout)
         mainHandler.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS)
-        WeLogger.i(TAG, "打开媒体前暂隐悬浮栏: $name")
+        WeLogger.d(TAG, "打开媒体前暂隐悬浮栏: $name")
         refresh()
     }
 
@@ -209,14 +203,13 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
         }
         if (mediaPages.put(activity, Unit) == null) {
             refresh()
-            val hiddenBars = bars.count { (view, suppressed) -> view.isAttachedToWindow && suppressed }
-            WeLogger.i(TAG, "媒体页面进入: $name，已隐藏悬浮栏=$hiddenBars")
+            WeLogger.d(TAG, "媒体页面进入: $name")
         }
     }
 
     private fun leave(activity: Activity) {
         if (mediaPages.remove(activity) == null) return
-        WeLogger.i(TAG, "媒体页面退出: ${activity.javaClass.name}，仍需隐藏=$shouldHide")
+        WeLogger.d(TAG, "媒体页面退出: ${activity.javaClass.name}，仍需隐藏=$shouldHide")
         refresh()
     }
 
@@ -228,14 +221,7 @@ internal object FloatingChatMediaVisibility : Application.ActivityLifecycleCallb
     override fun onActivityStarted(activity: Activity) = enter(activity)
     override fun onActivityStopped(activity: Activity) = leave(activity)
     override fun onActivityDestroyed(activity: Activity) = leave(activity)
-    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-        val name = activity.javaClass.name
-        if (!isChatMediaPage(name) && name.startsWith("com.tencent.mm.") &&
-            bars.keys.any { it.isShown } && reportedPages.add(name)
-        ) {
-            WeLogger.i(TAG, "聊天栏可见时创建了其他微信页面: $name")
-        }
-    }
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
     override fun onActivityResumed(activity: Activity) = enter(activity)
     override fun onActivityPaused(activity: Activity) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit

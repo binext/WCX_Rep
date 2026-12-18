@@ -28,17 +28,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,8 +70,11 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.FloatingBottomBar
 import com.Johnny.wcx.ui.content.FloatingBottomBarDefaults
 import com.Johnny.wcx.ui.content.FloatingBottomBarItem
@@ -85,7 +86,6 @@ import com.Johnny.wcx.ui.utils.setLifecycleOwner
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.reflection.bool
 import com.Johnny.wcx.utils.reflection.int
-import kotlin.math.roundToInt
 
 @Feature(name = "美化首页底部导航栏", categories = ["界面美化"], description = "将首页底部导航栏替换为 Material Design 或 Backdrop 风格")
 object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
@@ -600,92 +600,51 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var useFloatingInput by remember { mutableStateOf(useFloating) }
-            var navHeightInput by remember { mutableFloatStateOf(navBarHeightDp.toFloat()) }
-            var navGapInput by remember { mutableFloatStateOf(navBarBottomGapDp.toFloat()) }
+            var navHeightInput by remember { mutableIntStateOf(navBarHeightDp) }
+            var navGapInput by remember { mutableIntStateOf(navBarBottomGapDp) }
             var useBackdropInput by remember { mutableStateOf(useBackdrop) }
             var showFinderBadgeInput by remember { mutableStateOf(showFinderBadge) }
             var hideLabelsInput by remember { mutableStateOf(hideLabels) }
-            var blurRadiusInput by remember { mutableFloatStateOf(blurRadius.toFloat()) }
+            var blurRadiusInput by remember { mutableIntStateOf(blurRadius) }
 
             AlertDialogContent(
                 title = { Text("美化首页底部导航栏") },
                 text = {
-                    DefaultColumn {
-                        ListItem(
-                            trailingContent = {
-                                Switch(
-                                    useFloatingInput,
-                                    { useFloatingInput = it })
-                            },
-                            headlineContent = { Text("使用悬浮底栏") },
-                        )
-                        ListItem(
-                            trailingContent = {
-                                Switch(
-                                    useBackdropInput,
-                                    { useBackdropInput = it })
-                            },
-                            supportingContent = { Text("需启用「使用悬浮底栏」") },
-                            headlineContent = { Text("启用液态玻璃效果") },
-                        )
-                        if (useBackdropInput) {
-                            ListItem(
-                                supportingContent = {
-                                    Slider(
-                                        value = blurRadiusInput,
-                                        onValueChange = { blurRadiusInput = it },
-                                        valueRange = MIN_BLUR_RADIUS.toFloat()..MAX_BLUR_RADIUS.toFloat(),
-                                        steps = MAX_BLUR_RADIUS - MIN_BLUR_RADIUS - 1
-                                    )
-                                },
-                                headlineContent = {
-                                    val r = blurRadiusInput.roundToInt()
-                                    Text(if (r <= 0) "模糊半径: 关闭 (完全透明)" else "模糊半径: $r")
-                                },
-                            )
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("背景") {
+                            AppearanceSettingsSwitch(
+                                "启用液态玻璃效果",
+                                useBackdropInput,
+                                description = if (useFloatingInput) null else "需启用悬浮底栏",
+                                enabled = useFloatingInput,
+                            ) { useBackdropInput = it }
+                            if (useFloatingInput && useBackdropInput) {
+                                AppearanceSettingsSlider(
+                                    "模糊半径（0 为关闭）", blurRadiusInput, MIN_BLUR_RADIUS..MAX_BLUR_RADIUS,
+                                    suffix = "",
+                                ) { blurRadiusInput = it }
+                            }
                         }
-                        ListItem(
-                            headlineContent = { Text("导航栏高度: ${navHeightInput.roundToInt()} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = navHeightInput,
-                                    onValueChange = { navHeightInput = it },
-                                    valueRange = 40f..80f,
-                                    steps = 39
-                                )
+                        AppearanceSettingsSection("布局") {
+                            AppearanceSettingsSwitch("使用悬浮底栏", useFloatingInput) { useFloatingInput = it }
+                            AppearanceSettingsSlider("导航栏高度", navHeightInput, 40..80) { navHeightInput = it }
+                            AppearanceSettingsSlider("底部间距", navGapInput, 0..48, enabled = useFloatingInput) {
+                                navGapInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("与底部距离 (悬浮模式): ${navGapInput.roundToInt()} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = navGapInput,
-                                    onValueChange = { navGapInput = it },
-                                    valueRange = 0f..48f,
-                                    steps = 47
-                                )
-                            }
-                        )
-                        ListItem(
-                            trailingContent = {
-                                Switch(
-                                    hideLabelsInput,
-                                    { hideLabelsInput = it })
-                            },
-                            supportingContent = { Text("需启用「使用悬浮底栏」") },
-                            headlineContent = { Text("隐藏标签文本") },
-                        )
-                        ListItem(
-                            modifier = Modifier,
-                            leadingContent = null,
-                            trailingContent = {
-                                Switch(
-                                    showFinderBadgeInput,
-                                    { showFinderBadgeInput = it })
-                            },
-                            supportingContent = { Text("包含朋友圈新通知数量等") },
-                            headlineContent = { Text("显示「发现」标签角标") },
-                        )
+                        }
+                        AppearanceSettingsSection("标签与角标") {
+                            AppearanceSettingsSwitch(
+                                "隐藏标签文本",
+                                hideLabelsInput,
+                                description = if (useFloatingInput) null else "需启用悬浮底栏",
+                                enabled = useFloatingInput,
+                            ) { hideLabelsInput = it }
+                            AppearanceSettingsSwitch(
+                                "显示「发现」角标",
+                                showFinderBadgeInput,
+                                description = "包含朋友圈新通知",
+                            ) { showFinderBadgeInput = it }
+                        }
                     }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } },
@@ -695,9 +654,9 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                         useBackdrop = useBackdropInput
                         hideLabels = hideLabelsInput
                         showFinderBadge = showFinderBadgeInput
-                        blurRadius = blurRadiusInput.roundToInt()
-                        navBarHeightDp = navHeightInput.roundToInt()
-                        navBarBottomGapDp = navGapInput.roundToInt()
+                        blurRadius = blurRadiusInput
+                        navBarHeightDp = navHeightInput
+                        navBarBottomGapDp = navGapInput
                         onDismiss()
                     }) { Text("确定") }
                 }

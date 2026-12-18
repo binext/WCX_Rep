@@ -19,13 +19,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +44,7 @@ import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
 import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.dpToPx
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -203,12 +201,12 @@ object BeautifyConversationList : ClickableFeature() {
                         }
                         AppearanceSettingsSection("列表显示") {
                             if (preset != ConversationListPreset.NO_LAYOUT) {
-                                DisplaySwitch("突出未读会话", highlightUnread) {
+                                AppearanceSettingsSwitch("突出未读会话", highlightUnread) {
                                     highlightUnread = it
                                     applyChanges(it, hideDividers)
                                 }
                             }
-                            DisplaySwitch("隐藏分隔线", hideDividers) {
+                            AppearanceSettingsSwitch("隐藏分隔线", hideDividers) {
                                 hideDividers = it
                                 applyChanges(highlightUnread, it)
                             }
@@ -219,20 +217,6 @@ object BeautifyConversationList : ClickableFeature() {
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 },
             )
-        }
-    }
-
-    @Composable
-    private fun DisplaySwitch(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
-                .heightIn(min = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = checked, onCheckedChange = null)
         }
     }
 

@@ -3,6 +3,7 @@ package com.Johnny.wcx.features.items.chat
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.LinearGradient
 import android.graphics.PixelFormat
 import android.graphics.Paint
 import android.graphics.ColorMatrix
@@ -493,37 +494,52 @@ internal class FloatingChatShadow(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** 按轮廓法线计算对角光，高光随圆端转向，直边保持连续。 */
+/** 玻璃上缘的直接高光与下缘的反光，沿圆端自然变弱。 */
 internal class FloatingChatGlassRim {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var fallbackHeight = 0f
+    private var fallbackLight: LinearGradient? = null
 
-    private val directionalLight by lazy(LazyThreadSafetyMode.NONE) {
-        if (Build.VERSION.SDK_INT >= 33) DirectionalLight() else null
+    private val edgeLight by lazy(LazyThreadSafetyMode.NONE) {
+        if (Build.VERSION.SDK_INT >= 33) EdgeLight() else null
     }
 
     fun draw(canvas: Canvas, rect: RectF, radius: Float, density: Float) {
+        val width = rect.width()
+        val height = rect.height()
+        if (width <= 0f || height <= 0f) return
+
         val save = canvas.save()
         canvas.translate(rect.left, rect.top)
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 paint.style = Paint.Style.FILL
-                paint.shader = directionalLight?.shader(rect.width(), rect.height(), radius, density)
+                paint.shader = edgeLight?.shader(width, height, radius, density)
+                canvas.drawRoundRect(0f, 0f, width, height, radius, radius, paint)
             } else {
-                paint.strokeWidth = density
-                paint.alpha = 88
+                if (fallbackLight == null || fallbackHeight != height) {
+                    fallbackHeight = height
+                    fallbackLight = LinearGradient(
+                        0f, 0f, 0f, height,
+                        intArrayOf(0xAFFFFFFF.toInt(), 0x06FFFFFF, 0x06FFFFFF, 0x72FFFFFF),
+                        floatArrayOf(0f, 0.18f, 0.82f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.8f * density
+                paint.shader = fallbackLight
+                val inset = paint.strokeWidth / 2f
+                val innerRadius = (radius - inset).coerceAtLeast(0f)
+                canvas.drawRoundRect(inset, inset, width - inset, height - inset, innerRadius, innerRadius, paint)
             }
-            canvas.drawRoundRect(0f, 0f, rect.width(), rect.height(), radius, radius, paint)
         } finally {
             canvas.restoreToCount(save)
         }
     }
 
     @RequiresApi(33)
-    private class DirectionalLight {
-        // 亮边沿轮廓向内衰减，背光侧的浅阴影让白底上也能辨认边缘。
+    private class EdgeLight {
         private val shader by lazy(LazyThreadSafetyMode.NONE) {
             RuntimeShader("""
                 uniform float2 halfSize;
@@ -537,15 +553,13 @@ internal class FloatingChatGlassRim {
                     if (dot(n, n) < 0.0001) {
                         n = edge.x >= edge.y ? float2(1.0, 0.0) : float2(0.0, 1.0);
                     }
-                    float2 normal = normalize(n) * sign(p);
+                    float verticalNormal = normalize(n).y * sign(p.y);
                     float distance = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - corner;
-                    float falloff = 1.0 - smoothstep(0.0, rimWidth, max(0.0, -distance));
-                    float facing = dot(normal, float2(-0.25, -0.97));
-                    float light = pow(max(facing, 0.0), 1.4);
-                    float shade = pow(max(-facing, 0.0), 1.4);
-                    float white = falloff * (0.10 + 0.57 * light);
-                    float shadow = falloff * 0.13 * shade;
-                    return half4(half3(white), white + shadow);
+                    float falloff = 1.0 - smoothstep(0.16 * rimWidth, rimWidth, max(0.0, -distance));
+                    float upper = pow(max(-verticalNormal, 0.0), 1.7);
+                    float lower = pow(max(verticalNormal, 0.0), 1.9);
+                    float white = falloff * (0.025 + 0.80 * upper + 0.55 * lower);
+                    return half4(half3(white), white);
                 }
             """.trimIndent())
         }
@@ -553,7 +567,7 @@ internal class FloatingChatGlassRim {
         fun shader(width: Float, height: Float, radius: Float, density: Float): Shader {
             shader.setFloatUniform("halfSize", width * 0.5f, height * 0.5f)
             shader.setFloatUniform("radius", radius)
-            shader.setFloatUniform("rimWidth", 1.35f * density)
+            shader.setFloatUniform("rimWidth", 0.9f * density)
             return shader
         }
     }
