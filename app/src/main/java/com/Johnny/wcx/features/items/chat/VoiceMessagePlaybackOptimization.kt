@@ -21,6 +21,7 @@ import com.Johnny.wcx.features.items.chat.VoiceMessagePlaybackOptimization.MODE_
 import com.Johnny.wcx.features.items.chat.VoiceMessagePlaybackOptimization.MODE_INHERIT_PROGRESS
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.content.m3.RadioButtonWidget
 import com.Johnny.wcx.ui.content.m3.SegmentedColumn
@@ -187,30 +188,32 @@ object VoiceMessagePlaybackOptimization : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("语音消息播放逻辑优化") },
                 text = {
-                    SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-                        item {
-                            RadioButtonWidget(
-                                iconPlaceholder = false,
-                                title = "切换后继承播放进度",
-                                description = "自动切换继续生效，切换后从原进度继续播放",
-                                selected = mode == MODE_INHERIT_PROGRESS,
-                                onClick = {
-                                    mode = MODE_INHERIT_PROGRESS
-                                    playbackMode = MODE_INHERIT_PROGRESS
-                                },
-                            )
-                        }
-                        item {
-                            RadioButtonWidget(
-                                iconPlaceholder = false,
-                                title = "完全禁用自动切换",
-                                description = "贴近/离开耳朵均不自动切换听筒与扬声器",
-                                selected = mode == MODE_DISABLE,
-                                onClick = {
-                                    mode = MODE_DISABLE
-                                    playbackMode = MODE_DISABLE
-                                },
-                            )
+                    AppearanceSettingsSection("听筒与扬声器") {
+                        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
+                            item {
+                                RadioButtonWidget(
+                                    iconPlaceholder = false,
+                                    title = "切换后继承播放进度",
+                                    description = "自动切换继续生效，切换后从原进度继续播放",
+                                    selected = mode == MODE_INHERIT_PROGRESS,
+                                    onClick = {
+                                        mode = MODE_INHERIT_PROGRESS
+                                        playbackMode = MODE_INHERIT_PROGRESS
+                                    },
+                                )
+                            }
+                            item {
+                                RadioButtonWidget(
+                                    iconPlaceholder = false,
+                                    title = "完全禁用自动切换",
+                                    description = "贴近/离开耳朵均不自动切换听筒与扬声器",
+                                    selected = mode == MODE_DISABLE,
+                                    onClick = {
+                                        mode = MODE_DISABLE
+                                        playbackMode = MODE_DISABLE
+                                    },
+                                )
+                            }
                         }
                     }
                 },

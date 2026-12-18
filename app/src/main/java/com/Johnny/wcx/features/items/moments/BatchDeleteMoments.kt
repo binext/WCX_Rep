@@ -1,5 +1,7 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.features.api.ui.WeMomentsApi
+import java.io.File
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -463,7 +465,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
     private fun isMomentImageUrl(url: String): Boolean {
         val lower = url.lowercase()
         if (lower.contains("wxappthumb") || lower.contains("qlogo") || lower.contains("headimg")) return false
-        return lower.contains("mmsns") || lower.contains("snsvideodownload")
+        return lower.contains("mmsns") && isLoadableImageUrl(url)
     }
 
     private fun extractImageUrlsFromXml(xml: String?, max: Int = 3): List<String> {
@@ -588,7 +590,11 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
     }
 
     private fun isLoadableImageUrl(value: String): Boolean {
-        if (!value.startsWith("http")) return false
+        if (!value.startsWith("http://") && !value.startsWith("https://")) return false
+        val lower = value.lowercase().substringBefore('?')
+        if ("snsvideodownload" in lower || lower.endsWith(".mp4") ||
+            lower.endsWith(".m3u8") || lower.endsWith(".mov")
+        ) return false
         if (value.contains("headimg", ignoreCase = true) ||
             value.contains("avatar", ignoreCase = true)
         ) return false
@@ -1038,7 +1044,6 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
         val result = mutableListOf<MomentItem>()
         var sampleLogged = false
         var urlLogged = false
-        var droppedLogged = false
         runCatching {
             querySns(sql, args)?.use { c ->
                 val iSnsId = c.getColumnIndex("snsId")
@@ -1061,7 +1066,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     val bodyText = runCatching { snsInfoText(snsInfo) }.getOrDefault("")
                     // 只解析一次媒体列表：同一条既要用 URL 又要数量，重复递归没必要。
                     val mediaList = runCatching { snsInfoMediaList(snsInfo) }.getOrNull()
-                    val imageCount = mediaList?.size ?: 0
+                    var imageCount = mediaList?.size ?: 0
                     val images = mediaList?.let { list ->
                         runCatching {
                             list.asSequence()
@@ -1071,36 +1076,22 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                                 .toList()
                         }.getOrDefault(emptyList())
                     }.orEmpty()
-                    // 兜底二：protobuf 结构拿不到图时，从 content 列 XML 里抓图片地址。
-                    // 注意 images 也可能来自 toString() 兜底，里面会混进小程序卡片图，
-                    // 所以出口统一再过一遍 isMomentImageUrl，避免整片灰框。
-                    val rawCandidates = if (images.isEmpty()) {
-                        runCatching { extractImageUrlsFromXml(rawXml) }.getOrDefault(emptyList())
-                    } else images
-                    // 小程序卡片的缩略图（wxappthumb）/公众号封面（mmbiz）也放进预览，
-                    // 否则整屏都是「含 N 张图片/视频，暂无预览」灰字；真图（mmsns/视频号）
-                    // 排在前面，避免被卡片图挤掉。
-                    val candidateUrls = rawCandidates
-                        .filter {
-                            isMomentImageUrl(it) ||
-                                it.contains("wxappthumb") ||
-                                it.contains("mmbiz.")
-                        }
-                        .distinct()
-                    val finalImages = candidateUrls
-                        .sortedByDescending { url ->
-                            url.contains("mmsns") || url.contains("snsvideodownload")
-                        }
-                        .take(3)
-                    val droppedUrls = rawCandidates.filter { url -> candidateUrls.none { it == url } }
-                    if (!droppedLogged && droppedUrls.isNotEmpty()) {
-                        droppedLogged = true
-                        WeLogger.i(
-                            TAG,
-                            "未进预览的媒体地址（样本）：" +
-                                droppedUrls.take(3).joinToString(" | ") { u -> u.take(140) },
-                        )
+                    // 先读结构化缩略图，再从微信缓存、原生媒体和 XML 补足。
+                    val protoMedia = WeMomentsApi.getTimelineProto(snsInfo)?.contentObj?.mediaList.orEmpty()
+                    imageCount = maxOf(imageCount, protoMedia.size)
+                    val structured = protoMedia.mapNotNull { media ->
+                        sequenceOf(media.thumbUrl, media.url).filterNotNull()
+                            .map(::normalizeImageUrl).firstOrNull(::isLoadableImageUrl)
                     }
+                    val cachedVideoCover = if (type == 15 && structured.isEmpty()) {
+                        WeMomentsApi.getNativeTimeline(snsInfo)
+                            ?.let(WeMomentsApi::getNativeMediaList)
+                            ?.let(WeMomentsApi::fetchVideoThumbPath)
+                            ?.takeIf { File(it).isFile }
+                    } else null
+                    val fallback = if (structured.isEmpty()) images + extractImageUrlsFromXml(rawXml) else structured
+                    val finalImages = (listOfNotNull(cachedVideoCover) + fallback.filter(::isLoadableImageUrl))
+                        .distinct().take(3)
                     if (!sampleLogged) {
                         sampleLogged = true
                         WeLogger.i(
@@ -1114,7 +1105,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     // 只有这条才能看出真实图片地址长什么样。
                     if (!urlLogged && finalImages.isNotEmpty()) {
                         urlLogged = true
-                        WeLogger.i(TAG, "首条图片地址：${finalImages.first().take(160)}")
+                        WeLogger.i(TAG, "首条缩略图域名：${android.net.Uri.parse(finalImages.first()).host.orEmpty()}")
                     }
                     val localId = snsInfoLocalId(snsInfo, snsId)
 
@@ -1928,7 +1919,12 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
         url: String,
     ): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
         thumbCache.get(cacheKey)?.let { return@withContext it }
-        val isVideo = url.contains("snsvideodownload", ignoreCase = true)
+        if (url.startsWith("/")) {
+            return@withContext android.graphics.BitmapFactory.decodeFile(url)?.also {
+                thumbCache.put(cacheKey, it)
+            }
+        }
+        if (!isLoadableImageUrl(url)) return@withContext null
         // 微信 CDN 有 http-only 的老域名，也有只认 https 的；强制升级会整批失败，
         // 所以两种协议都试一遍，哪个能出图用哪个。
         val variants = LinkedHashSet<String>()
@@ -1943,8 +1939,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     bitmapSuccessLogged = true
                     WeLogger.i(
                         TAG,
-                        (if (isVideo) "视频封面加载成功 " else "图片加载成功 ") +
-                            "${bmp.width}x${bmp.height}：$candidate",
+                        "缩略图加载成功 ${bmp.width}x${bmp.height}",
                     )
                 }
                 runCatching { thumbCache.put(cacheKey, bmp) }
@@ -1953,7 +1948,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
         }
         WeLogger.w(
             TAG,
-            (if (isVideo) "视频封面" else "图片") + "加载全部失败（http/https 都试过）：$url",
+            "缩略图加载失败：${android.net.Uri.parse(url).host.orEmpty()}",
         )
         null
     }
@@ -2012,6 +2007,7 @@ object BatchDeleteMoments : ClickableFeature(), IResolveDex {
                     WeLogger.w(TAG, "图片 HTTP ${response.code}：$url")
                     return@withContext null
                 }
+                if (response.body.contentType()?.type == "video") return@withContext null
                 val bytes = readLimited(response.body, url)
                 if (bytes == null || bytes.isEmpty()) {
                     WeLogger.w(TAG, "图片响应为空（0 字节）：$url")

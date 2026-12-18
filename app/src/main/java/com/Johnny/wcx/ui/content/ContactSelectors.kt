@@ -182,6 +182,10 @@ fun BaseContactSelector(
     trailingControl: @Composable (LazyItemScope.(IWeContact) -> Unit)? = null,
     /** true 时把承载弹窗扩成整屏，列表能用满屏幕高度。 */
     fullScreen: Boolean = false,
+    header: (@Composable () -> Unit)? = null,
+    initialRecentTimes: Map<String, Long>? = null,
+    initialSortMode: SortMode = SortMode.ALPHABETICAL,
+    onSortModeChanged: ((SortMode) -> Unit)? = null,
     onItemClick: (IWeContact) -> Unit,
     onSelectAll: ((List<IWeContact>) -> Unit)? = null,
     onDeselectAll: ((List<IWeContact>) -> Unit)? = null,
@@ -329,20 +333,22 @@ fun BaseContactSelector(
     var filtersExpanded by remember { mutableStateOf(false) }
     var actionsExpanded by remember { mutableStateOf(false) }
 
-    var sortMode by remember { mutableStateOf(SortMode.ALPHABETICAL) }
+    var sortMode by remember { mutableStateOf(initialSortMode) }
     var sortReversed by remember { mutableStateOf(false) }
-    var lastMessageTimes by remember { mutableStateOf<Map<String, Long>?>(null) }
+    var lastMessageTimes by remember { mutableStateOf(initialRecentTimes) }
     var isSortLoading by remember { mutableStateOf(false) }
 
     fun switchSortMode(target: SortMode) {
         if (target == sortMode || isSortLoading) return
         if (target == SortMode.ALPHABETICAL) {
             sortMode = SortMode.ALPHABETICAL
+            onSortModeChanged?.invoke(sortMode)
             return
         }
         // 切换到按最近消息时间排序
         if (lastMessageTimes != null) {
             sortMode = SortMode.LAST_MESSAGE_TIME
+            onSortModeChanged?.invoke(sortMode)
             return
         }
         isSortLoading = true
@@ -361,6 +367,7 @@ fun BaseContactSelector(
             } else {
                 lastMessageTimes = times
                 sortMode = SortMode.LAST_MESSAGE_TIME
+                onSortModeChanged?.invoke(sortMode)
             }
             isSortLoading = false
         }
@@ -528,6 +535,7 @@ fun BaseContactSelector(
         text = {
             val colors = MaterialTheme.colorScheme
             Column(modifier = Modifier.fillMaxSize()) {
+                header?.invoke()
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1133,6 +1141,11 @@ fun ContactsSelector(
     /** true 时把承载弹窗扩成整屏（转发选择等需要浏览长列表的场景）。默认小窗，不影响既有调用方。 */
     fullScreen: Boolean = false,
     confirmLabel: String = "确定",
+    subtitleProvider: ((IWeContact) -> String)? = null,
+    header: (@Composable () -> Unit)? = null,
+    initialRecentTimes: Map<String, Long>? = null,
+    initialSortMode: SortMode = SortMode.ALPHABETICAL,
+    onSortModeChanged: ((SortMode) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit,
 ) {
@@ -1188,6 +1201,11 @@ fun ContactsSelector(
             }
             selectedWxIds = newSelection
         },
+        subtitleProvider = subtitleProvider ?: { it.wxId },
+        header = header,
+        initialRecentTimes = initialRecentTimes,
+        initialSortMode = initialSortMode,
+        onSortModeChanged = onSortModeChanged,
         fullScreen = fullScreen,
     )
 }

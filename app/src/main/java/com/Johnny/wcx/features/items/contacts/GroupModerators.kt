@@ -1,6 +1,8 @@
 package com.Johnny.wcx.features.items.contacts
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -187,20 +189,40 @@ object GroupModerators : ClickableFeature() {
                                 ) { openGroupPicker(configuredGroups) }
                             }
                         }
+                        if (unifyState.isNotEmpty() || perGroupMap.values.any { it.isNotEmpty() }) {
+                            AppearanceSettingsSection("名单管理") {
+                                AppearanceSettingsEntry("清空协管名单", "同时移除统一名单和各群的协管") {
+                                    showComposeDialog(context) {
+                                        AlertDialogContent(
+                                            title = { Text("清空全部协管名单？") },
+                                            text = { Text("清空后，各群已配置的协管都会被移除。") },
+                                            dismissButton = { TextButton(onDismiss) { Text("取消") } },
+                                            confirmButton = {
+                                                Button(
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.error,
+                                                        contentColor = MaterialTheme.colorScheme.onError,
+                                                    ),
+                                                    onClick = {
+                                                        runCatching {
+                                                            WePrefs.putString(KEY_PER_GROUP, "{}")
+                                                            WePrefs.putStringSet(KEY_UNIFY, emptySet())
+                                                            perGroupMap = emptyMap()
+                                                            unifyState = emptySet()
+                                                            showToast(context, "已清空全部协管设置")
+                                                            onDismiss()
+                                                        }.onFailure { WeLogger.e(TAG, "clear failed", it) }
+                                                    },
+                                                ) { Text("清空全部") }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = { Button(onDismiss) { Text("关闭") } },
-                dismissButton = {
-                    TextButton({
-                        runCatching {
-                            WePrefs.putString(KEY_PER_GROUP, "{}")
-                            WePrefs.putStringSet(KEY_UNIFY, emptySet())
-                            perGroupMap = emptyMap()
-                            unifyState = emptySet()
-                            showToast(context, "已清空全部协管设置")
-                        }.onFailure { WeLogger.e(TAG, "clear failed", it) }
-                    }) { Text("清空") }
-                }
             )
         }
     }

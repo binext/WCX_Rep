@@ -1,9 +1,9 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -174,7 +174,7 @@ object NudgeAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListene
                             label = { Text("同一会话冷却（秒）") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { groupState = !groupState },
                             headlineContent = { Text("群聊内也回复") },
                             supportingContent = { Text("关闭后只回复私聊里的拍一拍") },

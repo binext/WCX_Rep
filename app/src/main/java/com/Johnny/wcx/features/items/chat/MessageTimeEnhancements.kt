@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.WeColorField
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.util.TypedValue
@@ -320,19 +321,13 @@ object MessageTimeEnhancements : ClickableFeature(),
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        TextField(
-                            value = textColorLightInput,
+                        WeColorField(label = "字体颜色 (亮色模式)", value = textColorLightInput,
                             onValueChange = { textColorLightInput = it },
-                            label = { Text("字体颜色 (亮色模式)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                            modifier = Modifier.fillMaxWidth())
 
-                        TextField(
-                            value = textColorDarkInput,
+                        WeColorField(label = "字体颜色 (暗色模式)", value = textColorDarkInput,
                             onValueChange = { textColorDarkInput = it },
-                            label = { Text("字体颜色 (暗色模式)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                            modifier = Modifier.fillMaxWidth())
 
                         ListItem(
                             modifier = Modifier.clickable {

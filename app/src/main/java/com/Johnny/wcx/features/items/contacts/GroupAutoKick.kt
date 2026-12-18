@@ -1,10 +1,10 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -216,7 +216,8 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text("关键词留空时不执行移出")
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
@@ -234,7 +235,8 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                             headlineContent = { Text("生效群聊") },
                             supportingContent = { Text(if (whitelistState.isEmpty()) "未选择" else "${whitelistState.size} 个群") }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
@@ -257,7 +259,8 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                                 )
                             }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
@@ -277,7 +280,7 @@ object GroupAutoKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener
                                 Text(if (excludeState.isEmpty()) "无" else "${excludeState.size} 个")
                             }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { notifyState = !notifyState },
                             headlineContent = { Text("移出后群内提示") },
                             trailingContent = { Switch(checked = notifyState, onCheckedChange = null) }

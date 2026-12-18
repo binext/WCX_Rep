@@ -1,10 +1,10 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -276,13 +276,13 @@ object GroupAdminCommand : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text("当前账号：${selfId.ifBlank { "未知" }}")
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { allowModState = !allowModState },
                             headlineContent = { Text("允许群协管发指令") },
                             supportingContent = { Text("开启后，协管名单里的成员发指令也由我执行（协管不需要是群主/管理员）") },
                             trailingContent = { androidx.compose.material3.Switch(checked = allowModState, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             headlineContent = { Text("提示") },
                             supportingContent = { Text("移出要求我是群主或管理员；失败时会回显具体原因") }
                         )

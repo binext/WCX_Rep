@@ -1,9 +1,9 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -151,7 +151,8 @@ object GroupInviteStats : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
                 title = { Text("群邀请统计") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
@@ -175,7 +176,8 @@ object GroupInviteStats : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
 
                         Text("选择群查看排行")
                         groups.filter { it.wxId in groupsState }.take(40).forEach { g ->
-                            ListItem(
+                            AppearanceSettingsListItem(
+                                opensPicker = true,
                                 modifier = Modifier.clickable { selected = g.wxId },
                                 headlineContent = { Text(g.nickname.ifBlank { g.wxId }) },
                                 supportingContent = {
@@ -195,7 +197,7 @@ object GroupInviteStats : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
                                 Text("暂无记录。开启后，群内新人进群会自动记录邀请人。")
                             } else {
                                 rankingState.take(30).forEachIndexed { index, (name, count) ->
-                                    ListItem(
+                                    AppearanceSettingsListItem(
                                         headlineContent = { Text("${index + 1}. $name") },
                                         trailingContent = { Text("$count 人") }
                                     )

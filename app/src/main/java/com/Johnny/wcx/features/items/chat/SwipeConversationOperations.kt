@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.Gravity
@@ -12,7 +13,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -69,7 +69,7 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
                 title = { Text("左划菜单配置") },
                 text = {
                     DefaultColumn {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable {
                                 pinEnabled = !pinEnabled
                                 pinButtonEnabled = pinEnabled
@@ -84,7 +84,7 @@ object SwipeConversationOperations : ClickableFeature(), IResolveDex {
                             supportingContent = { Text("在「隐藏」左侧显示置顶快捷按钮") },
                             headlineContent = { Text("置顶 / 取消置顶") },
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable {
                                 muteEnabled = !muteEnabled
                                 muteButtonEnabled = muteEnabled

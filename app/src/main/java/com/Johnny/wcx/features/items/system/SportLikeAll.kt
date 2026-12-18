@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.system
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -28,7 +29,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -1049,7 +1049,7 @@ object SportLikeAll : ClickableFeature(), IResolveDex {
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             trailingContent = {
                                 Switch(checked = fabOn, onCheckedChange = { fabOn = it })
                             },
@@ -1220,7 +1220,8 @@ private fun SportStatusRow(
         SportStatusTone.WARN -> ComposeColor(0xFFFF9F0A)
         SportStatusTone.BAD -> ComposeColor(0xFFFF453A)
     }
-    ListItem(
+    AppearanceSettingsListItem(
+        opensPicker = true,
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
@@ -1243,7 +1244,8 @@ private fun SportStatusRow(
 
 @Composable
 private fun SportModeRow(title: String, summary: String, checked: Boolean, onClick: () -> Unit) {
-    ListItem(
+    AppearanceSettingsListItem(
+        opensPicker = true,
         modifier = Modifier
             .clickable(onClick = onClick)
             .fillMaxWidth(),

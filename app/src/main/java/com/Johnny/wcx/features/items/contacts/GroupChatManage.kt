@@ -1,12 +1,12 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.Activity
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -337,7 +337,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                                 }
                             }
                         }
-                        ListItem(
+                        AppearanceSettingsListItem(
                             headlineContent = { Text("也可以在「群设置 - 群聊管理」里配置") }
                         )
                     }
@@ -411,7 +411,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             onDismiss()
                             onBack?.invoke()
                         }
-                        ListItem(headlineContent = {
+                        AppearanceSettingsListItem(headlineContent = {
                             Text(displayName, fontWeight = FontWeight.Bold)
                         })
 
@@ -521,7 +521,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
 
     @Composable
     private fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        ListItem(
+        AppearanceSettingsListItem(
             modifier = Modifier.clickable { onChange(!checked) },
             headlineContent = { Text(title) },
             trailingContent = { Switch(checked = checked, onCheckedChange = null) }
@@ -616,7 +616,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                         } else {
                             Text("发现 ${issues.size} 处可能导致不生效的配置：")
                             issues.forEachIndexed { i, text ->
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     headlineContent = { Text("${i + 1}. $text") }
                                 )
                             }
@@ -640,7 +640,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
                             Text("暂无记录。处置动作（本地屏蔽 / 移出）触发后会出现在这里。")
                         } else {
                             list.forEach { e ->
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     headlineContent = {
                                         Text("${e.timeText}  ${e.groupName.ifBlank { e.groupId }}")
                                     },
@@ -676,7 +676,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
             !on && onEnable != null -> "未开启，点击开启"
             else -> null
         }
-        ListItem(
+        AppearanceSettingsListItem(
             modifier = if (!on && onEnable != null) Modifier.clickable { onEnable() } else Modifier,
             headlineContent = { Text(title) },
             supportingContent = if (text != null) {
@@ -690,7 +690,7 @@ object GroupChatManage : ClickableFeature(), WeContactPrefsScreenApi.IContactInf
 
     @Composable
     private fun ActionRow(title: String, onClick: () -> Unit) {
-        ListItem(
+        AppearanceSettingsListItem(
             modifier = Modifier.clickable(onClick = onClick),
             headlineContent = { Text(title) },
             trailingContent = { Text("›") }

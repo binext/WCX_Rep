@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.WeColorField
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
@@ -68,9 +69,7 @@ object DisplayGroupMemberRealNamesLastChar : ClickableFeature(), IContactInfoPro
                 title = { Text("显示群成员实名尾字") },
                 text = {
                     DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        TextField(
-                            label = { Text("前景色 (ARGB)") },
-                            value = fg,
+                        WeColorField(label = "前景色 (ARGB)", value = fg,
                             onValueChange = { fg = it })
                     }
                 },

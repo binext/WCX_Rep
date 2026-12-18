@@ -1,9 +1,9 @@
 package com.Johnny.wcx.features.items.batch
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -57,12 +57,12 @@ object ContactExport : ClickableFeature() {
                 title = { Text("通讯录导出") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { withFriends = !withFriends },
                             headlineContent = { Text("好友") },
                             trailingContent = { Switch(checked = withFriends, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { withGroups = !withGroups },
                             headlineContent = { Text("群聊") },
                             trailingContent = { Switch(checked = withGroups, onCheckedChange = null) }

@@ -1,6 +1,7 @@
 package com.Johnny.wcx.ui.content
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -171,5 +172,31 @@ internal fun AppearanceSettingsEntry(
         trailingContent = {
             Icon(MaterialSymbols.Outlined.Chevron_right, contentDescription = null)
         },
+    )
+}
+
+/** 设置列表项保留原有开关或操作，子页入口可显示统一的方向提示。 */
+@Composable
+internal fun AppearanceSettingsListItem(
+    headlineContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    supportingContent: (@Composable () -> Unit)? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    opensPicker: Boolean = false,
+) {
+    val foreground = WxPalette.textPrimary()
+    val shape = RoundedCornerShape(12.dp)
+    ListItem(
+        modifier = Modifier.fillMaxWidth().clip(shape)
+            .border(1.dp, foreground.copy(alpha = 0.08f), shape)
+            .then(modifier),
+        colors = ListItemDefaults.colors(containerColor = foreground.copy(alpha = 0.035f)),
+        headlineContent = headlineContent,
+        supportingContent = supportingContent,
+        leadingContent = leadingContent,
+        trailingContent = trailingContent ?: if (opensPicker) {
+            { Icon(MaterialSymbols.Outlined.Chevron_right, contentDescription = null) }
+        } else null,
     )
 }

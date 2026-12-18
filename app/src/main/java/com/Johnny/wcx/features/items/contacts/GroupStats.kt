@@ -1,8 +1,8 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,13 +88,14 @@ object GroupStats : ClickableFeature() {
                     text = {
                         DefaultColumn(scrollable = true) {
                             RANGES.forEach { d ->
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     modifier = Modifier.clickable { days = d },
                                     headlineContent = { Text("近 $d 天") },
                                     trailingContent = { if (days == d) Text("已选") else Text("") }
                                 )
                             }
-                            ListItem(
+                            AppearanceSettingsListItem(
+                                opensPicker = true,
                                 modifier = Modifier.clickable {
                                     if (busy) return@clickable
                                     showComposeDialog(context) {

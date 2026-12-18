@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -146,7 +146,7 @@ object FakeMomentsComments : ClickableFeature(), WeMomentsContextMenuApi.IMenuIt
                             style = MaterialTheme.typography.bodySmall,
                         )
 
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { randomMode = !randomMode },

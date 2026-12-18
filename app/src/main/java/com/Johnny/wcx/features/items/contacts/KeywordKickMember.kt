@@ -1,11 +1,11 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -365,7 +365,8 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                 text = {
                     DefaultColumn(scrollable = true) {
                         Text("仅在白名单群生效；只有你是群主或管理员时才会真正执行。")
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
@@ -404,19 +405,19 @@ object KeywordKickMember : ClickableFeature(), WeDatabaseListenerApi.IInsertList
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { recallState = !recallState },
                             trailingContent = { Switch(checked = recallState, onCheckedChange = null) },
                             headlineContent = { Text("踢人后本地删除这条消息") },
                             supportingContent = { Text("只影响本机：微信不允许撤回他人消息，这里删除的是本地记录") }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { skipAdminState = !skipAdminState },
                             trailingContent = { Switch(checked = skipAdminState, onCheckedChange = null) },
                             headlineContent = { Text("发送者是管理员时跳过") },
                             supportingContent = { Text("建议保持开启，避免与群内其他管理者冲突") }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { notifyState = !notifyState },
                             trailingContent = { Switch(checked = notifyState, onCheckedChange = null) },
                             headlineContent = { Text("踢人后在群内提示") }

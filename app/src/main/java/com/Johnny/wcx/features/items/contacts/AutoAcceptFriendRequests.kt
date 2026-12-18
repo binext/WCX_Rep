@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
@@ -15,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -580,7 +580,7 @@ object AutoAcceptFriendRequests : ClickableFeature(), IResolveDex,
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
                         // 总开关
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { localMasterEnabled = !localMasterEnabled },
                             trailingContent = {
                                 Switch(checked = localMasterEnabled, onCheckedChange = null)
@@ -596,7 +596,7 @@ object AutoAcceptFriendRequests : ClickableFeature(), IResolveDex,
                             Text("延迟设置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
 
                             DelayMode.values().forEach { mode ->
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     modifier = Modifier.clickable { localDelayMode = mode.value },
                                     trailingContent = {
                                         Text(if (localDelayMode == mode.value) "✓" else "")
@@ -656,7 +656,7 @@ object AutoAcceptFriendRequests : ClickableFeature(), IResolveDex,
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                             // 欢迎语
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { localSendWelcome = !localSendWelcome },
                                 trailingContent = {
                                     Switch(checked = localSendWelcome, onCheckedChange = null)

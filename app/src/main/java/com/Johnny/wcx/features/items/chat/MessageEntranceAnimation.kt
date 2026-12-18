@@ -29,6 +29,7 @@ import com.Johnny.wcx.features.core.Feature
 
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.content.m3.RadioButtonWidget
 import com.Johnny.wcx.ui.content.m3.SegmentedColumn
@@ -381,54 +382,56 @@ object MessageEntranceAnimation : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("消息进入动画") },
                 text = {
-                    SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-                        item(key = "bounce") {
-                            RadioButtonWidget(
-                                iconPlaceholder = false,
-                                title = "弹跳入场",
-                                description = "消息缩放弹跳进入屏幕",
-                                selected = styleInput == STYLE_BOUNCE,
-                                onClick = {
-                                    styleInput = STYLE_BOUNCE
-                                    entranceStyle = STYLE_BOUNCE
-                                },
-                            )
-                        }
-                        item(key = "slide") {
-                            RadioButtonWidget(
-                                iconPlaceholder = false,
-                                title = "平移滑入",
-                                description = "消息水平平移滑入，自己发出的从右侧、收到的从左侧",
-                                selected = styleInput == STYLE_SLIDE,
-                                onClick = {
-                                    styleInput = STYLE_SLIDE
-                                    entranceStyle = STYLE_SLIDE
-                                },
-                            )
-                        }
-                        item(key = "drop") {
-                            RadioButtonWidget(
-                                iconPlaceholder = false,
-                                title = "重力掉落",
-                                description = "消息从上方掉落进入",
-                                selected = styleInput == STYLE_DROP,
-                                onClick = {
-                                    styleInput = STYLE_DROP
-                                    entranceStyle = STYLE_DROP
-                                },
-                            )
-                        }
-                        item(key = "bounce_all") {
-                            SwitchWidget(
-                                iconPlaceholder = false,
-                                title = "历史消息全跳动",
-                                description = "进入聊天界面时历史消息也逐条播放入场动画",
-                                checked = bounceAllInput,
-                                onCheckedChange = {
-                                    bounceAllInput = it
-                                    bounceAllOnEnter = it
-                                },
-                            )
+                    AppearanceSettingsSection("入场样式") {
+                        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
+                            item(key = "bounce") {
+                                RadioButtonWidget(
+                                    iconPlaceholder = false,
+                                    title = "弹跳入场",
+                                    description = "消息缩放弹跳进入屏幕",
+                                    selected = styleInput == STYLE_BOUNCE,
+                                    onClick = {
+                                        styleInput = STYLE_BOUNCE
+                                        entranceStyle = STYLE_BOUNCE
+                                    },
+                                )
+                            }
+                            item(key = "slide") {
+                                RadioButtonWidget(
+                                    iconPlaceholder = false,
+                                    title = "平移滑入",
+                                    description = "消息水平平移滑入，自己发出的从右侧、收到的从左侧",
+                                    selected = styleInput == STYLE_SLIDE,
+                                    onClick = {
+                                        styleInput = STYLE_SLIDE
+                                        entranceStyle = STYLE_SLIDE
+                                    },
+                                )
+                            }
+                            item(key = "drop") {
+                                RadioButtonWidget(
+                                    iconPlaceholder = false,
+                                    title = "重力掉落",
+                                    description = "消息从上方掉落进入",
+                                    selected = styleInput == STYLE_DROP,
+                                    onClick = {
+                                        styleInput = STYLE_DROP
+                                        entranceStyle = STYLE_DROP
+                                    },
+                                )
+                            }
+                            item(key = "bounce_all") {
+                                SwitchWidget(
+                                    iconPlaceholder = false,
+                                    title = "历史消息全跳动",
+                                    description = "进入聊天界面时历史消息也逐条播放入场动画",
+                                    checked = bounceAllInput,
+                                    onCheckedChange = {
+                                        bounceAllInput = it
+                                        bounceAllOnEnter = it
+                                    },
+                                )
+                            }
                         }
                     }
                 },

@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.view.View
@@ -25,7 +26,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -411,7 +411,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                             modifier = Modifier.verticalScroll(rememberScrollState())
                         ) {
                             // 总开关
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { localMasterEnabled = !localMasterEnabled },
                                 trailingContent = {
                                     Switch(checked = localMasterEnabled, onCheckedChange = null)
@@ -453,7 +453,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                                     )
                                 } else {
                                     localGroups.forEach { group ->
-                                        ListItem(
+                                        AppearanceSettingsListItem(
                                             modifier = Modifier.clickable {
                                                 editingGroup = group
                                                 showGroupEditor = true
@@ -509,7 +509,8 @@ object MomentsKeywordFilter : ClickableFeature() {
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                                 // 白名单
-                                ListItem(
+                                AppearanceSettingsListItem(
+                                    opensPicker = true,
                                     modifier = Modifier.clickable { showWhitelistSelector = true },
                                     headlineContent = { Text("好友白名单") },
                                     supportingContent = {
@@ -523,7 +524,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                                 // 日志
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     modifier = Modifier.clickable { localEnableLog = !localEnableLog },
                                     trailingContent = {
                                         Switch(checked = localEnableLog, onCheckedChange = null)
@@ -602,7 +603,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                     // 匹配模式
                     Text("匹配模式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     MatchMode.entries.forEach { mode ->
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { matchMode = mode.value },
                             trailingContent = {
                                 Text(if (matchMode == mode.value) "✓" else "")
@@ -616,7 +617,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                     // 好友范围
                     Text("好友范围", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     FriendScope.entries.forEach { scope ->
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { friendScope = scope.value },
                             trailingContent = {
                                 Text(if (friendScope == scope.value) "✓" else "")
@@ -633,7 +634,8 @@ object MomentsKeywordFilter : ClickableFeature() {
                     }
 
                     if (friendScope == FriendScope.SELECTED_FRIENDS.value || friendScope == FriendScope.EXCLUDED_FRIENDS.value) {
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 val tempGroup = KeywordGroup(
                                     id = existing?.id ?: System.currentTimeMillis().toString(),
@@ -660,7 +662,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                     Spacer(modifier = Modifier.height(4.dp))
 
                     // 启用开关
-                    ListItem(
+                    AppearanceSettingsListItem(
                         modifier = Modifier.clickable { enabled = !enabled },
                         trailingContent = {
                             Switch(checked = enabled, onCheckedChange = null)
@@ -752,7 +754,7 @@ object MomentsKeywordFilter : ClickableFeature() {
                                 val isSelected = remember(selected.value) {
                                     mutableStateOf(selected.value.contains(friend.wxId))
                                 }
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     modifier = Modifier.clickable {
                                         isSelected.value = !isSelected.value
                                         if (isSelected.value) {

@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -46,6 +46,7 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
@@ -569,7 +570,7 @@ object ScheduledMessage : ClickableFeature() {
                                 )
                             } else {
                                 schedules.forEach { schedule ->
-                                    ListItem(
+                                    AppearanceSettingsListItem(
                                         modifier = Modifier.clickable {
                                             editingSchedule = schedule
                                             showEditDialog = true
@@ -623,8 +624,7 @@ object ScheduledMessage : ClickableFeature() {
     ) {
         val isEditing = existing != null
         val contacts = remember {
-            WeDatabaseApi.getFriends().map { it.wxId to it.nickname } +
-                    WeDatabaseApi.getGroups().map { it.wxId to it.displayName }
+            WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
         }
 
         var selectedTalker by remember { mutableStateOf(existing?.talker ?: "") }
@@ -657,7 +657,6 @@ object ScheduledMessage : ClickableFeature() {
         var repeatDaily by remember { mutableStateOf(existing?.repeatDaily ?: true) }
         var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
         var showTalkerSelector by remember { mutableStateOf(false) }
-        var talkerSearchQuery by remember { mutableStateOf("") }
         var showSegmentTypeDialog by remember { mutableStateOf(false) }
         var pendingSegmentType by remember { mutableStateOf<MessageType?>(null) }
         var showSegmentEditDialog by remember { mutableStateOf(false) }
@@ -666,11 +665,27 @@ object ScheduledMessage : ClickableFeature() {
         var tempFilePath by remember { mutableStateOf("") }
         var tempDuration by remember { mutableStateOf("0") }
 
+        if (showTalkerSelector) {
+            SingleContactSelector(
+                title = "选择发送对象",
+                contacts = contacts,
+                initialSelectedWxId = selectedTalker.takeIf { it.isNotBlank() },
+                onDismiss = { showTalkerSelector = false },
+                onConfirm = { wxId ->
+                    selectedTalker = wxId
+                    selectedTalkerName = contacts.firstOrNull { it.wxId == wxId }?.displayName ?: wxId
+                    showTalkerSelector = false
+                },
+            )
+            return
+        }
+
         AlertDialogContent(
             title = { Text(if (isEditing) "编辑定时任务" else "添加定时任务") },
             text = {
                 DefaultColumn(scrollable = true) {
-                    ListItem(
+                    AppearanceSettingsListItem(
+                        opensPicker = true,
                         modifier = Modifier.clickable { showTalkerSelector = true },
                         headlineContent = { Text(if (selectedTalkerName.isNotBlank()) selectedTalkerName else "选择发送对象") },
                         supportingContent = { Text(selectedTalker) }
@@ -687,7 +702,7 @@ object ScheduledMessage : ClickableFeature() {
                         )
                     } else {
                         segments.forEachIndexed { index, segment ->
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 headlineContent = { Text(segment.summary()) },
                                 supportingContent = { Text("第${index + 1}段 - ${segment.type.description}") },
                                 trailingContent = {
@@ -709,14 +724,14 @@ object ScheduledMessage : ClickableFeature() {
 
                     TimePicker(state = timePickerState)
 
-                    ListItem(
+                    AppearanceSettingsListItem(
                         modifier = Modifier.clickable { repeatDaily = !repeatDaily },
                         trailingContent = { Switch(checked = repeatDaily, onCheckedChange = null) },
                         headlineContent = { Text("每天重复") },
                         supportingContent = { Text(if (repeatDaily) "每天同一时间发送" else "仅发送一次") }
                     )
 
-                    ListItem(
+                    AppearanceSettingsListItem(
                         modifier = Modifier.clickable { enabled = !enabled },
                         trailingContent = { Switch(checked = enabled, onCheckedChange = null) },
                         headlineContent = { Text("启用") },
@@ -772,70 +787,14 @@ object ScheduledMessage : ClickableFeature() {
             }
         )
 
-        if (showTalkerSelector) {
-            val filteredContacts = remember(talkerSearchQuery, contacts) {
-                if (talkerSearchQuery.isBlank()) contacts
-                else contacts.filter { (wxId, name) ->
-                    name.contains(talkerSearchQuery, ignoreCase = true) ||
-                            wxId.contains(talkerSearchQuery, ignoreCase = true)
-                }
-            }
-            AlertDialogContent(
-                title = { Text("选择发送对象") },
-                text = {
-                    DefaultColumn {
-                        OutlinedTextField(
-                            value = talkerSearchQuery,
-                            onValueChange = { talkerSearchQuery = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("搜索昵称或微信号") },
-                            singleLine = true
-                        )
-                        if (filteredContacts.isEmpty()) {
-                            Text(
-                                "无匹配的联系人",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 16.dp)
-                            )
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 400.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp)
-                            ) {
-                                items(filteredContacts, key = { it.first }) { (wxId, name) ->
-                                    ListItem(
-                                        modifier = Modifier.clickable {
-                                            selectedTalker = wxId
-                                            selectedTalkerName = name
-                                            showTalkerSelector = false
-                                            talkerSearchQuery = ""
-                                        },
-                                        headlineContent = { Text(name) },
-                                        supportingContent = { Text(wxId) },
-                                        trailingContent = { Text(if (selectedTalker == wxId) "✓" else "") }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                dismissButton = { TextButton(onClick = {
-                    showTalkerSelector = false
-                    talkerSearchQuery = ""
-                }) { Text("取消") } },
-                confirmButton = {}
-            )
-        }
-
         if (showSegmentTypeDialog) {
             AlertDialogContent(
                 title = { Text("选择消息段类型") },
                 text = {
                     DefaultColumn {
                         MessageType.values().forEach { type ->
-                            ListItem(
+                            AppearanceSettingsListItem(
+                                opensPicker = true,
                                 modifier = Modifier.clickable {
                                     pendingSegmentType = type
                                     tempContent = ""

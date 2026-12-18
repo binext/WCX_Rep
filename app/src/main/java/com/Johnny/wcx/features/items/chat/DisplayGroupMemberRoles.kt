@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.WeColorField
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -105,29 +106,17 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
                             trailingContent = { Switch(showMem, null) },
                             headlineContent = { Text("显示「成员」标签") },
                         )
-                        TextField(
-                            label = { Text("群主 | 背景色") },
-                            value = ob,
+                        WeColorField(label = "群主 | 背景色", value = ob,
                             onValueChange = { ob = it })
-                        TextField(
-                            label = { Text("群主 | 前景色") },
-                            value = of,
+                        WeColorField(label = "群主 | 前景色", value = of,
                             onValueChange = { of = it })
-                        TextField(
-                            label = { Text("管理员 | 背景色") },
-                            value = ab,
+                        WeColorField(label = "管理员 | 背景色", value = ab,
                             onValueChange = { ab = it })
-                        TextField(
-                            label = { Text("管理员 | 前景色") },
-                            value = af,
+                        WeColorField(label = "管理员 | 前景色", value = af,
                             onValueChange = { af = it })
-                        TextField(
-                            label = { Text("成员 | 背景色") },
-                            value = mb,
+                        WeColorField(label = "成员 | 背景色", value = mb,
                             onValueChange = { mb = it })
-                        TextField(
-                            label = { Text("成员 | 前景色") },
-                            value = mf,
+                        WeColorField(label = "成员 | 前景色", value = mf,
                             onValueChange = { mf = it })
                         TextField(
                             label = { Text("群主 | 文本") },

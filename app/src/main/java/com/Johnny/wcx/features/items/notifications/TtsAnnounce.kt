@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.notifications
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import android.os.Handler
 import android.os.Looper
@@ -7,7 +8,6 @@ import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -182,12 +182,12 @@ object TtsAnnounce : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 title = { Text("消息语音播报") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { enableState = !enableState },
                             headlineContent = { Text("播报新消息") },
                             trailingContent = { Switch(checked = enableState, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { groupState = !groupState },
                             headlineContent = { Text("播报群消息") },
                             trailingContent = { Switch(checked = groupState, onCheckedChange = null) }

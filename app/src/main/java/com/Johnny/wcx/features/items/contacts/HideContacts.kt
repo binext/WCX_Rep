@@ -62,6 +62,8 @@ import com.Johnny.wcx.features.items.contacts.hidecontacts.uninstallSchedules
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.content.m3.BaseWidget
@@ -797,102 +799,101 @@ object HideContacts : ClickableFeature(), IResolveDex, WeChatInputBarApi.IInputB
                 text = {
                     var tripleClickTitleInput by remember { mutableStateOf(tripleClickTitle) }
 
-                    // 普通可滚动 Column，而不是 LazyColumn/SegmentedColumn：AlertDialog 的文本区
-                    // 高度不受约束，LazyColumn 在这种容器里测量会溢出，表现为条目互相压字、
-                    // 底部被截断且滑不动。固定上限 + verticalScroll 才稳定。
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        BaseWidget(
-                            iconPlaceholder = false,
-                            title = "配置隐藏列表",
-                            description = "点击配置联系人隐藏列表",
-                            onClick = {
-                                showComposeDialog(context) {
-                                    ContactsSelector(
-                                        title = ("选择要隐藏的联系人"),
-                                        contacts = regularContacts,
-                                        initialSelectedWxIds = hiddenContacts,
-                                        onDismiss = onDismiss
-                                    ) {
-                                        showToast(
-                                            localizedContactsQuantity(
-                                                R.plurals.contacts_hide_saved,
-                                                it.size,
-                                                it.size,
-                                            ),
-                                        )
-                                        hiddenContacts = it
-                                        onDismiss()
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("名单与定时") {
+                            BaseWidget(
+                                iconPlaceholder = false,
+                                title = "配置隐藏列表",
+                                description = "点击配置联系人隐藏列表",
+                                onClick = {
+                                    showComposeDialog(context) {
+                                        ContactsSelector(
+                                            title = ("选择要隐藏的联系人"),
+                                            contacts = regularContacts,
+                                            initialSelectedWxIds = hiddenContacts,
+                                            onDismiss = onDismiss
+                                        ) {
+                                            showToast(
+                                                localizedContactsQuantity(
+                                                    R.plurals.contacts_hide_saved,
+                                                    it.size,
+                                                    it.size,
+                                                ),
+                                            )
+                                            hiddenContacts = it
+                                            onDismiss()
+                                        }
                                     }
-                                }
-                            },
-                            trailingContent = {
-                                Icon(
-                                    MaterialSymbols.Outlined.Chevron_right,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        )
-                        BaseWidget(
-                            iconPlaceholder = false,
-                            title = "定时显示/隐藏",
-                            description = "到点自动临时显示或恢复隐藏，不会改动隐藏列表",
-                            onClick = { showSchedulesDialog(context) },
-                            trailingContent = {
-                                Icon(
-                                    MaterialSymbols.Outlined.Chevron_right,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        )
-                        SwitchWidget(
-                            iconPlaceholder = false,
-                            title = "三击标题切换显隐",
-                            description = "连续三击主页顶部标题栏，可临时显示或恢复隐藏联系人",
-                            checked = tripleClickTitleInput,
-                            onCheckedChange = {
-                                tripleClickTitleInput = it
-                                tripleClickTitle = it
-                            },
-                        )
-                        TextFieldDialogWidget(
-                            title = "搜索框临时显示指令",
-                            value = searchCommandText,
-                            onValueChange = { searchCommandText = it },
-                            dialogTitle = "在主页搜索框输入该指令即可临时显示（默认为 #wm#）",
-                            confirmLabel = "确定",
-                            dismissLabel = "取消",
-                        )
-                        TextFieldDialogWidget(
-                            title = "搜索框临时显示时长(分钟)",
-                            value = searchCommandMinutes.toString(),
-                            onValueChange = { raw ->
-                                raw.filter { it.isDigit() }.take(4).toIntOrNull()?.let {
-                                    searchCommandMinutes = it
-                                }
-                            },
-                            dialogTitle = "临时显示时长（分钟，1–1440）",
-                            confirmLabel = "确定",
-                            dismissLabel = "取消",
-                        )
-                        BaseWidget(
-                            iconPlaceholder = false,
-                            title = "隐藏面自检",
-                            description = "检查各隐藏面的关键锚点在当前微信版本是否已就绪",
-                            onClick = { showSurfaceDiagnostics(context) },
-                            trailingContent = {
-                                Icon(
-                                    MaterialSymbols.Outlined.Chevron_right,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        MaterialSymbols.Outlined.Chevron_right,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                            BaseWidget(
+                                iconPlaceholder = false,
+                                title = "定时显示/隐藏",
+                                description = "到点自动临时显示或恢复隐藏，不会改动隐藏列表",
+                                onClick = { showSchedulesDialog(context) },
+                                trailingContent = {
+                                    Icon(
+                                        MaterialSymbols.Outlined.Chevron_right,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        }
+                        AppearanceSettingsSection("临时显示") {
+                            SwitchWidget(
+                                iconPlaceholder = false,
+                                title = "三击标题切换显隐",
+                                description = "连续三击主页顶部标题栏，可临时显示或恢复隐藏联系人",
+                                checked = tripleClickTitleInput,
+                                onCheckedChange = {
+                                    tripleClickTitleInput = it
+                                    tripleClickTitle = it
+                                },
+                            )
+                            TextFieldDialogWidget(
+                                title = "搜索框临时显示指令",
+                                value = searchCommandText,
+                                onValueChange = { searchCommandText = it },
+                                dialogTitle = "在主页搜索框输入该指令即可临时显示（默认为 #wm#）",
+                                confirmLabel = "确定",
+                                dismissLabel = "取消",
+                            )
+                            TextFieldDialogWidget(
+                                title = "搜索框临时显示时长(分钟)",
+                                value = searchCommandMinutes.toString(),
+                                onValueChange = { raw ->
+                                    raw.filter { it.isDigit() }.take(4).toIntOrNull()?.let {
+                                        searchCommandMinutes = it
+                                    }
+                                },
+                                dialogTitle = "临时显示时长（分钟，1–1440）",
+                                confirmLabel = "确定",
+                                dismissLabel = "取消",
+                            )
+                        }
+                        AppearanceSettingsSection("诊断") {
+                            BaseWidget(
+                                iconPlaceholder = false,
+                                title = "隐藏面自检",
+                                description = "检查各隐藏面的关键锚点在当前微信版本是否已就绪",
+                                onClick = { showSurfaceDiagnostics(context) },
+                                trailingContent = {
+                                    Icon(
+                                        MaterialSymbols.Outlined.Chevron_right,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        }
                     }
                 },
                 dismissButton = {

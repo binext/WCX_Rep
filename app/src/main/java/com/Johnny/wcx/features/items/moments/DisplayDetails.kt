@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.Activity
 import android.os.Bundle
 import android.view.View
@@ -8,7 +9,6 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -117,7 +117,7 @@ object DisplayDetails : ClickableFeature(), IResolveDex {
                             label = { Text("时间格式") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { hideGroupIconInput = !hideGroupIconInput },
                             trailingContent = {
                                 Switch(

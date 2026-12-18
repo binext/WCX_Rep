@@ -29,7 +29,12 @@ import com.Johnny.wcx.features.api.core.WeConversationApi
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.preferences.WePrefs
+import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
+import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.content.SortMode
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -170,14 +175,6 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
         return result
     }
 
-    private fun sortAccounts(list: List<BizAccount>, byActive: Boolean): List<BizAccount> {
-        return if (byActive) {
-            list.sortedWith(compareByDescending<BizAccount> { it.lastActive }.thenBy { it.nickname })
-        } else {
-            list.sortedBy { it.nickname }
-        }
-    }
-
     // ------------------------------------------------------------------ UI
 
     override fun onClick(context: ComponentActivity) {
@@ -201,90 +198,42 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
 
     private fun showSelector(context: ComponentActivity, accounts: List<BizAccount>) {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val times = accounts.associate { it.username to it.lastActive }
+        val contacts = accounts.map { WeOfficialAccount(it.username, it.title, "") }
         showComposeDialog(context) {
-            var selected by remember { mutableStateOf(emptySet<String>()) }
             var byActive by remember { mutableStateOf(sortByActive) }
             var native by remember { mutableStateOf(useNative) }
-
-            val ordered = remember(byActive, accounts) { sortAccounts(accounts, byActive) }
-
-            AlertDialogContent(
-                title = { Text("公众号批量取关（共 ${accounts.size} 个）") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = {
-                                selected = if (selected.size == accounts.size) {
-                                    emptySet()
-                                } else {
-                                    accounts.map { it.username }.toSet()
-                                }
-                            }) { Text(if (selected.size == accounts.size) "取消全选" else "全选") }
-                            Text("已选 ${selected.size}")
+            ContactsSelector(
+                title = "公众号批量取关（${accounts.size} 个）",
+                contacts = contacts,
+                initialSelectedWxIds = emptySet(),
+                confirmLabel = "确认取关",
+                subtitleProvider = { contact ->
+                    val lastActive = times[contact.wxId] ?: 0L
+                    if (lastActive > 0L) "最后活跃 ${formatter.format(Date(lastActive * 1000L))}"
+                    else "无会话记录"
+                },
+                header = {
+                    AppearanceSettingsSection("取关方式") {
+                        AppearanceSettingsSwitch("使用微信原生批量取关", native, "关闭后仅解除本地关注") {
+                            native = it
                         }
-                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-                            items(ordered, key = { it.username }) { account ->
-                                ListItem(
-                                    modifier = Modifier.clickable {
-                                        selected = if (account.username in selected) {
-                                            selected - account.username
-                                        } else {
-                                            selected + account.username
-                                        }
-                                    },
-                                    headlineContent = { Text(account.title) },
-                                    supportingContent = {
-                                        Text(
-                                            if (account.lastActive > 0) {
-                                                "最后活跃 " + runCatching {
-                                                    formatter.format(Date(account.lastActive * 1000L))
-                                                }.getOrDefault("未知")
-                                            } else {
-                                                "无会话记录"
-                                            }
-                                        )
-                                    },
-                                    trailingContent = {
-                                        Checkbox(
-                                            checked = account.username in selected,
-                                            onCheckedChange = null
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                        HorizontalDivider()
-                        ListItem(
-                            modifier = Modifier.clickable { byActive = !byActive },
-                            headlineContent = { Text("按最后活跃排序") },
-                            trailingContent = { Switch(checked = byActive, onCheckedChange = null) }
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { native = !native },
-                            headlineContent = { Text("使用微信原生批量取关") },
-                            supportingContent = {
-                                Text("关闭后改为本地解绑（可能被服务端还原）")
-                            },
-                            trailingContent = { Switch(checked = native, onCheckedChange = null) }
-                        )
                     }
                 },
-                dismissButton = { TextButton(onDismiss) { Text("取消") } },
-                confirmButton = {
-                    Button(onClick = {
-                        if (selected.isEmpty()) {
-                            showToast("请先选择要取关的公众号")
-                            return@Button
-                        }
-                        sortByActive = byActive
-                        useNative = native
-                        onDismiss()
-                        confirmUnsubscribe(context, selected.toList(), native)
-                    }) { Text("确认取关") }
-                }
+                initialRecentTimes = times,
+                initialSortMode = if (sortByActive) SortMode.LAST_MESSAGE_TIME else SortMode.ALPHABETICAL,
+                onSortModeChanged = { byActive = it == SortMode.LAST_MESSAGE_TIME },
+                onDismiss = onDismiss,
+                onConfirm = { selected ->
+                    if (selected.isEmpty()) {
+                        showToast("请先选择要取关的公众号")
+                        return@ContactsSelector
+                    }
+                    sortByActive = byActive
+                    useNative = native
+                    onDismiss()
+                    confirmUnsubscribe(context, selected.toList(), native)
+                },
             )
         }
     }

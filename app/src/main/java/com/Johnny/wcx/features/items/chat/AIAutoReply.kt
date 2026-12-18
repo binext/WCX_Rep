@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.chat
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
@@ -22,7 +23,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -49,6 +49,7 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
@@ -538,7 +539,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             Spacer(Modifier.padding(top = 12.dp))
                             Text("回复设置", style = MaterialTheme.typography.titleSmall)
 
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { localEnablePrivate = !localEnablePrivate },
                                 trailingContent = {
                                     Switch(checked = localEnablePrivate, onCheckedChange = null)
@@ -554,7 +555,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                     modifier = Modifier.padding(top = 8.dp)
                                 )
                                 PrivateChatMode.values().forEach { mode ->
-                                    ListItem(
+                                    AppearanceSettingsListItem(
                                         modifier = Modifier.clickable { localPrivateChatMode = mode.value },
                                         trailingContent = {
                                             Text(if (localPrivateChatMode == mode.value) "✓" else "")
@@ -574,14 +575,15 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
                                 if (localPrivateChatMode != PrivateChatMode.ALL.value) {
                                     val modeLabel = if (localPrivateChatMode == PrivateChatMode.WHITELIST.value) "白名单" else "黑名单"
-                                    ListItem(
+                                    AppearanceSettingsListItem(
+                                        opensPicker = true,
                                         modifier = Modifier.clickable { showPrivateContactSelector = true },
                                         headlineContent = { Text("选择${modeLabel}联系人") },
                                         supportingContent = { Text("当前已选 ${privateEnabledContacts.size} 个联系人") }
                                     )
                                 }
 
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     modifier = Modifier.clickable { localAllowStranger = !localAllowStranger },
                                     trailingContent = {
                                         Switch(checked = localAllowStranger, onCheckedChange = null)
@@ -590,7 +592,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                     supportingContent = { Text("开启后，非好友的临时会话也可触发自动回复") }
                                 )
                             }
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { localEnableGroup = !localEnableGroup },
                                 trailingContent = {
                                     Switch(checked = localEnableGroup, onCheckedChange = null)
@@ -598,7 +600,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                 headlineContent = { Text("群聊自动回复") }
                             )
 
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { localReplyScreenOff = !localReplyScreenOff },
                                 trailingContent = {
                                     Switch(checked = localReplyScreenOff, onCheckedChange = null)
@@ -616,7 +618,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                 )
 
                                 TriggerMode.values().forEach { mode ->
-                                    ListItem(
+                                    AppearanceSettingsListItem(
                                         modifier = Modifier.clickable { localTriggerMode = mode.value },
                                         trailingContent = {
                                             Text(if (localTriggerMode == mode.value) "✓" else "")
@@ -634,7 +636,7 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                     )
                                 }
 
-                                ListItem(
+                                AppearanceSettingsListItem(
                                     modifier = Modifier.clickable { localUseWhitelist = !localUseWhitelist },
                                     trailingContent = {
                                         Switch(checked = localUseWhitelist, onCheckedChange = null)
@@ -643,7 +645,8 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                                     supportingContent = { Text(if (localUseWhitelist) "仅在选中的群聊中回复" else "在除选中群聊外的所有群聊中回复") }
                                 )
 
-                                ListItem(
+                                AppearanceSettingsListItem(
+                                    opensPicker = true,
                                     modifier = Modifier.clickable { showGroupSelector = true },
                                     headlineContent = { Text("选择群聊") },
                                     supportingContent = { Text("当前已选 ${enabledGroups.size} 个群聊") }
@@ -713,56 +716,19 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
         useWhitelist: Boolean,
         onSave: (Set<String>) -> Unit
     ) {
-        val groups = remember {
-            WeDatabaseApi.getGroups().filter { it.wxId.isNotBlank() }
-        }
-        val selected = remember { enabledGroups.toMutableSet() }
-        val listState = rememberLazyListState()
-
-        AlertDialogContent(
-            title = { Text("选择群聊") },
-            text = {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.heightIn(max = 400.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    item {
-                        Text(
-                            if (useWhitelist) "选择需要开启 AI 自动回复的群聊" else "选择需要排除 AI 自动回复的群聊",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                    }
-                    items(groups, key = { it.wxId }) { group ->
-                        val isSelected = remember { mutableStateOf(selected.contains(group.wxId)) }
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                isSelected.value = !isSelected.value
-                                if (isSelected.value) {
-                                    selected.add(group.wxId)
-                                } else {
-                                    selected.remove(group.wxId)
-                                }
-                            },
-                            headlineContent = { Text(group.displayName) },
-                            supportingContent = { Text(group.wxId) },
-                            trailingContent = {
-                                Text(if (isSelected.value) "✓" else "")
-                            }
-                        )
-                    }
-                }
+        val contacts = remember { WeDatabaseApi.getGroups().filter { it.wxId.isNotBlank() } }
+        ContactsSelector(
+            title = if (useWhitelist) "群聊白名单" else "群聊黑名单",
+            contacts = contacts,
+            initialSelectedWxIds = enabledGroups.toSet(),
+            confirmLabel = "保存",
+            onDismiss = onDismiss,
+            onConfirm = {
+                onSave(it)
+                onDismiss()
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-            confirmButton = {
-                Button(onClick = {
-                    onSave(selected)
-                    onDismiss()
-                }) { Text("保存") }
-            }
-        )}
+        )
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
@@ -771,83 +737,19 @@ object AIAutoReply : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
         useWhitelist: Boolean,
         onSave: (Set<String>) -> Unit
     ) {
-        val allContacts = remember {
-            WeDatabaseApi.getFriends().filter { it.wxId.isNotBlank() }
-        }
-        var query by remember { mutableStateOf("") }
-        val filteredContacts = remember(allContacts, query) {
-            val q = query.trim()
-            if (q.isEmpty()) allContacts
-            else allContacts.filter {
-                it.displayName.contains(q, ignoreCase = true) || it.wxId.contains(q, ignoreCase = true)
-            }
-        }
-        val selected = remember { privateEnabledContacts.toMutableSet() }
-        val listState = rememberLazyListState()
-
-        AlertDialogContent(
-            title = { Text("选择联系人") },
-            text = {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.heightIn(max = 400.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    item {
-                        Text(
-                            if (useWhitelist) "选择需要开启 AI 自动回复的联系人" else "选择需要排除 AI 自动回复的联系人",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("搜索昵称 / 微信号") },
-                            singleLine = true
-                        )
-                    }
-                    if (filteredContacts.isEmpty()) {
-                        item {
-                            Text(
-                                "未找到匹配的联系人",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
-                    items(filteredContacts, key = { it.wxId }) { contact ->
-                        val isSelected = remember { mutableStateOf(selected.contains(contact.wxId)) }
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                isSelected.value = !isSelected.value
-                                if (isSelected.value) {
-                                    selected.add(contact.wxId)
-                                } else {
-                                    selected.remove(contact.wxId)
-                                }
-                            },
-                            headlineContent = { Text(contact.displayName) },
-                            supportingContent = { Text(contact.wxId) },
-                            trailingContent = {
-                                Text(if (isSelected.value) "✓" else "")
-                            }
-                        )
-                    }
-                }
+        val contacts = remember { WeDatabaseApi.getFriends().filter { it.wxId.isNotBlank() } }
+        ContactsSelector(
+            title = if (useWhitelist) "联系人白名单" else "联系人黑名单",
+            contacts = contacts,
+            initialSelectedWxIds = privateEnabledContacts.toSet(),
+            confirmLabel = "保存",
+            onDismiss = onDismiss,
+            onConfirm = {
+                onSave(it)
+                onDismiss()
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-            confirmButton = {
-                Button(onClick = {
-                    onSave(selected)
-                    onDismiss()
-                }) { Text("保存") }
-            }
-        )}
+        )
+    }
 
     // ── 调试日志查看器 ────────────────────────────────────────────────────────
     @OptIn(ExperimentalMaterial3Api::class)

@@ -1,8 +1,8 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -110,7 +110,7 @@ object NoCompressUploadedImages : ClickableFeature(), IResolveDex {
                 title = { Text("上传原图") },
                 text = {
                     DefaultColumn {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable {
                                 mode = MODE_CONVERT
                             },
@@ -119,7 +119,7 @@ object NoCompressUploadedImages : ClickableFeature(), IResolveDex {
                             headlineContent = { Text("不压缩转换 (推荐)") },
                         )
 
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable {
                                 mode = MODE_COPY
                             },

@@ -1,9 +1,9 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -64,7 +64,7 @@ object MomentsExport : ClickableFeature() {
                 text = {
                     DefaultColumn(scrollable = true) {
                         RANGES.forEachIndexed { i, label ->
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { rangeIndex = i },
                                 headlineContent = { Text(label) },
                                 trailingContent = {
@@ -72,7 +72,7 @@ object MomentsExport : ClickableFeature() {
                                 }
                             )
                         }
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { jsonFormat = !jsonFormat },
                             headlineContent = { Text("导出为 JSON") },
                             trailingContent = { Switch(checked = jsonFormat, onCheckedChange = null) }

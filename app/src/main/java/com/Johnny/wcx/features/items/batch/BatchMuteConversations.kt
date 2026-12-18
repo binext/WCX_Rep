@@ -1,9 +1,9 @@
 package com.Johnny.wcx.features.items.batch
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import com.Johnny.wcx.features.api.core.WeConversationApi
@@ -41,7 +41,8 @@ object BatchMuteConversations : ClickableFeature() {
                 title = { Text("批量免打扰") },
                 text = {
                     DefaultColumn {
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 onDismiss()
                                 pickAndApply(context, mute = true)
@@ -49,7 +50,8 @@ object BatchMuteConversations : ClickableFeature() {
                             supportingContent = { Text("选择要静音的对话") },
                             headlineContent = { Text("开启免打扰") },
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 onDismiss()
                                 pickAndApply(context, mute = false)

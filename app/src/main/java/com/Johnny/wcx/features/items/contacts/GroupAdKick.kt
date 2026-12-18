@@ -1,10 +1,10 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -496,7 +496,8 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 title = { Text("群广告清理") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(activity) {
                                     ContactsSelector(
@@ -520,7 +521,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                         Text("识别哪些内容")
                         TYPE_LABELS.forEachIndexed { index, label ->
                             val key = index.toString()
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable {
                                     typesState = if (key in typesState) typesState - key else typesState + key
                                 },
@@ -572,13 +573,14 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { addBlackState = !addBlackState },
                             headlineContent = { Text("处置后加入黑名单") },
                             supportingContent = { Text("拉黑后该成员再发言/进群会直接按规则处理") },
                             trailingContent = { Switch(checked = addBlackState, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 if (blackState.isNotEmpty()) {
                                     blackState = emptySet()
@@ -594,7 +596,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
 
                         Text("怎么处理")
                         MODE_LABELS.forEachIndexed { index, label ->
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { modeState = index },
                                 headlineContent = { Text(label) },
                                 supportingContent = {
@@ -632,7 +634,8 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(activity) {
                                     ContactsSelector(
@@ -653,7 +656,8 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                             supportingContent = { Text("白名单成员，发言不处理") }
                         )
 
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(activity) {
                                     ContactsSelector(
@@ -725,14 +729,15 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                 title = { Text("本群规则") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 onDismiss()
                                 onBack?.invoke()
                             },
                             headlineContent = { Text("‹ 返回群广告清理") }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { custom = !custom },
                             headlineContent = { Text("本群单独配置") },
                             supportingContent = { Text(if (custom) "已启用，不跟随全局" else "跟随全局设置") },
@@ -745,7 +750,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                         Text("识别哪些内容")
                         TYPE_LABELS.forEachIndexed { index, label ->
                             val key = index.toString()
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable {
                                     typesState = if (key in typesState) typesState - key else typesState + key
                                 },
@@ -755,7 +760,7 @@ object GroupAdKick : ClickableFeature(), WeDatabaseListenerApi.IInsertListener {
                         }
                         Text("处理方式")
                         MODE_LABELS.forEachIndexed { index, label ->
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable { modeState = index },
                                 headlineContent = { Text(label) },
                                 trailingContent = { if (modeState == index) Text("✓") }

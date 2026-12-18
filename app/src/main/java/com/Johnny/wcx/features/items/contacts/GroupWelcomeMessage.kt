@@ -1,11 +1,11 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import android.content.ContentValues
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -210,7 +210,7 @@ object GroupWelcomeMessage : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
                 title = { Text("入群欢迎语") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             headlineContent = { Text("欢迎词模板") },
                             supportingContent = { Text("可用变量：{nickname} 新成员昵称、{group} 群名") }
                         )
@@ -228,7 +228,7 @@ object GroupWelcomeMessage : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text("延迟可避开微信刚入群时的系统提示刷屏，建议 3 秒左右")
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { atState = !atState },
                             trailingContent = { Switch(checked = atState, onCheckedChange = null) },
                             headlineContent = { Text("在欢迎语前 @ 新成员") },
@@ -236,7 +236,7 @@ object GroupWelcomeMessage : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
                                 Text("以纯文本「@昵称」形式发出：微信真正的 @ 提醒需要注入 atuserlist，当前版本未实现")
                             }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable {
                                 scopeState = if (scopeState == SCOPE_WHITELIST) {
                                     SCOPE_ALL_GROUP
@@ -258,7 +258,8 @@ object GroupWelcomeMessage : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
                                 )
                             }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(

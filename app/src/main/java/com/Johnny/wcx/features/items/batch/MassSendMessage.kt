@@ -21,6 +21,8 @@ import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
@@ -79,30 +81,24 @@ object MassSendMessage : ClickableFeature() {
             title = { Text("群发消息") },
             text = {
                 DefaultColumn {
-                    SendMode.entries.forEach { option ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { mode = option }
-                        ) {
-                            RadioButton(
-                                selected = mode == option,
-                                onClick = { mode = option }
-                            )
-                            Text(option.displayName)
-                        }
+                    AppearanceSettingsSection("消息类型") {
+                        AppearanceSettingsSegments(
+                            options = SendMode.entries.map { it.displayName },
+                            selectedIndex = mode.ordinal,
+                        ) { mode = SendMode.entries[it] }
+                        Text(mode.hint)
                     }
-                    Text(mode.hint)
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(mode.label) },
-                        singleLine = false,
-                        minLines = 3,
-                        maxLines = 8
-                    )
+                    AppearanceSettingsSection("内容") {
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(mode.label) },
+                            singleLine = false,
+                            minLines = 3,
+                            maxLines = 8,
+                        )
+                    }
                 }
             },
             dismissButton = { TextButton(onDismiss) { Text("取消") } },

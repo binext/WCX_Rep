@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.payment
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -13,7 +14,6 @@ import androidx.core.view.doOnAttach
 import androidx.core.view.doOnPreDraw
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -637,7 +637,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.padding(top = 4.dp)
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { rtState = !rtState },
                             trailingContent = { Switch(checked = rtState, onCheckedChange = null) },
                             headlineContent = { Text("实时增减") },
@@ -661,7 +661,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.padding(top = 12.dp)
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { lqtRtState = !lqtRtState },
                             trailingContent = { Switch(checked = lqtRtState, onCheckedChange = null) },
                             headlineContent = { Text("实时增减") },

@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.beautify
 
+import com.Johnny.wcx.ui.content.WeColorField
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -201,20 +202,8 @@ object CenterProfileCard : ClickableFeature(), IResolveDex {
 
                         }
                         AppearanceSettingsSection("背景颜色") {
-                            OutlinedTextField(
-                                value = lightBg,
-                                onValueChange = { lightBg = it },
-                                label = { Text("亮色背景 ARGB") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = darkBg,
-                                onValueChange = { darkBg = it },
-                                label = { Text("暗色背景 ARGB") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            WeColorField("亮色背景 ARGB", lightBg, onValueChange = { lightBg = it }, modifier = Modifier.fillMaxWidth())
+                            WeColorField("暗色背景 ARGB", darkBg, onValueChange = { darkBg = it }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 },

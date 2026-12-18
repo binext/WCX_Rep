@@ -1,11 +1,11 @@
 package com.Johnny.wcx.features.items.notifications
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -136,12 +136,12 @@ object NotifyQuiet : ClickableFeature(), IResolveDex {
                 title = { Text("通知免打扰") },
                 text = {
                     DefaultColumn(scrollable = true) {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { alwaysState = !alwaysState },
                             headlineContent = { Text("始终不提醒") },
                             trailingContent = { Switch(checked = alwaysState, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { timeframeState = !timeframeState },
                             headlineContent = { Text("时段内不提醒") },
                             trailingContent = { Switch(checked = timeframeState, onCheckedChange = null) }
@@ -167,7 +167,8 @@ object NotifyQuiet : ClickableFeature(), IResolveDex {
                                 )
                             }
                         }
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(

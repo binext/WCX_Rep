@@ -1,11 +1,11 @@
 package com.Johnny.wcx.features.items.contacts
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -168,7 +168,8 @@ object GroupNoticePublisher : ClickableFeature() {
                 text = {
                     DefaultColumn(scrollable = true) {
                         Text("当前版本以「群消息」形式发布（微信原生公告接口绑定在宿主页面生命周期上，模块内暂无法可靠调用）。")
-                        ListItem(
+                        AppearanceSettingsListItem(
+                            opensPicker = true,
                             modifier = Modifier.clickable {
                                 showComposeDialog(context) {
                                     ContactsSelector(
@@ -201,7 +202,7 @@ object GroupNoticePublisher : ClickableFeature() {
                             maxLines = 8,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { prefixState = !prefixState },
                             trailingContent = { Switch(checked = prefixState, onCheckedChange = null) },
                             headlineContent = { Text("添加「【群公告】」前缀") },

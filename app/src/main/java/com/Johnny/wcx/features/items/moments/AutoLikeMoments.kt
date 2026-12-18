@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.content.ContentValues
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -12,7 +13,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -207,7 +207,7 @@ object AutoLikeMoments : AutoMomentsBase(),
                             )
                         }
 
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { optimistic = !optimistic },
                             trailingContent = { Switch(checked = optimistic, onCheckedChange = null) },
                             headlineContent = { Text("乐观置位（推荐开）") },
@@ -655,7 +655,8 @@ private fun ModeRow(
     checked: Boolean,
     onClick: () -> Unit
 ) {
-    ListItem(
+    AppearanceSettingsListItem(
+        opensPicker = true,
         modifier = Modifier
             .clickable(onClick = onClick)
             .fillMaxWidth(),

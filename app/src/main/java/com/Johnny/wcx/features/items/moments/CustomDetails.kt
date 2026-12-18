@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.moments
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import android.app.Activity
 import android.content.Context
 import android.view.View
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -147,7 +147,7 @@ object CustomDetails : ClickableFeature(), WeMomentsContextMenuApi.IMenuItemsPro
                 title = { Text("自定义底部详细信息 - 设置") },
                 text = {
                     DefaultColumn {
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { preciseTimeInput = !preciseTimeInput },
                             trailingContent = {
                                 Switch(checked = preciseTimeInput, onCheckedChange = null)

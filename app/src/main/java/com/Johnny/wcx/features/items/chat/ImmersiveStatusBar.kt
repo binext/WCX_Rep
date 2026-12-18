@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import androidx.core.view.WindowCompat
+import androidx.recyclerview.widget.RecyclerView
 import com.Johnny.wcx.ui.utils.allViews
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.utils.android.runOnUiThread
@@ -51,7 +52,8 @@ object ImmersiveStatusBar : SwitchFeature() {
         val statusPainter: View?,
         val standalone: Boolean,
         var statusTop: Int,
-        val launcherList: View? = null,
+        val launcherList: RecyclerView? = null,
+        var waitedForHomeRows: Boolean = false,
         var launcherWasCovered: Boolean = false,
         var launcherChromeActive: Boolean = false,
         var returningToLauncher: Boolean = false,
@@ -127,7 +129,7 @@ object ImmersiveStatusBar : SwitchFeature() {
             val window = activity.window
             val launcherList = if (sharedLauncher) {
                 decor.findViewById<View>(LAUNCHER_TAB_CONTAINER)
-                    ?.findViewWhich<View> { it is WxRecyclerView }
+                    ?.findViewWhich<View> { it is WxRecyclerView } as? RecyclerView
             } else null
             ChatWindow(
                 layout, window.statusBarColor,
@@ -197,6 +199,15 @@ object ImmersiveStatusBar : SwitchFeature() {
                     applyTitleInset(state)
                 } else {
                     updateLauncherChrome(activity, state)
+                    val list = state.launcherList
+                    if (state.launcherChromeActive && !state.waitedForHomeRows && list != null &&
+                        list.isShown && list.childCount == 0 && (list.adapter?.itemCount ?: 0) > 0
+                    ) {
+                        // 首页有数据但子行尚未排版时，保留上一帧，避免先画出空底。
+                        state.waitedForHomeRows = true
+                        list.postInvalidateOnAnimation()
+                        return@OnPreDrawListener false
+                    }
                 }
             }
             true
@@ -389,7 +400,7 @@ object ImmersiveStatusBar : SwitchFeature() {
             restoreWindowLayout(activity, state.originalLayoutFlags)
         }
         if (!state.launcherChromeActive) restoreStatusBar(activity, state)
-        if (state.layout.isAttachedToWindow && FloatingChatHeader.isActive) {
+        if (state.layout.isAttachedToWindow && state.layout.isShown && FloatingChatHeader.isActive) {
             FloatingChatHeader.onImmersiveLayoutReady(state.layout)
         }
         WeLogger.i(TAG, "已恢复聊天页状态栏: ${activity.javaClass.simpleName}")

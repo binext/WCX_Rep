@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.batch
 
+import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -158,7 +158,7 @@ object BatchClearConversationsByCategory : ClickableFeature() {
                             Text("已选 ${selected.size} / ${all.size} 类")
                         }
                         all.forEach { category ->
-                            ListItem(
+                            AppearanceSettingsListItem(
                                 modifier = Modifier.clickable {
                                     selected = if (category in selected) {
                                         selected - category
@@ -173,19 +173,19 @@ object BatchClearConversationsByCategory : ClickableFeature() {
                             )
                         }
 
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { dndOnly = !dndOnly },
                             headlineContent = { Text("仅清理免打扰会话") },
                             supportingContent = { Text("只处理微信里设置了消息免打扰的会话") },
                             trailingContent = { Switch(checked = dndOnly, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { noUnreadOnly = !noUnreadOnly },
                             headlineContent = { Text("仅清理无未读会话") },
                             supportingContent = { Text("跳过还有未读消息的会话，避免漏看消息") },
                             trailingContent = { Switch(checked = noUnreadOnly, onCheckedChange = null) }
                         )
-                        ListItem(
+                        AppearanceSettingsListItem(
                             modifier = Modifier.clickable { permanent = !permanent },
                             headlineContent = { Text("彻底删除（含聊天记录）") },
                             supportingContent = { Text("默认只从会话列表移除，聊天记录保留") },
