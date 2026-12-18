@@ -760,7 +760,6 @@ object ThemeStore : ClickableFeature(), WeChatMessageViewApi.ICreateViewListener
                             }
                         }
                     },
-                    dismissButton = { TextButton(onDismiss) { Text("取消") } },
                     confirmButton = {
                         Button(onClick = onDismiss) { Text("关闭") }
                     }

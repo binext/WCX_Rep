@@ -29,7 +29,6 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import android.app.AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
+import com.Johnny.wcx.ui.utils.AppearanceDialogBuilder
 import com.Johnny.wcx.BuildConfig
 import com.Johnny.wcx.features.api.core.WeApi
 import com.Johnny.wcx.features.api.core.WeConversationApi
@@ -1730,10 +1730,10 @@ private fun isHomeTabClass(className: String): Boolean {
                     it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 })
             }
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("侧边栏设置")
                 .setView(scroll)
-                .setPositiveButton("完成") { d, _ -> d.dismiss() }
+                .setPositiveButton("关闭", null)
                 .setNegativeButton("重置默认") { d, _ ->
                     try {
                         headerEnabled = true; weatherEnabled = true; quickButtonsEnabled = true
@@ -1836,7 +1836,7 @@ private fun isHomeTabClass(className: String): Boolean {
                 return
             }
             val labels = items.map { it.first }.toTypedArray()
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("选择槽位 $slotId 的功能")
                 .setItems(labels) { _, which ->
                     try {
@@ -1906,7 +1906,7 @@ private fun isHomeTabClass(className: String): Boolean {
             r1.setOnClickListener { localInput.visibility = android.view.View.VISIBLE; urlInput.visibility = android.view.View.GONE }
             r2.setOnClickListener { localInput.visibility = android.view.View.GONE; urlInput.visibility = android.view.View.VISIBLE }
 
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("头像配置")
                 .setView(ScrollView(act).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1953,7 +1953,7 @@ private fun isHomeTabClass(className: String): Boolean {
             r1.setOnClickListener { manualInput.visibility = android.view.View.VISIBLE; apiUrlInput.visibility = android.view.View.GONE; apiKeyInput.visibility = android.view.View.GONE; fallbackInput.visibility = android.view.View.GONE }
             r2.setOnClickListener { manualInput.visibility = android.view.View.GONE; apiUrlInput.visibility = android.view.View.VISIBLE; apiKeyInput.visibility = android.view.View.VISIBLE; fallbackInput.visibility = android.view.View.VISIBLE }
 
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("签名/语录配置")
                 .setView(ScrollView(act).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1989,7 +1989,7 @@ private fun isHomeTabClass(className: String): Boolean {
             swRow.addView(swLabel); swRow.addView(sw); container.addView(swRow)
             val input = EditText(act).apply { setText(onlineStatus); hint = "状态描述" }
             container.addView(input)
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("在线状态配置")
                 .setView(container)
                 .setPositiveButton("保存") { d, _ ->
@@ -2014,7 +2014,7 @@ private fun isHomeTabClass(className: String): Boolean {
             container.addView(EditText(act).apply { setText(keyHolder[0]); hint = "API Key（可选）" })
             container.addView(EditText(act).apply { setText(fbHolder[0]); hint = "兜底城市（API 失败时显示）" })
             val inputs = (0 until container.childCount).map { container.getChildAt(it) as EditText }
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("天气配置")
                 .setView(ScrollView(act).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -2051,7 +2051,7 @@ private fun isHomeTabClass(className: String): Boolean {
             container.addView(EditText(act).apply { setText(keyHolder[0]); hint = "API Key（可选）" })
             container.addView(EditText(act).apply { setText(fbHolder[0]); hint = "兜底文案（API 失败时显示）" })
             val inputs = (0 until container.childCount).map { container.getChildAt(it) as EditText }
-            AlertDialog.Builder(act)
+            AppearanceDialogBuilder(act)
                 .setTitle("每日一言配置")
                 .setView(ScrollView(act).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)

@@ -1,6 +1,5 @@
 package com.Johnny.wcx.activity.settings
 
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -34,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.Johnny.wcx.ui.utils.AppearanceDialogBuilder
 import com.Johnny.wcx.constants.Preferences
 import com.Johnny.wcx.features.api.core.WeConversationApi
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
@@ -144,7 +144,7 @@ fun HiddenContactsDiagnosticsScreen(onBack: () -> Unit) {
     }
 
     fun openDetail(row: DiagRow) {
-        val builder = AlertDialog.Builder(context)
+        val builder = AppearanceDialogBuilder(context)
             .setTitle(row.label)
             .setMessage("状态：" + row.value + "\n\n" + row.detail)
             .setNegativeButton("关闭", null)
@@ -610,10 +610,10 @@ private fun DiagItemRow(row: DiagRow, onOpenDetail: () -> Unit) {
 private fun showDiagReport(context: Context, title: String, rows: List<DiagRow>) {
     val failed = rows.count { !it.ok }
     val body = rows.joinToString("\n") { "${if (it.ok) "✅" else "❌"} ${it.label}：${it.value}" }
-    AlertDialog.Builder(context)
+    AppearanceDialogBuilder(context)
         .setTitle("$title（异常 $failed 项）")
         .setMessage(body.ifBlank { "（无结果）" })
-        .setPositiveButton("知道了", null)
+        .setPositiveButton("关闭", null)
         .setNeutralButton("复制") { _, _ ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             clipboard?.setPrimaryClip(ClipData.newPlainText(title, body))

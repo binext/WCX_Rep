@@ -141,7 +141,7 @@ object SuperConversationPinning : SwitchFeature(),
                     Button({
                         setPriority(talker, priority)
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

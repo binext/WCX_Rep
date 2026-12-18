@@ -1,6 +1,5 @@
 package com.Johnny.wcx.activity.settings
 
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -23,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import com.Johnny.wcx.ui.utils.AppearanceDialogBuilder
 import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.style.SoftCard
 import androidx.compose.ui.text.style.TextOverflow
@@ -188,7 +188,7 @@ fun ModuleHealthScreen(onBack: () -> Unit) {
 
     fun openDetail(item: HealthItem) {
         val detailText = "状态：" + item.value + "\n\n" + item.detail
-        val builder = AlertDialog.Builder(context)
+        val builder = AppearanceDialogBuilder(context)
             .setTitle(item.label)
             .setMessage(detailText)
             .setNeutralButton("复制") { _, _ ->
@@ -720,7 +720,7 @@ private fun showReportDialog(context: Context, title: String, items: List<Health
         body = body.take(MAX_REPORT_CHARS) + "\n…（报告过长已截断，可在列表里逐项查看）"
     }
     runCatching {
-        AlertDialog.Builder(context)
+        AppearanceDialogBuilder(context)
             .setTitle(title)
             .setMessage(body)
             .setNeutralButton("复制") { _, _ ->
@@ -730,7 +730,7 @@ private fun showReportDialog(context: Context, title: String, items: List<Health
                 }
                 showToast("已复制")
             }
-            .setPositiveButton("知道了", null)
+            .setPositiveButton("关闭", null)
             .show()
     }
 }

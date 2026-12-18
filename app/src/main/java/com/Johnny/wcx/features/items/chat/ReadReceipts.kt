@@ -225,7 +225,7 @@ object ReadReceipts : ClickableFeature(), WeChatMessageViewApi.ICreateViewListen
                         }
                         prefix = prefixInput
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 })
         }
     }

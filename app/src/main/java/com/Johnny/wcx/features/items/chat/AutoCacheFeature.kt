@@ -197,7 +197,7 @@ abstract class AutoCacheFeature : ClickableFeature(), WeDatabaseListenerApi.IIns
                     Button(onClick = {
                         useWhitelist = useWhitelistState
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )

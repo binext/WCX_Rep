@@ -3,18 +3,15 @@ package com.Johnny.wcx.features.api.ui
 import android.content.Context
 import android.view.View
 import android.widget.Button as AndroidButton
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlined.Block
+import androidx.compose.ui.unit.dp
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
 import dev.ujhhgtg.reflekt.reflekt
 import com.Johnny.wcx.dexkit.abc.IResolveDex
@@ -25,9 +22,7 @@ import com.Johnny.wcx.features.core.Feature
 
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.m3.BaseWidget
-import com.Johnny.wcx.ui.content.m3.LocalSegmentedItemShape
-import com.Johnny.wcx.ui.content.m3.lazySegmentedItems
+import com.Johnny.wcx.ui.content.PopupActionRow
 import com.Johnny.wcx.ui.utils.findViewByChildIndexes
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -115,16 +110,13 @@ object WeChatInputBarMenuApi : ApiFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("聊天功能") },
                 text = {
-                    LazyColumn(Modifier.fillMaxWidth()) {
+                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (applicableItems.isEmpty()) {
                             item(key = "no_actions_placeholder") {
-                                BaseWidget(
-                                    icon = MaterialSymbols.Outlined.Block,
-                                    title = "没有可用的聊天输入栏功能。"
-                                )
+                                Text("没有可用的聊天输入栏功能。")
                             }
                         } else {
-                            lazySegmentedItems(applicableItems, key = { it.id }) { item ->
+                            items(applicableItems, key = { it.id }) { item ->
                                 ActionItemRow(
                                     item = item,
                                     context = context,
@@ -140,7 +132,6 @@ object WeChatInputBarMenuApi : ApiFeature(), IResolveDex {
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun ActionItemRow(
         item: ActionItem,
@@ -167,15 +158,11 @@ object WeChatInputBarMenuApi : ApiFeature(), IResolveDex {
             }
         }
 
-        BaseWidget(
-            modifier = handleLongClick?.let { longClick ->
-                Modifier
-                    .clip(LocalSegmentedItemShape.current)
-                    .combinedClickable(onClick = handleClick, onLongClick = longClick)
-            } ?: Modifier,
+        PopupActionRow(
+            label = item.label,
             icon = item.icon,
-            title = item.label,
-            onClick = if (handleLongClick == null) handleClick else null
+            onLongClick = handleLongClick,
+            onClick = handleClick,
         )
     }
 }

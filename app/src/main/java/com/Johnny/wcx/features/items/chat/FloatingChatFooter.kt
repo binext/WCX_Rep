@@ -934,7 +934,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                         glassTransparency = glassTransparencyInput
                         reapplyToLiveFooters()
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

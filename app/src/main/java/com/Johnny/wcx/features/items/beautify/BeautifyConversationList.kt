@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.os.SystemClock
 import android.view.View
 import android.widget.ImageView
 import android.widget.ListView
@@ -80,6 +81,9 @@ private enum class ConversationListPreset(
 object BeautifyConversationList : ClickableFeature() {
 
     private const val TAG = "BeautifyConversationList"
+    private const val LAUNCHER_CLASS = "com.tencent.mm.ui.LauncherUI"
+    private const val LAUNCHER_CONTAINER_ID = 2131377614
+    private const val CHATTING_SNAPSHOT_ID = 2131383059
 
     private var presetName by prefOption(
         "beautify_conversation_list_preset",
@@ -120,6 +124,11 @@ object BeautifyConversationList : ClickableFeature() {
 
     private data class SelectorState(val original: Drawable?, val transparent: Drawable)
 
+    private class ReturnTrace(val startedAt: Long) {
+        val stages = linkedSetOf<String>()
+    }
+
+    private val returnTraces = WeakHashMap<Activity, ReturnTrace>()
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
@@ -148,27 +157,64 @@ object BeautifyConversationList : ClickableFeature() {
             val boolean = Boolean::class.javaPrimitiveType!!
             val settle = controller.getDeclaredMethod("a", boolean, Int::class.javaPrimitiveType)
             val close = controller.getDeclaredMethod("g", boolean)
-            for (method in listOf(settle, close)) {
-                method.hookBefore {
-                    if (selectedPreset == ConversationListPreset.NO_LAYOUT) return@hookBefore
-                    val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
-                    if (activity.javaClass.name != "com.tencent.mm.ui.LauncherUI") return@hookBefore
-                    restoreLiveConversationContainer(activity)
-                }
+            settle.hookBefore {
+                if (args[0] != true) return@hookBefore
+                val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
+                useLiveLauncher(activity, "settle")
+            }
+            close.hookBefore {
+                val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
+                useLiveLauncher(activity, "close")
             }
         }.onFailure { WeLogger.w(TAG, "会话返回快照兼容入口不可用", it) }
+
+        runCatching {
+            val launcher = HostInfo.application.classLoader.loadClass(LAUNCHER_CLASS)
+            val swipe = launcher.getMethod("onSwipe", Float::class.javaPrimitiveType)
+            swipe.hookAfter {
+                // 只处理手势完成，原生拖动预览和取消时仍可使用截图。
+                if ((args[0] as? Float ?: 0f) < 1f) return@hookAfter
+                val activity = thisObject as? Activity ?: return@hookAfter
+                useLiveLauncher(activity, "swipe")
+            }
+        }.onFailure { WeLogger.w(TAG, "会话返回手势兼容入口不可用", it) }
     }
 
-    private fun restoreLiveConversationContainer(activity: Activity) {
+    private fun useLiveLauncher(activity: Activity, path: String) {
+        if (selectedPreset == ConversationListPreset.NO_LAYOUT || activity.javaClass.name != LAUNCHER_CLASS) return
         val decor = activity.window.peekDecorView() ?: return
-        val launcher = decor.findViewById<View>(2131377614) ?: return
-        val snapshot = decor.findViewById<ImageView>(2131383059) ?: return
-        if (snapshot.tag !== launcher || snapshot.drawable == null) return
+        val launcher = decor.findViewById<View>(LAUNCHER_CONTAINER_ID) ?: return
+        val snapshot = decor.findViewById<ImageView>(CHATTING_SNAPSHOT_ID)
+        val snapshotState = when {
+            snapshot?.drawable == null -> "none"
+            snapshot.tag !== launcher -> "other"
+            else -> {
+                if (launcher.visibility != View.VISIBLE) launcher.visibility = View.VISIBLE
+                snapshot.visibility = View.GONE
+                snapshot.setImageDrawable(null)
+                "removed"
+            }
+        }
+        val trace = returnTraces[activity] ?: ReturnTrace(SystemClock.uptimeMillis()).also { started ->
+            returnTraces[activity] = started
+            val initial = describeLauncher(decor, launcher, activity.window.statusBarColor)
+            decor.postDelayed({
+                if (returnTraces.remove(activity) === started && isActive) {
+                    val final = describeLauncher(decor, launcher, activity.window.statusBarColor)
+                    WeLogger.i(TAG, "会话返回 ${started.stages.joinToString()} ${SystemClock.uptimeMillis() - started.startedAt}ms $initial -> $final")
+                }
+            }, 450L)
+        }
+        trace.stages += "$path/$snapshotState"
+    }
 
-        // 返回仍由微信完成，让原生动画直接处理实时首页，避免快照与会话卡片换帧。
-        if (launcher.visibility != View.VISIBLE) launcher.visibility = View.VISIBLE
-        snapshot.visibility = View.GONE
-        snapshot.setImageDrawable(null)
+    private fun describeLauncher(decor: View, launcher: View, statusColor: Int): String {
+        fun background(view: View): String {
+            val drawable = view.background ?: return "none"
+            return if (drawable is ColorDrawable) drawable.color.toUInt().toString(16)
+            else drawable.javaClass.simpleName
+        }
+        return "window=${background(decor)} live=${background(launcher)}/${launcher.visibility} status=${statusColor.toUInt().toString(16)}"
     }
 
     override fun onDisable() {
@@ -178,6 +224,7 @@ object BeautifyConversationList : ClickableFeature() {
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
             restoreListSelectors()
+            returnTraces.clear()
             WeConversationListViewApi.removeDividerOwner(this)
         }
         unreadAccessorCache.clear()

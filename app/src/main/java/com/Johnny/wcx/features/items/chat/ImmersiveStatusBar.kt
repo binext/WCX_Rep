@@ -126,7 +126,14 @@ object ImmersiveStatusBar : SwitchFeature() {
             val state = activeChats[activity]
             if (state?.layout === layout) {
                 if (!isEffective || (!state.standalone && !layout.isShown)) {
+                    val redrawLauncher = isEffective && state.changedWindowLayout &&
+                        activity.javaClass.name == "com.tencent.mm.ui.LauncherUI"
                     restore(activity)
+                    if (redrawLauncher) {
+                        // 窗口刚从聊天的沉浸布局切回首页，等下一次布局完成才显示首页。
+                        activity.window.decorView.postInvalidateOnAnimation()
+                        return@OnPreDrawListener false
+                    }
                 } else if (state.standalone) {
                     // 独立窗口的标题仍由 AppCompat 排版，只平移标题卡以避开状态栏。
                     applyTitleInset(state)

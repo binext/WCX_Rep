@@ -1,11 +1,13 @@
 package com.Johnny.wcx.features.items.chat
 
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import androidx.activity.ComponentActivity
+import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.utils.AppearanceDialogBuilder
+import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
 import com.Johnny.wcx.features.api.core.models.MessageInfo
@@ -178,7 +180,7 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
         }
         val actions = titles + listOf("＋ 添加/编辑群规则", "拦截日志（${loadLogs().size}）", "导出规则", "导入规则")
 
-        AlertDialog.Builder(ctx)
+        AppearanceDialogBuilder(ctx)
             .setTitle("群内屏蔽指定成员")
             .setItems(actions.toTypedArray()) { _, which ->
                 when {
@@ -189,13 +191,13 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
                     else -> importRules(ctx)
                 }
             }
-            .setNegativeButton("关闭", null)
+            .setPositiveButton("关闭", null)
             .show()
     }
 
     private fun showRuleActions(ctx: Context, rule: GroupRule) {
         val items = arrayOf("编辑成员（当前 ${rule.u.size} 人）", "切换模式（当前${modeLabel(rule.m)}）", "删除该群规则")
-        AlertDialog.Builder(ctx)
+        AppearanceDialogBuilder(ctx)
             .setTitle(groupLabel(rule.g))
             .setItems(items) { _, which ->
                 when (which) {
@@ -218,7 +220,7 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
                     }
                 }
             }
-            .setNegativeButton("返回", null)
+            .setPositiveButton("返回") { _, _ -> showMainDialog(ctx) }
             .show()
     }
 
@@ -230,7 +232,7 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
             return
         }
         val names = groups.map { runCatching { it.displayName }.getOrDefault(it.wxId) }.toTypedArray()
-        AlertDialog.Builder(ctx)
+        AppearanceDialogBuilder(ctx)
             .setTitle("选择群聊")
             .setItems(names) { _, which ->
                 val group = groups[which]
@@ -248,26 +250,27 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
             showToast("该群成员列表为空（数据库未就绪或群已解散）")
             return
         }
-        val labels = members.map {
-            runCatching { it.displayName }.getOrDefault(it.wxId)
-        }.toTypedArray()
-        val checked = BooleanArray(members.size) { members[it].wxId in rule.u }
-
-        AlertDialog.Builder(ctx)
-            .setTitle("选择要屏蔽的成员")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setPositiveButton("保存") { _, _ ->
-                val picked = members.filterIndexed { i, _ -> checked[i] }.map { it.wxId }
-                val rules = loadRules()
-                val idx = rules.indexOfFirst { it.g == rule.g }
-                val updated = rule.copy(u = picked)
-                if (idx >= 0) rules[idx] = updated else rules.add(updated)
-                saveRules(rules)
-                showToast(if (picked.isEmpty()) "已清空该群屏蔽名单" else "已屏蔽 ${picked.size} 人")
-                showMainDialog(ctx)
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        val memberIds = members.mapTo(mutableSetOf()) { it.wxId }
+        showComposeDialog(ctx) {
+            ContactsSelector(
+                title = "选择要屏蔽的成员",
+                contacts = members,
+                initialSelectedWxIds = rule.u.toSet().intersect(memberIds),
+                confirmLabel = "保存",
+                onDismiss = onDismiss,
+                onConfirm = { selected ->
+                    val picked = members.map { it.wxId }.filter { it in selected }
+                    val rules = loadRules()
+                    val index = rules.indexOfFirst { it.g == rule.g }
+                    val updated = rule.copy(u = picked)
+                    if (index >= 0) rules[index] = updated else rules.add(updated)
+                    saveRules(rules)
+                    showToast(if (picked.isEmpty()) "已清空该群屏蔽名单" else "已屏蔽 ${picked.size} 人")
+                    onDismiss()
+                    showMainDialog(ctx)
+                },
+            )
+        }
     }
 
     private fun showLogs(ctx: Context) {
@@ -281,7 +284,7 @@ object GroupMemberBlock : ClickableFeature(), WeDatabaseListenerApi.IInsertFilte
                 .format(java.util.Date(log.t))
             "$time  ${log.gn.ifBlank { log.g }}  ${log.sn}  [类型${log.ty}]"
         }
-        AlertDialog.Builder(ctx)
+        AppearanceDialogBuilder(ctx)
             .setTitle("拦截日志（最近 ${logs.size} 条）")
             .setMessage(text)
             .setPositiveButton("关闭", null)

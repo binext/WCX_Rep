@@ -73,7 +73,7 @@ object LimitGroupMemberNicknameLength : ClickableFeature(), WeChatMessageViewApi
                         }
                         maxNicknameLength = lenInput
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

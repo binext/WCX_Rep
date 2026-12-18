@@ -694,7 +694,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                             lqtBalance = if (!lqtBalanceInput.isBlank()) lqtBalanceInput else null
                         }
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )

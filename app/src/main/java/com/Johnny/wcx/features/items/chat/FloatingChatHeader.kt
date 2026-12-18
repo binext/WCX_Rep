@@ -2818,7 +2818,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                         headerBackgrounds.keys.toList().forEach { it.invalidate() }
                         scheduleAllLayouts(RECONCILE_LAYOUT)
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
             )
         }

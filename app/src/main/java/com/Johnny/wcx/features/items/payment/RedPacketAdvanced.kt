@@ -274,7 +274,7 @@ object RedPacketAdvanced {
                         delaySecondModeValue = secondMode
                         showToast("已保存关键词过滤设置")
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } },
             )

@@ -1016,7 +1016,7 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
                                 onDismiss()
                             },
                         ) {
-                            Text("确定")
+                            Text("保存")
                         }
                     },
                 )

@@ -974,7 +974,7 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
                         toolbarConfigVersion.value = toolbarConfigVersion.value + 1
                         onDismiss()
                     }) {
-                        Text("确定")
+                        Text("保存")
                     }
                 },
                 dismissButton = {
@@ -1171,7 +1171,7 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
                         saveQuickReplies(replies.map { it.text.trim() }.filter { it.isNotEmpty() })
                         onDismiss()
                     }) {
-                        Text("确定")
+                        Text("保存")
                     }
                 },
                 dismissButton = {

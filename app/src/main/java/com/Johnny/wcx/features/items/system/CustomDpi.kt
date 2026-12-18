@@ -98,7 +98,7 @@ object CustomDpi : ClickableFeature(), IResolveDex {
                         }
                         customDpi = dpiInput
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

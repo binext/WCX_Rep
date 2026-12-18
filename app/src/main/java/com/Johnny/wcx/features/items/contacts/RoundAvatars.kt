@@ -113,7 +113,7 @@ object RoundAvatars : ClickableFeature(), IResolveDex {
                         WePrefs.putFloat(KEY_ROUND_AVATAR, value.coerceIn(0.1f, 0.5f))
                         notifyCustomContactAvatarChanged()
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

@@ -76,7 +76,7 @@ object RemoveChatMessageContextMenuItems : ClickableFeature(), IResolveDex {
                     Button(onClick = {
                         removedItemNames = removedNames
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 })
         }
     }

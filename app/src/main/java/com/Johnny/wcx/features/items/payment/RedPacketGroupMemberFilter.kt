@@ -230,7 +230,7 @@ object RedPacketGroupMemberFilter {
                         onUpdated()
                         showToast("已保存, 重启微信生效")
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

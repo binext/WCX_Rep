@@ -150,7 +150,7 @@ object AutoRemarkNewFriends : ClickableFeature() {
                         textFormat = displayFormatInput.text
                         AutoRemarkNewFriends.timeFormat = timeFormat
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

@@ -178,7 +178,7 @@ object AutoCacheImages : ClickableFeature(), WeDatabaseListenerApi.IInsertListen
                         useWhitelist = useWhitelistState
                         wifiOnly = wifiOnlyState
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )

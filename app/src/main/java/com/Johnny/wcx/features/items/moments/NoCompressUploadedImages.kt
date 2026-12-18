@@ -136,7 +136,7 @@ object NoCompressUploadedImages : ClickableFeature(), IResolveDex {
                     Button(onClick = {
                         selectedMode = mode
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

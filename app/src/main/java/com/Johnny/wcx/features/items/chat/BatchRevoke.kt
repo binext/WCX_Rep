@@ -26,6 +26,7 @@ object BatchRevoke : SwitchFeature(), WeChatMessageContextMenuApi.IMenuItemsProv
             WeChatMessageContextMenuApi.MenuItem(
                 777023, "撤回", UndoIcon, MaterialSymbols.Outlined.Edit,
                 isSupported = { false },
+                destructive = true,
                 // revokes then loads one message's text into the input box; single-message only
                 multiSelect = WeChatMessageContextMenuApi.MultiSelectSupport.Adapted(
                     isSupported = { true },

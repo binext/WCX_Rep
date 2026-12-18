@@ -658,7 +658,7 @@ object ReplaceNavigationBar : ClickableFeature(), IResolveDex {
                         navBarHeightDp = navHeightInput
                         navBarBottomGapDp = navGapInput
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }

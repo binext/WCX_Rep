@@ -5,18 +5,15 @@ import android.app.Activity
 import android.graphics.drawable.Drawable
 import android.view.View
 import java.lang.ref.WeakReference
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.ujhhgtg.reflekt.reflekt
@@ -29,6 +26,7 @@ import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
+import com.Johnny.wcx.ui.content.PopupActionRow
 import com.Johnny.wcx.ui.utils.ExtensionIcon
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
@@ -65,6 +63,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
         val isSupported: (MessageInfo) -> Boolean,
         // multi-select behavior; defaults to Auto so existing single-message actions loop transparently
         val multiSelect: MultiSelectSupport = MultiSelectSupport.Auto,
+        val destructive: Boolean = false,
         val onClick: (View, ChattingContext, MessageInfo) -> Unit
     )
 
@@ -387,33 +386,16 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("WCX") },
                 text = {
-                    LazyColumn(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.large)
-                    ) {
+                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(items) { item ->
-                            ListItem(
-                                modifier = Modifier.clickable {
-                                    onDismiss()
-                                    try {
-                                        item.onClick(view, chattingContext, msgInfo)
-                                    } catch (ex: Throwable) {
-                                        WeLogger.e(
-                                            TAG,
-                                            "exception occurred while handling click event",
-                                            ex
-                                        )
-                                    }
-                                },
-                                leadingContent = {
-                                    Icon(
-                                        imageVector = item.imageVector,
-                                        contentDescription = item.text
-                                    )
-                                },
-                                headlineContent = { Text(item.text) },
-                            )
+                            PopupActionRow(item.text, item.imageVector, item.destructive) {
+                                onDismiss()
+                                try {
+                                    item.onClick(view, chattingContext, msgInfo)
+                                } catch (ex: Throwable) {
+                                    WeLogger.e(TAG, "exception occurred while handling click event", ex)
+                                }
+                            }
                         }
                     }
                 },
@@ -426,6 +408,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
     private class MultiSelectRow(
         val text: String,
         val imageVector: ImageVector,
+        val destructive: Boolean,
         val onClick: () -> Unit
     )
 
@@ -442,7 +425,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
         val adaptedRows = allItems.mapNotNull { item ->
             val support = item.multiSelect as? MultiSelectSupport.Adapted ?: return@mapNotNull null
             if (!support.isSupported(msgInfos)) return@mapNotNull null
-            MultiSelectRow(item.text, item.imageVector) {
+            MultiSelectRow(item.text, item.imageVector, item.destructive) {
                 support.onClick(view, chattingContext, msgInfos)
             }
         }
@@ -450,7 +433,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
         val autoRows = allItems.mapNotNull { item ->
             if (item.multiSelect !is MultiSelectSupport.Auto) return@mapNotNull null
             if (msgInfos.isEmpty() || !msgInfos.all { item.isSupported(it) }) return@mapNotNull null
-            MultiSelectRow(item.text, item.imageVector) {
+            MultiSelectRow(item.text, item.imageVector, item.destructive) {
                 for (msgInfo in msgInfos) {
                     try {
                         item.onClick(view, chattingContext, msgInfo)
@@ -470,11 +453,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("${"WCX"} (${msgInfos.size} 条消息)") },
                 text = {
-                    LazyColumn(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.large)
-                    ) {
+                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (adaptedRows.isNotEmpty()) {
                             item { MultiSelectSectionHeader("已适配多选消息") }
                             items(adaptedRows) { row ->
@@ -508,20 +487,14 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
 
     @Composable
     private fun MultiSelectMenuRow(row: MultiSelectRow, onDismiss: () -> Unit) {
-        ListItem(
-            modifier = Modifier.clickable {
-                onDismiss()
-                try {
-                    row.onClick()
-                } catch (ex: Throwable) {
-                    WeLogger.e(TAG, "exception occurred while handling multi-select click", ex)
-                }
-            },
-            leadingContent = {
-                Icon(imageVector = row.imageVector, contentDescription = row.text)
-            },
-            headlineContent = { Text(row.text) },
-        )
+        PopupActionRow(row.text, row.imageVector, row.destructive) {
+            onDismiss()
+            try {
+                row.onClick()
+            } catch (ex: Throwable) {
+                WeLogger.e(TAG, "exception occurred while handling multi-select click", ex)
+            }
+        }
     }
 
     override fun onDisable() {

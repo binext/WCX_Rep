@@ -657,7 +657,6 @@ object TabTheme : ClickableFeature() {
                 }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("返回") } },
-            confirmButton = { }
         )
     }
 

@@ -79,7 +79,7 @@ object DisplayGroupMemberRealNamesLastChar : ClickableFeature(), IContactInfoPro
                     Button(onClick = {
                         annotationFg = fg
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 })
         }
     }

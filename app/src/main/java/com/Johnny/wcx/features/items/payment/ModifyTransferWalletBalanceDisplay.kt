@@ -166,7 +166,7 @@ object ModifyTransferWalletBalanceDisplay : ClickableFeature(), IWePacketInterce
                         else
                             WePrefs.remove(KEY_LQT_BALANCE)
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
             )

@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,6 +97,7 @@ import com.composables.icons.materialsymbols.outlined.Swap_vert
 import com.composables.icons.materialsymbols.outlined.Tag
 
 
+import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.features.api.core.WeContactLabelApi
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
@@ -543,7 +545,7 @@ fun BaseContactSelector(
                             if (hasActiveFilter) stateDescription = "已应用筛选"
                         },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (hasActiveFilter) colors.primaryContainer else colors.surface,
+                        color = if (hasActiveFilter) colors.primaryContainer else WxPalette.cardBackground(),
                         contentColor = if (hasActiveFilter) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         border = BorderStroke(1.dp, if (hasActiveFilter) colors.primaryContainer else colors.outlineVariant),
                     ) {
@@ -972,7 +974,7 @@ private fun ContactPickerDialog(
         Surface(
             modifier = Modifier.fillMaxWidth().height(cardHeight),
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = WxPalette.cardBackground(),
         ) {
             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(
@@ -1007,7 +1009,8 @@ private fun ContactPickerSearch(value: String, onValueChange: (String) -> Unit, 
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.onFocusChanged { focused = it.isFocused }
-            .clip(shape).background(colors.surfaceContainerLow)
+            .clip(shape)
+            .background(WxPalette.textPrimary().copy(alpha = 0.05f).compositeOver(WxPalette.cardBackground()))
             .border(1.dp, if (focused) colors.primary.copy(alpha = 0.7f) else colors.outlineVariant, shape),
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
@@ -1056,7 +1059,7 @@ private fun ContactPickerChip(
     ) {
         Surface(
             shape = shape,
-            color = if (selected) colors.primaryContainer else colors.surface,
+            color = if (selected) colors.primaryContainer else WxPalette.cardBackground(),
             border = BorderStroke(1.dp, if (selected) colors.primaryContainer else colors.outlineVariant),
             contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
         ) {
@@ -1120,6 +1123,7 @@ fun ContactsSelector(
     initialSelectedWxIds: Set<String>,
     /** true 时把承载弹窗扩成整屏（转发选择等需要浏览长列表的场景）。默认小窗，不影响既有调用方。 */
     fullScreen: Boolean = false,
+    confirmLabel: String = "确定",
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit,
 ) {
@@ -1138,7 +1142,7 @@ fun ContactsSelector(
         onSearchQueryChange = { searchQuery = it },
         filteredContacts = filteredContacts,
         allContacts = contacts,
-        confirmButtonText = "确定 (${selectedWxIds.size})",
+        confirmButtonText = "$confirmLabel (${selectedWxIds.size})",
         confirmButtonEnabled = true,
         onDismiss = onDismiss,
         onConfirm = { onConfirm(selectedWxIds) },

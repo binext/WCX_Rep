@@ -193,7 +193,7 @@ object AutoRefresh : ClickableFeature(), IResolveDex {
                         if (isEnabled) startRefreshingJob()
                         showToast("已保存")
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )

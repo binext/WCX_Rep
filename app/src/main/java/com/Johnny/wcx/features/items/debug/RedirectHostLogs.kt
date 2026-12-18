@@ -158,7 +158,7 @@ object RedirectHostLogs : ClickableFeature() {
                     }
                 },
                 confirmButton = {
-                    Button(onDismiss) { Text("确定") }
+                    Button(onDismiss) { Text("关闭") }
                 })
         }
     }

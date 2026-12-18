@@ -157,7 +157,7 @@ object DisplayGroupMemberRoles : ClickableFeature(), IResolveDex,
                         adminText = at
                         memberText = mt
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 })
         }
     }

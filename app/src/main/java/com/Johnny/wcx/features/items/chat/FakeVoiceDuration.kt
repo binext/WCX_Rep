@@ -84,7 +84,7 @@ object FakeVoiceDuration : ClickableFeature(), IResolveDex {
                         }
                         WePrefs.putInt(KEY_DURATION, durationSec)
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 }
             )
         }
