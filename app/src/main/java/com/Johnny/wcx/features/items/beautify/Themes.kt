@@ -38,10 +38,16 @@ import android.widget.RelativeLayout
 import android.widget.Space
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,10 +86,9 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.items.beautify.Themes.THEMES_PATH
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.TextButton
-import com.Johnny.wcx.ui.content.m3.BaseWidget
-import com.Johnny.wcx.ui.content.m3.RadioButtonWidget
-import com.Johnny.wcx.ui.content.m3.SegmentedColumn
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.HostInfo
@@ -2990,7 +2995,6 @@ object Themes : ClickableFeature(), IResolveDex {
     override fun onClick(context: ComponentActivity) {
         val themes = listOf(getDefaultTheme(context)) + scanThemes()
         showComposeDialog(context) {
-            val localizedContext = androidx.compose.ui.platform.LocalContext.current
             var selectedId by remember {
                 mutableStateOf(
                     currentThemeId.takeIf { id ->
@@ -3002,39 +3006,43 @@ object Themes : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("主题") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-                            item(key = "info") {
-                                BaseWidget(
-                                    iconPlaceholder = false,
-                                    title = "主题目录：".format(THEMES_PATH),
-                                    description = "每个主题文件夹需包含 manifest.json（名称、作者、版本、描述）；颜色和字符串分别放在 colors.json、strings.json；图片按场景分目录存放（home/、chat/、chat/bubbles/、plus/、settings/、splash/）。切换后重启微信生效。",
-                                )
-                            }
-                            themes.forEach { theme ->
-                                item(key = theme.id) {
-                                    RadioButtonWidget(
-                                        iconPlaceholder = false,
-                                        title = theme.name,
-                                        description = buildString {
-                                            append("作者：".format(theme.author))
-                                            if (theme.version.isNotBlank()) {
-                                                append(" · 版本：".format(theme.version))
-                                            }
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("主题文件") {
+                            Text(THEMES_PATH.toString(), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "主题文件夹需包含 manifest.json；颜色和字符串分别放在 colors.json、strings.json。切换主题后重启微信生效。",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        AppearanceSettingsSection("已安装主题") {
+                            Column(Modifier.selectableGroup()) {
+                                themes.forEach { theme ->
+                                    val selected = selectedId == theme.id
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .selectable(selected, role = Role.RadioButton, onClick = {
+                                                selectedId = theme.id
+                                                if (theme.id != currentThemeId) {
+                                                    currentThemeId = theme.id
+                                                    showToast("主题已保存，重启微信生效")
+                                                }
+                                            })
+                                            .padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(theme.name, style = MaterialTheme.typography.bodyMedium)
+                                            val detail = listOfNotNull(
+                                                theme.author.takeIf(String::isNotBlank)?.let { "作者 $it" },
+                                                theme.version.takeIf(String::isNotBlank)?.let { "版本 $it" },
+                                            ).joinToString(" · ")
+                                            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
                                             if (theme.description.isNotBlank()) {
-                                                append("\n")
-                                                append(theme.description)
+                                                Text(theme.description, style = MaterialTheme.typography.bodySmall)
                                             }
-                                        },
-                                        selected = selectedId == theme.id,
-                                        onClick = {
-                                            selectedId = theme.id
-                                            if (theme.id != currentThemeId) {
-                                                currentThemeId = theme.id
-                                                showToast("主题已保存，重启微信生效")
-                                            }
-                                        },
-                                    )
+                                        }
+                                        RadioButton(selected = selected, onClick = null)
+                                    }
                                 }
                             }
                         }

@@ -46,7 +46,6 @@ import java.lang.reflect.Method
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.WeakHashMap
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 @Feature(name = "修改显示余额", categories = ["红包与支付"], description = "伪装钱包余额文字\n零钱与零钱通分开设置：各自支持固定文本或实时增减（发红包后自动变化）")
@@ -196,9 +195,8 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
     }
 
-    private enum class MoneyRole(val label: String) { BALANCE("零钱"), LQT("零钱通") }
+    private enum class MoneyRole { BALANCE, LQT }
 
-    private data class MoneyTarget(val role: MoneyRole, val source: String)
     private data class MoneyRefresh(val text: String, val stopLoading: Boolean, val useNewMoneySetter: Boolean)
 
     private val nativeRows = WeakHashMap<View, MoneyRole>()
@@ -237,7 +235,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                 val raw = (args[0] as? String)?.takeIf(String::isNotBlank) ?: return@hookBefore
                 val page = kindaPageOf(view)
                 val target = identifyWalletTarget(view, page) ?: return@hookBefore
-                args[0] = displayMoney(raw, target, page)
+                args[0] = applyConfig(raw, isLqt = target == MoneyRole.LQT)
             }
         }
 
@@ -248,7 +246,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
             val page = kindaPageOf(view)
             val target = identifyWalletTarget(view, page)
             if (target != null) {
-                args[0] = displayMoney(raw, target, page)
+                args[0] = applyConfig(raw, isLqt = target == MoneyRole.LQT)
             } else if (kindaMoney.containsKey(view)) {
                 // Kinda 可以在父布局和文案创建前先设置金额，首帧前用完整视图树再判断一次。
                 deferKindaMoney(view, refresh, MoneyRefresh(raw, args[1] == true, args[3] == true))
@@ -266,7 +264,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         kindaPages.clear()
         kindaMoney.clear()
         deferredMoney.clear()
-        loggedMoneyCallers.clear()
     }
 
     private fun installNativeRowBinding(loader: ClassLoader) {
@@ -332,11 +329,11 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         return null
     }
 
-    private fun identifyWalletTarget(view: View, page: String?): MoneyTarget? {
+    private fun identifyWalletTarget(view: View, page: String?): MoneyRole? {
         var node: View? = view
         while (node != null) {
-            nativeRows[node]?.let { return MoneyTarget(it, "钱包原生条目") }
-            roleForViewId(kindaIds[node])?.let { return MoneyTarget(it, "Kinda 条目 ID") }
+            nativeRows[node]?.let { return it }
+            roleForViewId(kindaIds[node])?.let { return it }
             if (kindaPages.containsKey(node)) break
             node = node.parent as? View
         }
@@ -344,7 +341,7 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         val activity = findActivity(view.context)
         val serviceAmount = activity?.let { serviceWalletAmountFields[it.javaClass]?.get(it) }
         if (serviceAmount === view) {
-            return MoneyTarget(MoneyRole.BALANCE, "服务页钱包金额")
+            return MoneyRole.BALANCE
         }
         val isWalletMall = activity?.javaClass?.name?.startsWith(WALLET_MALL) == true
         val isLqtDetail = page.equals("LQT|DetailUIPage", ignoreCase = true) ||
@@ -355,20 +352,20 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
             (page != null && kindaMoney.containsKey(view))
         ) {
             val role = walletRowLabel(view)
-            if (role != null) return MoneyTarget(role, "余额所在行的标签")
+            if (role != null) return role
         }
         // 只使用控件所属的实际 Fragment，零钱入口页仍可能混有零钱通条目。
-        if (isLqtDetail) return MoneyTarget(MoneyRole.LQT, "零钱通详情页")
+        if (isLqtDetail) return MoneyRole.LQT
         if (isBalanceDetail) {
             val root = generateSequence(view) { it.parent as? View }.firstOrNull { kindaPages.containsKey(it) }
             if (root != null && countMoneyViews(root, depth = 16) == 1) {
-                return MoneyTarget(MoneyRole.BALANCE, "零钱详情页主金额")
+                return MoneyRole.BALANCE
             }
         }
         val screen = activity?.javaClass?.name.orEmpty()
         return when (screen.substringAfterLast('.')) {
-            "WalletBalanceManagerUI", "WalletBalanceDetailUI" -> MoneyTarget(MoneyRole.BALANCE, "零钱详情页")
-            "WalletLqtDetailUI" -> MoneyTarget(MoneyRole.LQT, "零钱通详情页")
+            "WalletBalanceManagerUI", "WalletBalanceDetailUI" -> MoneyRole.BALANCE
+            "WalletLqtDetailUI" -> MoneyRole.LQT
             else -> null
         }
     }
@@ -396,13 +393,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         return count
     }
 
-    private fun displayMoney(raw: String, target: MoneyTarget, page: String?): String {
-        if (loggedMoneyCallers.add("8080|$page|${target.source}|${target.role}")) {
-            WeLogger.i(TAG, "余额绑定：页面=${page.orEmpty()}，来源=${target.source}，分流=${target.role.label}")
-        }
-        return applyConfig(raw, isLqt = target.role == MoneyRole.LQT)
-    }
-
     private fun deferKindaMoney(view: View, method: Method, refresh: MoneyRefresh) {
         deferredMoney[view] = refresh
         view.doOnAttach {
@@ -411,13 +401,8 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                 deferredMoney.remove(view)
                 val page = kindaPageOf(view)
                 val target = identifyWalletTarget(view, page)
-                if (target == null) {
-                    if (loggedMoneyCallers.add("8080|$page|unknown")) {
-                        WeLogger.i(TAG, "余额绑定未确认条目，页面=${page.orEmpty()}")
-                    }
-                    return@doOnPreDraw
-                }
-                val adjusted = displayMoney(refresh.text, target, page)
+                if (target == null) return@doOnPreDraw
+                val adjusted = applyConfig(refresh.text, isLqt = target == MoneyRole.LQT)
                 if (adjusted != refresh.text) {
                     XposedBridge.invokeOriginalMethod(
                         method, view, arrayOf<Any>(adjusted, refresh.stopLoading, false, refresh.useNewMoneySetter),
@@ -431,7 +416,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     private val pendingWalletEntry = AtomicReference<WalletEntry>()
     private val walletPages = WeakHashMap<Activity, Boolean>()
     private val walletCells = WeakHashMap<View, Boolean>()
-    private val loggedMoneyCallers = ConcurrentHashMap.newKeySet<String>()
 
     private fun rememberWalletEntry(isLqt: Boolean) {
         pendingWalletEntry.set(WalletEntry(isLqt, SystemClock.uptimeMillis() + WALLET_LAUNCH_TIMEOUT_MS))
@@ -443,7 +427,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
             return null
         }
         synchronized(walletPages) { walletPages[activity] = entry.isLqt }
-        WeLogger.i(TAG, "钱包入口已关联 Kinda 页面，分流=${if (entry.isLqt) "零钱通" else "零钱"}")
         return entry.isLqt
     }
 
@@ -482,7 +465,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                 val entry = walletCells[node] ?: walletLabelIn(node, depth = 2)
                 if (entry != null) {
                     rememberWalletEntry(entry)
-                    WeLogger.i(TAG, "钱包入口点击: ${if (entry) "零钱通" else "零钱"}")
                     return@hookBefore
                 }
                 current = node.parent as? View
@@ -558,11 +540,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
                 simple.contains("Lqt", ignoreCase = true) ||
                 simple.contains("Lingqiantong", ignoreCase = true)
             else -> balanceLabel(activity?.title) ?: nearbyBalanceLabel(view) ?: false
-        }
-        val source = page ?: callers.firstOrNull { it.contains("Kinda") || it.contains("WeCoin") }
-        val screen = activity?.javaClass?.name
-        if (source != null && loggedMoneyCallers.add("$source|$screen|$isLqt")) {
-            WeLogger.i(TAG, "余额刷新来源=$source，页面=$screen，分流=${if (isLqt) "零钱通" else "零钱"}")
         }
         return isLqt
     }

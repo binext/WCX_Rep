@@ -1,7 +1,7 @@
 package com.Johnny.wcx.features.items.contacts
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -16,6 +16,7 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -94,17 +95,15 @@ object RoundAvatars : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("圆角头像") },
                 text = {
-                    ListItem(
-                        supportingContent = {
-                            Slider(
-                                value = value,
-                                onValueChange = { value = it.coerceIn(0.1f, 0.5f) },
-                                valueRange = 0.1f..0.5f,
-                                steps = 39
-                            )
-                        },
-                        headlineContent = { Text("圆角弧度: %.2f".format(value)) },
-                    )
+                    AppearanceSettingsSection("头像形状") {
+                        Text("圆角弧度 · %.2f".format(value), style = MaterialTheme.typography.bodyMedium)
+                        Slider(
+                            value = value,
+                            onValueChange = { value = it.coerceIn(0.1f, 0.5f) },
+                            valueRange = 0.1f..0.5f,
+                            steps = 39,
+                        )
+                    }
                 },
                 dismissButton = {
                     TextButton(onDismiss) { Text("取消") }

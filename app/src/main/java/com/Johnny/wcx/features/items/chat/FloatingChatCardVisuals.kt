@@ -555,11 +555,15 @@ internal class FloatingChatGlassRim {
                     }
                     float verticalNormal = normalize(n).y * sign(p.y);
                     float distance = length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) - corner;
-                    float falloff = 1.0 - smoothstep(0.16 * rimWidth, rimWidth, max(0.0, -distance));
+                    float inside = max(0.0, -distance) / rimWidth;
+                    float falloff = 1.0 - smoothstep(0.18, 0.86, inside);
                     float upper = pow(max(-verticalNormal, 0.0), 1.7);
                     float lower = pow(max(verticalNormal, 0.0), 1.9);
-                    float white = falloff * (0.025 + 0.80 * upper + 0.55 * lower);
-                    return half4(half3(white), white);
+                    float white = falloff * (0.025 + 0.87 * upper + 0.65 * lower);
+                    // 白底上的内沿保留很浅的中性过渡，避免亮线融进背景。
+                    float shoulder = smoothstep(0.30, 0.67, inside) * (1.0 - smoothstep(0.67, 1.36, inside));
+                    float neutral = shoulder * (0.09 + 0.035 * max(upper, lower)) * (1.0 - white);
+                    return half4(half3(white + 0.38 * neutral), white + neutral);
                 }
             """.trimIndent())
         }
@@ -567,7 +571,7 @@ internal class FloatingChatGlassRim {
         fun shader(width: Float, height: Float, radius: Float, density: Float): Shader {
             shader.setFloatUniform("halfSize", width * 0.5f, height * 0.5f)
             shader.setFloatUniform("radius", radius)
-            shader.setFloatUniform("rimWidth", 0.9f * density)
+            shader.setFloatUniform("rimWidth", 1.05f * density)
             return shader
         }
     }

@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +21,7 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -75,13 +76,15 @@ object CustomDpi : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("DPI 修改") },
                 text = {
-                    TextField(
-                        value = value,
-                        onValueChange = { value = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("显示宽度") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    AppearanceSettingsSection("显示尺寸") {
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { value = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("显示宽度") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 },
                 dismissButton = {
                     TextButton(onDismiss) { Text("取消") }

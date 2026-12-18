@@ -79,6 +79,8 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.items.beautify.CustomMessageBubbles.ICON_TINT_TAG
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.IconButton
@@ -968,33 +970,27 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
                                 DefaultColumn(
                                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                                 ) {
-                                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                        BubbleSide.entries.forEachIndexed { index, side ->
-                                            SegmentedButton(
-                                                selected = selectedSide == side,
-                                                onClick = { selectedSide = side },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index,
-                                                    BubbleSide.entries.size,
-                                                ),
-                                                modifier = Modifier.weight(1f),
-                                            ) {
-                                                Text(side.title)
-                                            }
-                                        }
+                                    AppearanceSettingsSection("应用对象") {
+                                        AppearanceSettingsSegments(
+                                            options = BubbleSide.entries.map { it.title },
+                                            selectedIndex = selectedSide.ordinal,
+                                            onSelect = { selectedSide = BubbleSide.entries[it] },
+                                        )
                                     }
 
-                                    BubbleEditor(
-                                        form = selectedForm,
-                                        onFormChange = { next -> updateForm(selectedSide) { next } },
-                                        onImport = {
-                                            val side = selectedSide
-                                            importBubbleImage(context, side.fileName, side.title) {
-                                                updateForm(side) { it.copy(imageExists = true) }
-                                            }
-                                        },
-                                        onDelete = { pendingDeletion = selectedSide },
-                                    )
+                                    AppearanceSettingsSection("气泡设置") {
+                                        BubbleEditor(
+                                            form = selectedForm,
+                                            onFormChange = { next -> updateForm(selectedSide) { next } },
+                                            onImport = {
+                                                val side = selectedSide
+                                                importBubbleImage(context, side.fileName, side.title) {
+                                                    updateForm(side) { it.copy(imageExists = true) }
+                                                }
+                                            },
+                                            onDelete = { pendingDeletion = selectedSide },
+                                        )
+                                    }
                                 }
                             }
                         }

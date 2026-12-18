@@ -5,15 +5,11 @@ import android.view.ViewGroup
 import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.core.view.isGone
 import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexMethod
@@ -21,8 +17,10 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.findViewsWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -87,50 +85,17 @@ object HideMeTabPageItems : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("「我」页面精简") },
                 text = {
-                    DefaultColumn {
-                        ListItem(
-                            modifier = Modifier.clickable { hideMomentsInput = !hideMomentsInput },
-                            trailingContent = {
-                                Switch(
-                                    checked = hideMomentsInput,
-                                    onCheckedChange = null
-                                )
-                            },
-                            headlineContent = { Text("隐藏朋友圈标签") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { hideFinderInput = !hideFinderInput },
-                            leadingContent = null,
-                            trailingContent = {
-                                Switch(
-                                    checked = hideFinderInput,
-                                    onCheckedChange = null
-                                )
-                            },
-                            supportingContent = { Text("取决于微信版本, 可能为「视频号」「视频号和公众号」「作品」") },
-                            headlineContent = { Text("隐藏作品标签") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { hideCardsInput = !hideCardsInput },
-                            trailingContent = {
-                                Switch(
-                                    checked = hideCardsInput,
-                                    onCheckedChange = null
-                                )
-                            },
-                            supportingContent = { Text("取决于微信版本, 可能为「卡包」「小店与卡包」") },
-                            headlineContent = { Text("隐藏卡包标签") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { hideEmojiInput = !hideEmojiInput },
-                            trailingContent = {
-                                Switch(
-                                    checked = hideEmojiInput,
-                                    onCheckedChange = null
-                                )
-                            },
-                            headlineContent = { Text("隐藏表情标签") },
-                        )
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("页面入口") {
+                            AppearanceSettingsSwitch("隐藏朋友圈标签", hideMomentsInput) { hideMomentsInput = it }
+                            AppearanceSettingsSwitch(
+                                "隐藏作品标签", hideFinderInput, description = "部分微信版本显示为视频号或视频号和公众号",
+                            ) { hideFinderInput = it }
+                            AppearanceSettingsSwitch(
+                                "隐藏卡包标签", hideCardsInput, description = "部分微信版本显示为小店与卡包",
+                            ) { hideCardsInput = it }
+                            AppearanceSettingsSwitch("隐藏表情标签", hideEmojiInput) { hideEmojiInput = it }
+                        }
                     }
                 },
                 dismissButton = {

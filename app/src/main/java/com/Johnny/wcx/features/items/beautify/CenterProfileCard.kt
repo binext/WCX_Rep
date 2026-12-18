@@ -13,24 +13,16 @@ import android.widget.ImageView
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.toColorInt
 import androidx.core.view.isVisible
@@ -43,8 +35,10 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.findViewsWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -133,128 +127,95 @@ object CenterProfileCard : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("资料卡居中") },
                 text = {
-                    DefaultColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        Text(
-                            "内容可见性",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { showName = !showName },
-                            trailingContent = { Switch(showName, null) },
-                            headlineContent = { Text("显示昵称") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { showAlias = !showAlias },
-                            trailingContent = { Switch(showAlias, null) },
-                            headlineContent = { Text("显示微信号") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { showSignature = !showSignature },
-                            trailingContent = { Switch(showSignature, null) },
-                            headlineContent = { Text("显示签名") },
-                        )
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("内容可见性") {
+                            AppearanceSettingsSwitch("显示昵称", showName) { showName = it }
+                            AppearanceSettingsSwitch("显示微信号", showAlias) { showAlias = it }
+                            AppearanceSettingsSwitch("显示签名", showSignature) { showSignature = it }
+                        }
+                        AppearanceSettingsSection("自定义文本") {
+                            OutlinedTextField(
+                                value = nameText,
+                                onValueChange = { nameText = it },
+                                label = { Text("自定义昵称（留空使用原文）") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = aliasText,
+                                onValueChange = { aliasText = it },
+                                label = { Text("自定义微信号（留空使用原文）") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = signatureText,
+                                onValueChange = { signatureText = it },
+                                label = { Text("自定义签名（留空使用原文）") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
 
-                        Text(
-                            "文本替换设定",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        OutlinedTextField(
-                            value = nameText,
-                            onValueChange = { nameText = it },
-                            label = { Text("自定义昵称（留空使用原文）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = aliasText,
-                            onValueChange = { aliasText = it },
-                            label = { Text("自定义微信号（留空使用原文）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = signatureText,
-                            onValueChange = { signatureText = it },
-                            label = { Text("自定义签名（留空使用原文）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        }
+                        AppearanceSettingsSection("布局与尺寸") {
+                            OutlinedTextField(
+                                value = avatarTopMargin,
+                                onValueChange = { avatarTopMargin = it.filter(Char::isDigit) },
+                                label = { Text("头像顶部边距 dp") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = avatarSize,
+                                onValueChange = { avatarSize = it.filter(Char::isDigit) },
+                                label = { Text("头像大小 dp") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = nameTopMargin,
+                                onValueChange = { nameTopMargin = it.filter(Char::isDigit) },
+                                label = { Text("昵称顶部边距 dp") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = aliasTopMargin,
+                                onValueChange = { aliasTopMargin = it.filter(Char::isDigit) },
+                                label = { Text("微信号顶部边距 dp") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = signatureTopMargin,
+                                onValueChange = { signatureTopMargin = it.filter(Char::isDigit) },
+                                label = { Text("签名顶部边距 dp") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
 
-                        Text(
-                            "布局与尺寸配置",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        OutlinedTextField(
-                            value = avatarTopMargin,
-                            onValueChange = { avatarTopMargin = it.filter(Char::isDigit) },
-                            label = { Text("头像顶部边距 dp") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = avatarSize,
-                            onValueChange = { avatarSize = it.filter(Char::isDigit) },
-                            label = { Text("头像大小 dp") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = nameTopMargin,
-                            onValueChange = { nameTopMargin = it.filter(Char::isDigit) },
-                            label = { Text("昵称顶部边距 dp") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = aliasTopMargin,
-                            onValueChange = { aliasTopMargin = it.filter(Char::isDigit) },
-                            label = { Text("微信号顶部边距 dp") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = signatureTopMargin,
-                            onValueChange = { signatureTopMargin = it.filter(Char::isDigit) },
-                            label = { Text("签名顶部边距 dp") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Text(
-                            "背景颜色配置",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        OutlinedTextField(
-                            value = lightBg,
-                            onValueChange = { lightBg = it },
-                            label = { Text("亮色背景 ARGB") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = darkBg,
-                            onValueChange = { darkBg = it },
-                            label = { Text("暗色背景 ARGB") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        }
+                        AppearanceSettingsSection("背景颜色") {
+                            OutlinedTextField(
+                                value = lightBg,
+                                onValueChange = { lightBg = it },
+                                label = { Text("亮色背景 ARGB") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = darkBg,
+                                onValueChange = { darkBg = it },
+                                label = { Text("暗色背景 ARGB") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 },
                 dismissButton = {

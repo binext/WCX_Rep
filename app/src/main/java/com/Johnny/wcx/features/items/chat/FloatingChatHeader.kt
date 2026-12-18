@@ -753,13 +753,12 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             if (elevationDp > 0 && (segmentedHeader || liquidGlass || surfaceTransparency > 0)) {
                 shadowPieces += FloatingChatShadow.Piece(RectF(rect), radius)
             }
-            val backdropDrawn = Build.VERSION.SDK_INT >= 31 && glass?.draw(canvas, rect, radius, liquidGlass) == true
-            val glassDrawn = liquidGlass && backdropDrawn
+            if (Build.VERSION.SDK_INT >= 31) glass?.draw(canvas, rect, radius, liquidGlass)
             paint.style = Paint.Style.FILL
             paint.color = fill
             canvas.drawRoundRect(rect, radius, radius, paint)
             val density = host.resources.displayMetrics.density
-            if (glassDrawn) {
+            if (liquidGlass && Build.VERSION.SDK_INT >= 31) {
                 glassRim.draw(canvas, rect, radius, density)
             } else if (stroke != Color.TRANSPARENT) {
                 paint.style = Paint.Style.STROKE

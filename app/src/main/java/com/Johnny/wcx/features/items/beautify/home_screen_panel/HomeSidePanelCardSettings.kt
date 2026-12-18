@@ -52,11 +52,9 @@ import com.composables.icons.materialsymbols.outlined.Person_pin
 
 import com.Johnny.wcx.features.items.beautify.resolveBeautifyText
 
-import com.Johnny.wcx.ui.content.m3.BaseItemContainer
-import com.Johnny.wcx.ui.content.m3.BaseWidget
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.m3.IntNumberPickerWidget
-import com.Johnny.wcx.ui.content.m3.SegmentedColumn
-import com.Johnny.wcx.ui.content.m3.SwitchWidget
 
 @Composable
 internal fun HomeSidePanelPanelSettings(
@@ -71,35 +69,16 @@ internal fun HomeSidePanelPanelSettings(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsHeader("侧栏设置", panelState::closeCardSettings)
-        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-            item {
-                BaseWidget(
-                    icon = MaterialSymbols.Outlined.Edit,
-                    iconPlaceholder = false,
-                    title = "进入编辑模式",
-                    onClick = panelState::enterEditMode,
-                    trailingContent = {
-                        Icon(MaterialSymbols.Outlined.Chevron_right, contentDescription = null)
-                    },
-                )
-            }
-            item {
-                SwitchWidget(
-                    iconPlaceholder = false,
-                    title = "在微信标题栏显示「我」组件",
-                    checked = state.showToolbarProfile,
-                    onCheckedChange = panelState::setShowToolbarProfile,
-                )
-            }
-            item {
-                SwitchWidget(
-                    iconPlaceholder = false,
-                    title = "隐藏微信标题栏微信字样",
-                    checked = state.hideWeChatTitle,
-                    enabled = state.showToolbarProfile,
-                    onCheckedChange = panelState::setHideWeChatTitle,
-                )
-            }
+        AppearanceSettingsSection("编辑与显示") {
+            Button(onClick = panelState::enterEditMode) { Text("进入编辑模式") }
+            AppearanceSettingsSwitch(
+                "在微信标题栏显示「我」组件", state.showToolbarProfile,
+                onCheckedChange = panelState::setShowToolbarProfile,
+            )
+            AppearanceSettingsSwitch(
+                "隐藏微信标题栏微信字样", state.hideWeChatTitle,
+                enabled = state.showToolbarProfile, onCheckedChange = panelState::setHideWeChatTitle,
+            )
         }
     }
 }
@@ -120,16 +99,9 @@ internal fun HomeSidePanelDateTimeSettings(
             "日期与时间设置",
             panelState::closeCardSettings,
         )
-        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-            item {
-                SwitchWidget(
-                    iconPlaceholder = false,
-                    title = "显示农历",
-                    checked = card.showLunarCalendar,
-                    onCheckedChange = {
-                        panelState.updateDateTimeLunarCalendar(card.id, it)
-                    },
-                )
+        AppearanceSettingsSection("日期显示") {
+            AppearanceSettingsSwitch("显示农历", card.showLunarCalendar) {
+                panelState.updateDateTimeLunarCalendar(card.id, it)
             }
         }
     }
@@ -262,16 +234,10 @@ internal fun HomeSidePanelWalletSettings(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsHeader("钱包设置", panelState::closeCardSettings)
-        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-            item {
-                SwitchWidget(
-                    iconPlaceholder = false,
-                    title = "默认隐藏余额",
-                    description = "打开侧栏时默认显示 ******",
-                    checked = card.hideBalanceByDefault,
-                    onCheckedChange = { panelState.updateWalletMask(card.id, it) },
-                )
-            }
+        AppearanceSettingsSection("余额显示") {
+            AppearanceSettingsSwitch(
+                "默认隐藏余额", card.hideBalanceByDefault, description = "打开侧栏时隐藏金额",
+            ) { panelState.updateWalletMask(card.id, it) }
         }
         Text(
             "启用后，点击钱包卡片可临时显示或隐藏余额；关闭侧栏后自动恢复隐藏。临时状态不会保存。",
@@ -301,76 +267,57 @@ internal fun HomeSidePanelHitokotoSettings(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsHeader("一言设置", panelState::closeCardSettings)
-        Text("分类", style = MaterialTheme.typography.titleMedium)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            hitokotoCategoryLabels.forEach { (code, labelRes) ->
-                FilterChip(
-                    selected = code in draft.categories,
-                    onClick = {
-                        draft = draft.copy(
-                            categories = if (code in draft.categories) {
-                                draft.categories - code
-                            } else {
-                                draft.categories + code
-                            },
-                        )
-                    },
-                    label = { Text(labelRes) },
-                )
+        AppearanceSettingsSection("分类") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                hitokotoCategoryLabels.forEach { (code, labelRes) ->
+                    FilterChip(
+                        selected = code in draft.categories,
+                        onClick = {
+                            draft = draft.copy(
+                                categories = if (code in draft.categories) {
+                                    draft.categories - code
+                                } else {
+                                    draft.categories + code
+                                },
+                            )
+                        },
+                        label = { Text(labelRes) },
+                    )
+                }
             }
         }
-        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-            item {
-                BaseItemContainer {
-                    IntNumberPickerWidget(
-                        title = "最短长度",
-                        value = draft.minLength ?: 0,
-                        startInt = 0,
-                        endInt = lengthUpperBound,
-                        stepSize = 1,
-                        subduedValue = draft.minLength == null,
-                        onValueClick = {
-                            draft = draft.copy(minLength = if (draft.minLength == null) 0 else null)
-                        },
-                        onValueChange = { draft = draft.copy(minLength = it) },
-                    )
-                }
-            }
-            item {
-                BaseItemContainer {
-                    IntNumberPickerWidget(
-                        title = "最长长度",
-                        value = draft.maxLength ?: 0,
-                        startInt = 0,
-                        endInt = lengthUpperBound,
-                        stepSize = 1,
-                        subduedValue = draft.maxLength == null,
-                        onValueClick = {
-                            draft = draft.copy(maxLength = if (draft.maxLength == null) 0 else null)
-                        },
-                        onValueChange = { draft = draft.copy(maxLength = it) },
-                    )
-                }
-            }
-            item {
-                SwitchWidget(
-                    iconPlaceholder = false,
-                    title = "显示来源",
-                    checked = draft.showSource,
-                    onCheckedChange = { draft = draft.copy(showSource = it) },
-                )
-            }
-            item {
-                SwitchWidget(
-                    iconPlaceholder = false,
-                    title = "显示作者",
-                    checked = draft.showAuthor,
-                    onCheckedChange = { draft = draft.copy(showAuthor = it) },
-                )
-            }
+        AppearanceSettingsSection("字数范围") {
+            IntNumberPickerWidget(
+                title = "最短长度",
+                value = draft.minLength ?: 0,
+                startInt = 0,
+                endInt = lengthUpperBound,
+                stepSize = 1,
+                subduedValue = draft.minLength == null,
+                onValueClick = {
+                    draft = draft.copy(minLength = if (draft.minLength == null) 0 else null)
+                },
+                onValueChange = { draft = draft.copy(minLength = it) },
+            )
+            IntNumberPickerWidget(
+                title = "最长长度",
+                value = draft.maxLength ?: 0,
+                startInt = 0,
+                endInt = lengthUpperBound,
+                stepSize = 1,
+                subduedValue = draft.maxLength == null,
+                onValueClick = {
+                    draft = draft.copy(maxLength = if (draft.maxLength == null) 0 else null)
+                },
+                onValueChange = { draft = draft.copy(maxLength = it) },
+            )
+        }
+        AppearanceSettingsSection("显示信息") {
+            AppearanceSettingsSwitch("显示来源", draft.showSource) { draft = draft.copy(showSource = it) }
+            AppearanceSettingsSwitch("显示作者", draft.showAuthor) { draft = draft.copy(showAuthor = it) }
         }
         if (runtime is HitokotoUiState.Error) {
             Text(

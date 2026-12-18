@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.items.beautify
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
@@ -8,6 +9,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.view.View
+import android.widget.ImageView
 import android.widget.ListView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -48,6 +50,7 @@ import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.dpToPx
 import com.Johnny.wcx.ui.utils.showComposeDialog
+import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.isDarkMode
 import com.Johnny.wcx.utils.android.runOnUiThread
@@ -133,7 +136,39 @@ object BeautifyConversationList : ClickableFeature() {
 
     override fun onEnable() {
         WeConversationListViewApi.addListener(bindListener)
+        if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
         updateDividerRequest()
+    }
+
+    private fun installLiveConversationReturn() {
+        runCatching {
+            // 8.0.80：_performOnSettleImpl 和 closeChatting 负责内嵌聊天的返回过渡。
+            val controller = HostInfo.application.classLoader.loadClass("com.tencent.mm.ui.NewChattingTabUI")
+            val activityField = controller.getDeclaredField("a").apply { isAccessible = true }
+            val boolean = Boolean::class.javaPrimitiveType!!
+            val settle = controller.getDeclaredMethod("a", boolean, Int::class.javaPrimitiveType)
+            val close = controller.getDeclaredMethod("g", boolean)
+            for (method in listOf(settle, close)) {
+                method.hookBefore {
+                    if (selectedPreset == ConversationListPreset.NO_LAYOUT) return@hookBefore
+                    val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
+                    if (activity.javaClass.name != "com.tencent.mm.ui.LauncherUI") return@hookBefore
+                    restoreLiveConversationContainer(activity)
+                }
+            }
+        }.onFailure { WeLogger.w(TAG, "会话返回快照兼容入口不可用", it) }
+    }
+
+    private fun restoreLiveConversationContainer(activity: Activity) {
+        val decor = activity.window.peekDecorView() ?: return
+        val launcher = decor.findViewById<View>(2131377614) ?: return
+        val snapshot = decor.findViewById<ImageView>(2131383059) ?: return
+        if (snapshot.tag !== launcher || snapshot.drawable == null) return
+
+        // 返回仍由微信完成，让原生动画直接处理实时首页，避免快照与会话卡片换帧。
+        if (launcher.visibility != View.VISIBLE) launcher.visibility = View.VISIBLE
+        snapshot.visibility = View.GONE
+        snapshot.setImageDrawable(null)
     }
 
     override fun onDisable() {

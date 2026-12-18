@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -58,8 +57,12 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.items.beautify.home_screen_panel.HomeSidePanel
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import de.robv.android.xposed.XC_MethodHook
@@ -98,7 +101,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -2604,105 +2606,28 @@ private fun isHomeTabClass(className: String): Boolean {
                 AlertDialogContent(
                     title = { Text("微信主页侧边栏") },
                     text = {
-                        DefaultColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            ListItem(
-                                modifier = Modifier.clickable { localEnable = !localEnable },
-                                trailingContent = { androidx.compose.material3.Switch(localEnable, null) },
-                                headlineContent = { Text("启用侧边栏") }
-                            )
-                            Text(
-                                "打开方式",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                            )
-                            ListItem(
-                                modifier = Modifier.clickable { localFull = !localFull },
-                                trailingContent = { androidx.compose.material3.Switch(localFull, null) },
-                                headlineContent = { Text("全屏右滑跟手") }
-                            )
-                            ListItem(
-                                modifier = Modifier.clickable { localEdge = !localEdge },
-                                trailingContent = { androidx.compose.material3.Switch(localEdge, null) },
-                                headlineContent = { Text("左边缘右滑") }
-                            )
-                            ListItem(
-                                modifier = Modifier.clickable { localButton = !localButton },
-                                trailingContent = { androidx.compose.material3.Switch(localButton, null) },
-                                headlineContent = { Text("左上角按钮") }
-                            )
-                            if (localEdge) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "左边缘触摸条宽度 ${localEdgeWidth.toInt()}dp",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
-                                    Slider(
-                                        value = localEdgeWidth,
-                                        onValueChange = {
-                                            localEdgeWidth = it
-                                            edgeZoneWidthDp = it.toInt().coerceIn(10, 80)
-                                        },
-                                        valueRange = 10f..80f,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                        AppearanceSettingsColumn {
+                            AppearanceSettingsSection("侧边栏") {
+                                AppearanceSettingsSwitch("启用侧边栏", localEnable) { localEnable = it }
+                                AppearanceSettingsSegments(
+                                    options = listOf("原版侧边栏", "WeKit 侧边栏"),
+                                    selectedIndex = if (localSideMode == 2) 1 else 0,
+                                    onSelect = { localSideMode = it + 1 },
+                                )
+                                Text("切换侧边栏实现后需重启微信。", style = MaterialTheme.typography.bodySmall)
                             }
-                            Text(
-                                "侧边栏实现",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                            )
-                            ListItem(
-                                modifier = Modifier.clickable { localSideMode = 1 },
-                                leadingContent = {
-                                    androidx.compose.material3.RadioButton(
-                                        selected = localSideMode == 1,
-                                        onClick = { localSideMode = 1 },
-                                    )
-                                },
-                                headlineContent = { Text("方式一 · 原版侧边栏") },
-                                supportingContent = { Text("头像/签名/天气/每日一言/快捷功能槽") },
-                            )
-                            ListItem(
-                                modifier = Modifier.clickable { localSideMode = 2 },
-                                leadingContent = {
-                                    androidx.compose.material3.RadioButton(
-                                        selected = localSideMode == 2,
-                                        onClick = { localSideMode = 2 },
-                                    )
-                                },
-                                headlineContent = { Text("方式二 · WeKit 侧边栏") },
-                                supportingContent = { Text("负一屏全家桶：拖拽编辑/卡片/农历/一言/天气/钱包等") },
-                            )
-                            Text(
-                                "两方式互斥（单选），选择后需重启微信生效；本开关已合并原「主页侧滑面板」，将按所选方式启用对应实现。",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                            Text(
-                                "说明",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                            )
-                            Text(
-                                "开启后通过所选方式打开侧滑面板（三种方式可自由组合）。\n全屏右滑跟手：在主界面任意位置按住向右拖动，面板即跟随手指呼出。\n左边缘右滑：在主界面最左边缘按住向右滑动呼出（状态栏下方整条左缘），触摸条宽度可调。\n面板内可配置：头像/签名/天气/每日一言/快捷功能 4 槽。\n长按对应卡片可触发配置弹窗。",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+                            AppearanceSettingsSection("打开方式") {
+                                AppearanceSettingsSwitch("全屏右滑跟手", localFull) { localFull = it }
+                                AppearanceSettingsSwitch("左边缘右滑", localEdge) { localEdge = it }
+                                AppearanceSettingsSwitch("左上角按钮", localButton) { localButton = it }
+                                if (localEdge) {
+                                    AppearanceSettingsSlider("边缘触摸条宽度", localEdgeWidth.toInt(), 10..80) {
+                                        localEdgeWidth = it.toFloat()
+                                        edgeZoneWidthDp = it
+                                    }
+                                }
+                                Text("多种打开方式可同时启用。长按面板里的卡片可进入配置。", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     },
                     dismissButton = { TextButton(onDismiss) { Text("取消") } },

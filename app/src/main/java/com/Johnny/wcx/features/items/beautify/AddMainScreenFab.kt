@@ -97,7 +97,8 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
-import com.Johnny.wcx.ui.content.DefaultColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.IconButton
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.InjectedUiTheme
@@ -544,123 +545,110 @@ object AddMainScreenFab : ClickableFeature() {
             AlertDialogContent(
                 title = { Text("添加快捷按钮") },
                 text = {
-                    DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        Text(
-                            "选择要放到主屏幕 FAB 菜单里的功能。",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "功能类型",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 12.dp)
-                        )
-
-                        val typeOptions = listOf(
-                            FabType.START_ACTIVITY to "启动 Activity",
-                            FabType.MARK_ALL_READ to "清空未读",
-                            FabType.MODULE_SETTINGS to "模块设置",
-                            FabType.RESTART_HOST to "重启微信",
-                            FabType.FORCE_STOP to "强行停止",
-                        )
-                        typeOptions.forEach { (type, label) ->
-                            val unavailable = type != FabType.START_ACTIVITY && hasType(type)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !unavailable) { newType = type },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = newType == type,
-                                    onClick = { newType = type },
-                                    enabled = !unavailable,
-                                )
-                                Text(
-                                    text = if (unavailable) "$label（已添加）" else label,
-                                    color = if (unavailable) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
-                                )
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("功能类型") {
+                            val typeOptions = listOf(
+                                FabType.START_ACTIVITY to "启动 Activity",
+                                FabType.MARK_ALL_READ to "清空未读",
+                                FabType.MODULE_SETTINGS to "模块设置",
+                                FabType.RESTART_HOST to "重启微信",
+                                FabType.FORCE_STOP to "强行停止",
+                            )
+                            typeOptions.forEach { (type, label) ->
+                                val unavailable = type != FabType.START_ACTIVITY && hasType(type)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !unavailable) { newType = type },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = newType == type,
+                                        onClick = { newType = type },
+                                        enabled = !unavailable,
+                                    )
+                                    Text(
+                                        text = if (unavailable) "$label（已添加）" else label,
+                                        color = if (unavailable) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                                    )
+                                }
                             }
                         }
-
-                        OutlinedTextField(
-                            value = newName,
-                            onValueChange = { newName = it },
-                            label = { Text("按钮名称") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                        )
-
-                        if (newType == FabType.START_ACTIVITY) {
+                        AppearanceSettingsSection("按钮资料") {
                             OutlinedTextField(
-                                value = newActivity,
-                                onValueChange = { newActivity = it },
-                                label = { Text("Activity 完整类名") },
+                                value = newName,
+                                onValueChange = { newName = it },
+                                label = { Text("按钮名称") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 8.dp),
                             )
-                            Text(
-                                "预设入口",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 12.dp)
-                            )
-                            presets.forEach { (presetName, presetClass) ->
-                                Text(
-                                    text = "$presetName  ·  $presetClass",
-                                    color = MaterialTheme.colorScheme.primary,
+
+                            if (newType == FabType.START_ACTIVITY) {
+                                OutlinedTextField(
+                                    value = newActivity,
+                                    onValueChange = { newActivity = it },
+                                    label = { Text("Activity 完整类名") },
+                                    singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            newActivity = presetClass
-                                            if (newName.isBlank()) newName = presetName
-                                        }
-                                        .padding(vertical = 6.dp),
+                                        .padding(top = 8.dp),
                                 )
+                                Text(
+                                    "预设入口",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 12.dp)
+                                )
+                                presets.forEach { (presetName, presetClass) ->
+                                    Text(
+                                        text = "$presetName  ·  $presetClass",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                newActivity = presetClass
+                                                if (newName.isBlank()) newName = presetName
+                                            }
+                                            .padding(vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
-
-                        Text(
-                            "图标",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 12.dp)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            iconPool.forEach { (iconName, icon) ->
-                                val selected = newIconName == iconName
-                                Surface(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clickable { newIconName = iconName },
-                                    shape = CircleShape,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    },
-                                    tonalElevation = if (selected) 2.dp else 0.dp,
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = iconName,
-                                            tint = if (selected) {
-                                                MaterialTheme.colorScheme.onSecondaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
+                        AppearanceSettingsSection("图标") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                iconPool.forEach { (iconName, icon) ->
+                                    val selected = newIconName == iconName
+                                    Surface(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clickable { newIconName = iconName },
+                                        shape = CircleShape,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        },
+                                        tonalElevation = if (selected) 2.dp else 0.dp,
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = iconName,
+                                                tint = if (selected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -711,14 +699,13 @@ object AddMainScreenFab : ClickableFeature() {
             AlertDialogContent(
                 title = { Text("FAB 悬浮按钮") },
                 text = {
-                    DefaultColumn {
+                    AppearanceSettingsSection("主屏幕快捷入口") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("主屏幕快捷入口", fontWeight = FontWeight.SemiBold)
                                 Text(
                                     "长按拖动手柄调整顺序，改动会立即生效",
                                     style = MaterialTheme.typography.bodySmall,

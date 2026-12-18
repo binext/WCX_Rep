@@ -292,10 +292,10 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             backdrop?.record(canvas, capture)
             section.set(capture)
             val corner = minOf(radius, section.width() / 2f, section.height() / 2f)
-            val refracted = backdrop?.draw(canvas, section, corner, glass = true, softBlur = panelExpanded) == true
+            backdrop?.draw(canvas, section, corner, glass = true, softBlur = panelExpanded)
             paint.color = surfaceColor
             canvas.drawRoundRect(section, corner, corner, paint)
-            if (refracted) rim.draw(canvas, section, corner, density)
+            rim.draw(canvas, section, corner, density)
         }
 
         override fun setAlpha(alpha: Int) { paint.alpha = alpha }

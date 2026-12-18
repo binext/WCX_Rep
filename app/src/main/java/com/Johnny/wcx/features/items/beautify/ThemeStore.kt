@@ -28,11 +28,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,8 +55,10 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -733,46 +732,26 @@ object ThemeStore : ClickableFeature(), WeChatMessageViewApi.ICreateViewListener
                 AlertDialogContent(
                     title = { Text("主题商城") },
                     text = {
-                        DefaultColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            Text("六款卡通主题：一键应用全局沉浸壁纸与对应气泡", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(6.dp))
-                            builtinThemes.forEach { theme ->
-                                ThemeRow(
-                                    theme = theme,
-                                    active = currentId == theme.id,
-                                    onApply = {
-                                        applyThemeInternal(theme.id)
-                                        currentId = theme.id
-                                        updateAlphaOnLive(opacity / 100f)
-                                    }
-                                )
-                                Spacer(Modifier.height(4.dp))
+                        AppearanceSettingsColumn {
+                            AppearanceSettingsSection("内置主题") {
+                                builtinThemes.forEach { theme ->
+                                    ThemeRow(
+                                        theme = theme,
+                                        active = currentId == theme.id,
+                                        onApply = {
+                                            applyThemeInternal(theme.id)
+                                            currentId = theme.id
+                                            updateAlphaOnLive(opacity / 100f)
+                                        },
+                                    )
+                                }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "壁纸透明度 ${opacity}%",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(end = 8.dp)
-                                )
-                                Slider(
-                                    value = opacity.toFloat(),
-                                    onValueChange = {
-                                        opacity = it.toInt().coerceIn(5, 100)
-                                        overlayOpacityPct = opacity
-                                        updateAlphaOnLive(opacity / 100f)
-                                    },
-                                    valueRange = 5f..100f,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Row {
+                            AppearanceSettingsSection("壁纸") {
+                                AppearanceSettingsSlider("壁纸透明度", opacity, 5..100, suffix = "%") {
+                                    opacity = it
+                                    overlayOpacityPct = it
+                                    updateAlphaOnLive(it / 100f)
+                                }
                                 TextButton(onClick = {
                                     restoreDefault()
                                     currentId = ""
