@@ -458,7 +458,7 @@ object SplitGroupCall : ClickableFeature(), IContactInfoProvider, IResolveDex {
 
                         onDismiss()
                         startBatch(context, wxId, count, mode)
-                    }) { Text("确定") }
+                    }) { Text("开始") }
                 }
             )
         }

@@ -88,7 +88,7 @@ internal fun PaymentTextEditDialog(
                 enabled = validationError == null,
                 onClick = { mode.onCommit(draft); onClose() },
             ) {
-                Text("确定")
+                Text("保存")
             }
         },
         dismissButton = {

@@ -329,7 +329,7 @@ internal fun HideContacts.showSchedulesDialog(context: Context) {
                     }
                     onDismiss()
                 }) {
-                    Text("确定")
+                    Text("保存")
                 }
             },
             dismissButton = {

@@ -871,7 +871,7 @@ object AddMainScreenFab : ClickableFeature() {
                         }
                     }
                 },
-                confirmButton = { TextButton(onDismiss) { Text("完成") } },
+                confirmButton = { TextButton(onDismiss) { Text("关闭") } },
             )
         }
     }

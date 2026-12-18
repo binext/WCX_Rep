@@ -8,8 +8,8 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.os.SystemClock
 import android.view.View
+import androidx.core.view.doOnPreDraw
 import android.widget.ImageView
 import android.widget.ListView
 import androidx.activity.ComponentActivity
@@ -124,11 +124,6 @@ object BeautifyConversationList : ClickableFeature() {
 
     private data class SelectorState(val original: Drawable?, val transparent: Drawable)
 
-    private class ReturnTrace(val startedAt: Long) {
-        val stages = linkedSetOf<String>()
-    }
-
-    private val returnTraces = WeakHashMap<Activity, ReturnTrace>()
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
@@ -160,61 +155,38 @@ object BeautifyConversationList : ClickableFeature() {
             settle.hookBefore {
                 if (args[0] != true) return@hookBefore
                 val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
-                useLiveLauncher(activity, "settle")
+                launcherForReturn(activity)?.let { clearLauncherSnapshot(activity, it) }
             }
             close.hookBefore {
                 val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
-                useLiveLauncher(activity, "close")
-            }
-        }.onFailure { WeLogger.w(TAG, "会话返回快照兼容入口不可用", it) }
-
-        runCatching {
-            val launcher = HostInfo.application.classLoader.loadClass(LAUNCHER_CLASS)
-            val swipe = launcher.getMethod("onSwipe", Float::class.javaPrimitiveType)
-            swipe.hookAfter {
-                // 只处理手势完成，原生拖动预览和取消时仍可使用截图。
-                if ((args[0] as? Float ?: 0f) < 1f) return@hookAfter
-                val activity = thisObject as? Activity ?: return@hookAfter
-                useLiveLauncher(activity, "swipe")
-            }
-        }.onFailure { WeLogger.w(TAG, "会话返回手势兼容入口不可用", it) }
-    }
-
-    private fun useLiveLauncher(activity: Activity, path: String) {
-        if (selectedPreset == ConversationListPreset.NO_LAYOUT || activity.javaClass.name != LAUNCHER_CLASS) return
-        val decor = activity.window.peekDecorView() ?: return
-        val launcher = decor.findViewById<View>(LAUNCHER_CONTAINER_ID) ?: return
-        val snapshot = decor.findViewById<ImageView>(CHATTING_SNAPSHOT_ID)
-        val snapshotState = when {
-            snapshot?.drawable == null -> "none"
-            snapshot.tag !== launcher -> "other"
-            else -> {
-                if (launcher.visibility != View.VISIBLE) launcher.visibility = View.VISIBLE
-                snapshot.visibility = View.GONE
-                snapshot.setImageDrawable(null)
-                "removed"
-            }
-        }
-        val trace = returnTraces[activity] ?: ReturnTrace(SystemClock.uptimeMillis()).also { started ->
-            returnTraces[activity] = started
-            val initial = describeLauncher(decor, launcher, activity.window.statusBarColor)
-            decor.postDelayed({
-                if (returnTraces.remove(activity) === started && isActive) {
-                    val final = describeLauncher(decor, launcher, activity.window.statusBarColor)
-                    WeLogger.i(TAG, "会话返回 ${started.stages.joinToString()} ${SystemClock.uptimeMillis() - started.startedAt}ms $initial -> $final")
+                val launcher = launcherForReturn(activity) ?: return@hookBefore
+                val hadSnapshot = clearLauncherSnapshot(activity, launcher)
+                val animated = args[0] == true
+                // 8.0.80 普通关闭时，宿主先显示首页，再等聊天离场动画结束。
+                // 用同一入口的直接关闭分支，避免灰色窗口底在这段交接中露出。
+                if (animated) args[0] = false
+                val decor = activity.window.decorView
+                decor.doOnPreDraw {
+                    if (!isActive || !launcher.isShown) return@doOnPreDraw
+                    val windowColor = (decor.background as? ColorDrawable)?.color
+                    WeLogger.d(TAG, "会话返回 direct=$animated snapshot=$hadSnapshot window=${windowColor?.toUInt()?.toString(16)}")
                 }
-            }, 450L)
-        }
-        trace.stages += "$path/$snapshotState"
+            }
+        }.onFailure { WeLogger.w(TAG, "会话返回兼容入口不可用", it) }
     }
 
-    private fun describeLauncher(decor: View, launcher: View, statusColor: Int): String {
-        fun background(view: View): String {
-            val drawable = view.background ?: return "none"
-            return if (drawable is ColorDrawable) drawable.color.toUInt().toString(16)
-            else drawable.javaClass.simpleName
-        }
-        return "window=${background(decor)} live=${background(launcher)}/${launcher.visibility} status=${statusColor.toUInt().toString(16)}"
+    private fun launcherForReturn(activity: Activity): View? {
+        if (selectedPreset == ConversationListPreset.NO_LAYOUT || activity.javaClass.name != LAUNCHER_CLASS) return null
+        return activity.window.peekDecorView()?.findViewById(LAUNCHER_CONTAINER_ID)
+    }
+
+    private fun clearLauncherSnapshot(activity: Activity, launcher: View): Boolean {
+        val snapshot = activity.window.peekDecorView()?.findViewById<ImageView>(CHATTING_SNAPSHOT_ID)
+        if (snapshot?.drawable == null || snapshot.tag !== launcher) return false
+        if (launcher.visibility != View.VISIBLE) launcher.visibility = View.VISIBLE
+        snapshot.visibility = View.GONE
+        snapshot.setImageDrawable(null)
+        return true
     }
 
     override fun onDisable() {
@@ -224,7 +196,6 @@ object BeautifyConversationList : ClickableFeature() {
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
             restoreListSelectors()
-            returnTraces.clear()
             WeConversationListViewApi.removeDividerOwner(this)
         }
         unreadAccessorCache.clear()

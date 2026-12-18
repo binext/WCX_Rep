@@ -165,7 +165,7 @@ object FingerprintPay : ClickableFeature() {
                             encryptedData = "${encData.ciphertext}${SPLIT_CHAR}${encData.iv}"
                             showToast("支付密码加密并保存成功!")
                         }
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 })
         }
 

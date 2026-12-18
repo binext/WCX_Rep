@@ -2292,7 +2292,7 @@ object ApiServer : ClickableFeature() {
                         ApiServer.serverPort = serverPort
                         ApiServer.authToken = authToken
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 })
         }
     }

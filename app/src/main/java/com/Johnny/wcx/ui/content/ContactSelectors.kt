@@ -582,6 +582,9 @@ fun BaseContactSelector(
                         DropdownMenu(
                             expanded = actionsExpanded,
                             onDismissRequest = { actionsExpanded = false },
+                            shape = RoundedCornerShape(14.dp),
+                            containerColor = WxPalette.cardBackground(),
+                            tonalElevation = 0.dp,
                         ) {
                             SortMode.entries.forEach { mode ->
                                 val isCurrent = sortMode == mode
@@ -807,7 +810,8 @@ fun BaseContactSelector(
                                 stickyHeader(key = "header_$letter") {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surface
+                                        color = WxPalette.textPrimary().copy(alpha = 0.045f)
+                                            .compositeOver(WxPalette.cardBackground()),
                                     ) {
                                         Text(
                                             text = when (letter) {
@@ -910,10 +914,10 @@ fun BaseContactSelector(
                                 Text(
                                     text = if (letter == SELECTED_SECTION_KEY) "✓" else letter,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isAvailable) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+                                    color = when {
+                                        !isAvailable -> WxPalette.textPrimary().copy(alpha = 0.34f)
+                                        letter == SELECTED_SECTION_KEY -> MaterialTheme.colorScheme.primary
+                                        else -> WxPalette.textPrimary()
                                     },
                                     modifier = Modifier
                                         .clickable {

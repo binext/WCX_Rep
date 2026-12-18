@@ -5,7 +5,6 @@ import android.app.Activity
 import android.graphics.drawable.Drawable
 import android.view.View
 import java.lang.ref.WeakReference
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +26,7 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.PopupActionRow
+import com.Johnny.wcx.ui.content.popupActionPanel
 import com.Johnny.wcx.ui.utils.ExtensionIcon
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
@@ -386,7 +386,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("WCX") },
                 text = {
-                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.popupActionPanel()) {
                         items(items) { item ->
                             PopupActionRow(item.text, item.imageVector, item.destructive) {
                                 onDismiss()
@@ -453,7 +453,7 @@ object WeChatMessageContextMenuApi : ApiFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("${"WCX"} (${msgInfos.size} 条消息)") },
                 text = {
-                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.popupActionPanel()) {
                         if (adaptedRows.isNotEmpty()) {
                             item { MultiSelectSectionHeader("已适配多选消息") }
                             items(adaptedRows) { row ->

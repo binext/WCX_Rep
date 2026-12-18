@@ -254,7 +254,7 @@ object AutoAcceptTransfers : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
                         transferDelayRandomRange = randomRangeInput.ifBlank { "300" }
                         transferAutoReply = autoReplyInput
                         onDismiss()
-                    }) { Text("确定") }
+                    }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )

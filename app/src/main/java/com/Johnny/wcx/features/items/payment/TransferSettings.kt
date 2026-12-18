@@ -237,7 +237,7 @@ internal object TransferSettings {
                             showToast("全局设置已保存")
                             onDismiss()
                         }
-                    ) { Text("确定") }
+                    ) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )
@@ -453,7 +453,7 @@ internal object TransferSettings {
                             showToast("设置已保存")
                             onDismiss()
                         }
-                    ) { Text("确定") }
+                    ) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } }
             )

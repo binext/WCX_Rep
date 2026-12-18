@@ -599,7 +599,7 @@ object FeatureFlagManager : ClickableFeature(), IResolveDex {
                     }
                     saveOverrides(overrides)
                     onDismiss()
-                }) { Text("确定") }
+                }) { Text("保存") }
             }
         )
     }

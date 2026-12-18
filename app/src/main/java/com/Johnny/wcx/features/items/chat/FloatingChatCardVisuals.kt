@@ -397,14 +397,22 @@ internal class FloatingChatShadow(
     private var x = 0
     private var y = 0
 
-    fun update(shapes: List<Piece>, elevationDp: Int, softened: Boolean = false) {
+    fun update(shapes: List<Piece>, elevationDp: Int, softened: Boolean = false, lightGlass: Boolean = false) {
         if (elevationDp <= 0 || shapes.isEmpty() || !host.isAttachedToWindow) {
             clear()
             return
         }
         val pixels = elevationDp * host.resources.displayMetrics.density
-        val newSpread = pixels * if (softened) 0.45f else 0.60f
-        val newStrength = (elevationDp / 10f).coerceAtMost(1.6f) * if (softened) 0.62f else 1f
+        val newSpread = pixels * when {
+            lightGlass -> 0.68f
+            softened -> 0.45f
+            else -> 0.60f
+        }
+        val newStrength = (elevationDp / 10f).coerceAtMost(1.6f) * when {
+            lightGlass -> 0.30f
+            softened -> 0.62f
+            else -> 1f
+        }
         if (pieces != shapes || spread != newSpread || strength != newStrength) {
             pieces = shapes.toList()
             spread = newSpread
@@ -564,11 +572,10 @@ internal class FloatingChatGlassRim {
                     // 白底上的内沿保留很浅的中性过渡，避免亮线融进背景。
                     float shoulder = smoothstep(0.30, 0.67, inside) * (1.0 - smoothstep(0.67, 1.36, inside));
                     float neutral = shoulder * (0.09 + 0.035 * max(upper, lower));
-                    // 浅色模式下让灰阶在亮线内侧更宽地淡出，玻璃中央仍保留底图。
-                    float innerShade = smoothstep(0.45, 1.00, inside) * (1.0 - smoothstep(1.0, 4.4, inside));
-                    neutral += lightTheme * innerShade * (0.135 + 0.055 * lower);
-                    neutral *= 1.0 - white;
-                    return half4(half3(white + (0.38 + 0.12 * lightTheme) * neutral), white + neutral);
+                    // 浅色用一道渐隐亮边。取消灰色内沿，让玻璃深度来自底图和外部软阴影。
+                    white = mix(white, falloff * (0.015 + 0.64 * upper + 0.34 * lower), lightTheme);
+                    neutral *= (1.0 - lightTheme) * (1.0 - white);
+                    return half4(half3(white + 0.38 * neutral), white + neutral);
                 }
             """.trimIndent())
         }

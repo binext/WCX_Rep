@@ -360,7 +360,7 @@ object RedPacketAdvanced {
                         }
                     },
                     confirmButton = {
-                        Button(onClick = onDismiss) { Text("完成") }
+                        Button(onClick = onDismiss) { Text("关闭") }
                     },
                     dismissButton = {
                         TextButton(onClick = { selecting = true }) { Text("从联系人选择") }

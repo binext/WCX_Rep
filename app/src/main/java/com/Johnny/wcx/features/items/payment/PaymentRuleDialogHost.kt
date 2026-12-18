@@ -276,7 +276,7 @@ internal class PaymentRuleDialogHost<S, O, K>(
                             showToast("设置已保存")
                             onDismiss()
                         },
-                    ) { Text("确定") }
+                    ) { Text("保存") }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } },
             )

@@ -360,7 +360,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             val radius = minOf(cornerRadiusDp * density, footer.width / 2f, visibleBottom / 2f)
             shadow.update(listOf(FloatingChatShadow.Piece(
                 RectF(0f, 0f, footer.width.toFloat(), visibleBottom.toFloat()), radius,
-            )), elevationDp, softened = useGlass)
+            )), elevationDp, softened = useGlass, lightGlass = useGlass && !footer.context.isDarkMode)
             val panelTop = appPanel?.takeIf { it.isShown && it.height > 0 }
                 ?.let { findPanelTop(footer, it) }
                 ?: findEmojiPanelTop(footer, footer, 0f, visibleBottom, allowGeometry = appPanel?.isShown != true)

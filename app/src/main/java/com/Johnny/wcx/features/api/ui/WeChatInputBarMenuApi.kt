@@ -3,8 +3,7 @@ package com.Johnny.wcx.features.api.ui
 import android.content.Context
 import android.view.View
 import android.widget.Button as AndroidButton
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -23,6 +22,7 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.PopupActionRow
+import com.Johnny.wcx.ui.content.popupActionPanel
 import com.Johnny.wcx.ui.utils.findViewByChildIndexes
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -110,10 +110,10 @@ object WeChatInputBarMenuApi : ApiFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("聊天功能") },
                 text = {
-                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(Modifier.popupActionPanel()) {
                         if (applicableItems.isEmpty()) {
                             item(key = "no_actions_placeholder") {
-                                Text("没有可用的聊天输入栏功能。")
+                                Text("没有可用的聊天输入栏功能。", Modifier.padding(14.dp))
                             }
                         } else {
                             items(applicableItems, key = { it.id }) { item ->

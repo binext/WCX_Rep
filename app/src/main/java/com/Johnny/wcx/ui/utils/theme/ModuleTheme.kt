@@ -6,6 +6,7 @@ import androidx.compose.material3.LocalContentColor as Material3LocalContentColo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import com.Johnny.wcx.ui.style.LocalWxDarkMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -50,11 +51,29 @@ fun ModuleTheme(
     }
 
     // ---- Material 3 ----
-    val materialScheme = if (!ThemeSettings.customColor) {
+    val accentScheme = if (!ThemeSettings.customColor) {
         if (darkTheme) darkScheme else lightScheme
     } else {
         SeedResolver.materialScheme(SeedResolver.customSeed(context, darkTheme), darkTheme)
     }
+
+    // 功能页用中性底色。跟随主题色的选中、按钮和提示色继续沿用现有配色。
+    val surface = if (darkTheme) Color(0xFF1A1D24) else Color.White
+    val ink = if (darkTheme) Color(0xFFF2F2F7) else Color(0xFF1C1C1E)
+    val materialScheme = accentScheme.copy(
+        surface = surface,
+        onSurface = ink,
+        onSurfaceVariant = lerp(ink, surface, 0.27f),
+        surfaceBright = lerp(surface, ink, 0.04f),
+        surfaceDim = lerp(surface, ink, if (darkTheme) 0f else 0.09f),
+        surfaceContainerLowest = surface,
+        surfaceContainerLow = lerp(surface, ink, 0.025f),
+        surfaceContainer = lerp(surface, ink, 0.045f),
+        surfaceContainerHigh = lerp(surface, ink, 0.065f),
+        surfaceContainerHighest = lerp(surface, ink, 0.09f),
+        surfaceVariant = lerp(surface, ink, 0.09f),
+        outlineVariant = lerp(surface, ink, 0.16f),
+    )
 
     MaterialExpressiveTheme(
         colorScheme = materialScheme,

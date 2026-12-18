@@ -68,7 +68,7 @@ object ModifyTextMessageDisplay : SwitchFeature(),
                                     .invoke(input)
                                 onDismiss()
                             }) {
-                                Text("确定")
+                                Text("应用")
                             }
                         },
                         dismissButton = {

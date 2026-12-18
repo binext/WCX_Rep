@@ -577,7 +577,10 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             try {
                 drawCard(canvas)
             } finally {
-                shadow.update(shadowPieces, elevationDp, softened = liquidGlass)
+                shadow.update(
+                    shadowPieces, elevationDp, softened = liquidGlass,
+                    lightGlass = liquidGlass && !host.context.isDarkMode,
+                )
             }
         }
 
