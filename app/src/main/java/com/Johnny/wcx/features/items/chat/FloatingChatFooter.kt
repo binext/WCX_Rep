@@ -330,6 +330,8 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         private val sendSurfaces = java.util.WeakHashMap<Button, SendSurface>()
         private val quoteSurfaces = java.util.WeakHashMap<ViewGroup, Pair<Boolean, Drawable>>()
         private val inputSurfaces = java.util.WeakHashMap<TextView, InputSurface>()
+        private class InputHint(val native: ColorStateList, val applied: ColorStateList)
+        private val inputHints = java.util.WeakHashMap<EditText, InputHint>()
         private val pressFeedback = java.util.WeakHashMap<View, RippleDrawable>()
         private val panelBackgroundImages = java.util.WeakHashMap<ImageView, Drawable>()
         var isTranslucent = false
@@ -354,7 +356,8 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             }
             val dark = footer.context.isDarkMode
             val density = footer.resources.displayMetrics.density
-            val opacity = (100 - transparency) * 255 / 100
+            val baseOpacity = (100 - transparency) * 255 / 100
+            val opacity = if (useGlass) floatingChatGlassOpacity(baseOpacity, dark) else baseOpacity
             val color = (opacity shl 24) or (if (dark) 0x242424 else 0xFFFFFF)
             val visibleBottom = (outlineBottom ?: footer.height).coerceIn(0, footer.height)
             val radius = minOf(cornerRadiusDp * density, footer.width / 2f, visibleBottom / 2f)
@@ -458,7 +461,10 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                     val eligible = view is ViewGroup || control || !view.isClickable
                     if (eligible) {
                         val background = when {
-                            view is EditText -> inputSurface(view, dark, voiceButton = false)
+                            view is EditText -> {
+                                if (glassEnabled) applyInputHint(view, dark) else restoreInputHint(view)
+                                inputSurface(view, dark, voiceButton = false)
+                            }
                             view is TextView && isVoiceRecordButton(view) -> inputSurface(view, dark, voiceButton = true)
                             control && view.isClickable -> {
                                 pressFeedback.getOrPut(view) {
@@ -569,6 +575,22 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             }
         }
 
+        private fun applyInputHint(view: EditText, dark: Boolean) {
+            val previous = inputHints[view]
+            val color = if (dark) 0xFFD6D6D6.toInt() else 0xFF414141.toInt()
+            val current = view.hintTextColors ?: return
+            if (previous?.applied === current && current.defaultColor == color) return
+            val applied = ColorStateList.valueOf(color)
+            val native = if (previous != null && previous.applied === current) previous.native else current
+            inputHints[view] = InputHint(native, applied)
+            view.setHintTextColor(applied)
+        }
+
+        private fun restoreInputHint(view: EditText) {
+            val state = inputHints.remove(view) ?: return
+            if (view.hintTextColors === state.applied) view.setHintTextColor(state.native)
+        }
+
         private fun inputSurface(view: TextView, dark: Boolean, voiceButton: Boolean): Drawable {
             inputSurfaces[view]?.takeIf { it.dark == dark && it.voiceButton == voiceButton && it.glass == glassEnabled }
                 ?.let { return it.background }
@@ -578,15 +600,14 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 softened -> 0x0D000000
                 else -> 0x08000000
             }
+            val idleStroke = if (dark) 0x31FFFFFF else if (softened) 0x20000000 else 0x17000000
+            val activeStroke = if (dark) 0x50FFFFFF else 0x38000000
             val background = StateListDrawable().apply {
                 addState(
                     intArrayOf(if (voiceButton) android.R.attr.state_pressed else android.R.attr.state_focused),
-                    fieldShape(view, if (dark) 0x1FFFFFFF else 0x0D000000, if (softened) Color.TRANSPARENT else if (dark) 0x3DFFFFFF else 0x29000000),
+                    fieldShape(view, if (dark) 0x26FFFFFF else 0x11000000, activeStroke),
                 )
-                addState(
-                    intArrayOf(),
-                    fieldShape(view, idleFill, if (softened) Color.TRANSPARENT else if (dark) 0x24FFFFFF else 0x17000000),
-                )
+                addState(intArrayOf(), fieldShape(view, idleFill, idleStroke))
             }
             inputSurfaces[view] = InputSurface(dark, voiceButton, glassEnabled, background)
             return background
@@ -644,6 +665,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             panelBackgroundImages.clear()
             pressFeedback.clear()
             inputSurfaces.clear()
+            inputHints.keys.toList().forEach(::restoreInputHint)
             quoteSurfaces.clear()
             sendSurfaces.keys.toList().forEach(::restoreSendSurface)
             updateOutlineStyle(footer, translucent = false, rectangular = false)

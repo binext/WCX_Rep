@@ -20,6 +20,9 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
@@ -150,6 +153,8 @@ object AutoCacheFiles : ClickableFeature(),
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var useWhitelistState by remember { mutableStateOf(useWhitelist) }
+            var whitelistCount by remember { mutableStateOf(whitelist.size) }
+            var blacklistCount by remember { mutableStateOf(blacklist.size) }
             var wifiOnlyState by remember { mutableStateOf(wifiOnly) }
 
             AlertDialogContent(
@@ -161,37 +166,40 @@ object AutoCacheFiles : ClickableFeature(),
                             trailingContent = { Switch(checked = wifiOnlyState, onCheckedChange = null) },
                             headlineContent = { Text("仅在 WiFi 下缓存") },
                         )
-                        ListItem(
-                            modifier = Modifier.clickable { useWhitelistState = !useWhitelistState },
-                            trailingContent = { Switch(checked = useWhitelistState, onCheckedChange = null) },
-                            supportingContent = { Text(if (useWhitelistState) "仅对选中联系人缓存文件" else "对选中联系人跳过缓存文件") },
-                            headlineContent = { Text(if (useWhitelistState) "黑名单 [> 白名单 <]" else "[> 黑名单 <] 白名单") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                val contacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
-                                val currentList = if (useWhitelistState) whitelist else blacklist
+                        AppearanceSettingsSection("缓存范围") {
+                            AppearanceSettingsSegments(
+                                options = listOf("黑名单", "白名单"),
+                                selectedIndex = if (useWhitelistState) 1 else 0,
+                            ) { useWhitelistState = it == 1 }
+                            AppearanceSettingsEntry(
+                                title = if (useWhitelistState) "配置白名单" else "配置黑名单",
+                                description = "已选 ${if (useWhitelistState) whitelistCount else blacklistCount} 个联系人 · 点击编辑",
+                                onClick = {
+                                    val contacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+                                    val currentList = if (useWhitelistState) whitelist else blacklist
 
-                                showComposeDialog(context) {
-                                    ContactsSelector(
-                                        title = if (useWhitelistState) "选择白名单" else "选择黑名单",
-                                        contacts = contacts,
-                                        initialSelectedWxIds = currentList,
-                                        onDismiss = onDismiss
-                                    ) { selectedIds ->
-                                        if (useWhitelistState) {
-                                            whitelist = selectedIds
-                                        } else {
-                                            blacklist = selectedIds
+                                    showComposeDialog(context) {
+                                        ContactsSelector(
+                                            title = if (useWhitelistState) "选择白名单" else "选择黑名单",
+                                            contacts = contacts,
+                                            initialSelectedWxIds = currentList,
+                                            confirmLabel = "保存",
+                                            onDismiss = onDismiss
+                                        ) { selectedIds ->
+                                            if (useWhitelistState) {
+                                                whitelist = selectedIds
+                                                whitelistCount = selectedIds.size
+                                            } else {
+                                                blacklist = selectedIds
+                                                blacklistCount = selectedIds.size
+                                            }
+                                            showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
+                                            onDismiss()
                                         }
-                                        showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
-                                        onDismiss()
                                     }
-                                }
-                            },
-                            supportingContent = { Text("点击选择联系人") },
-                            headlineContent = { Text(if (useWhitelistState) "配置白名单" else "配置黑名单") },
-                        )
+                                },
+                            )
+                        }
                     }
                 },
                 confirmButton = {

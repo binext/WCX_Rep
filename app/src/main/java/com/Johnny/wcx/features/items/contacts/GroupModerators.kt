@@ -1,8 +1,6 @@
 package com.Johnny.wcx.features.items.contacts
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,16 +8,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
-import com.Johnny.wcx.ui.content.DefaultColumn
+import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
@@ -94,89 +94,102 @@ object GroupModerators : ClickableFeature() {
             val scope = rememberCoroutineScope()
 
             LaunchedEffect(Unit) {
-                withContext(Dispatchers.IO) {
-                    groups = runCatching { WeDatabaseApi.getGroups() }.getOrDefault(emptyList())
-                    perGroupMap = groups.associate { it.wxId to moderatorsOf(it.wxId) }
-                    friends = runCatching { WeDatabaseApi.getFriends() }.getOrDefault(emptyList())
+                val (loadedGroups, loadedFriends, configured) = withContext(Dispatchers.IO) {
+                    val allGroups = runCatching { WeDatabaseApi.getGroups() }.getOrDefault(emptyList())
+                    val allFriends = runCatching { WeDatabaseApi.getFriends() }.getOrDefault(emptyList())
+                    Triple(allGroups, allFriends, allGroups.associate { it.wxId to moderatorsOf(it.wxId) })
+                }
+                groups = loadedGroups
+                friends = loadedFriends
+                perGroupMap = configured
+            }
+
+            fun openGroupPicker(candidates: List<IWeContact>) {
+                if (candidates.isEmpty()) {
+                    showToast(context, "暂无可选群聊")
+                    return
+                }
+                showComposeDialog(context) {
+                    SingleContactSelector(
+                        title = "选择群聊",
+                        contacts = candidates,
+                        initialSelectedWxId = null,
+                        onDismiss = onDismiss,
+                        onConfirm = { groupId ->
+                            val group = candidates.firstOrNull { it.wxId == groupId } ?: return@SingleContactSelector
+                            onDismiss()
+                            scope.launch {
+                                val members = withContext(Dispatchers.IO) {
+                                    runCatching { WeDatabaseApi.getGroupMembers(groupId) }.getOrDefault(emptyList())
+                                }
+                                if (members.isEmpty()) {
+                                    showToast(context, "该群成员读取失败，请重试")
+                                    return@launch
+                                }
+                                showComposeDialog(context) {
+                                    ContactsSelector(
+                                        title = "${group.nickname.ifBlank { groupId }} 的协管",
+                                        contacts = members,
+                                        initialSelectedWxIds = perGroupMap[groupId].orEmpty(),
+                                        confirmLabel = "保存",
+                                        onDismiss = onDismiss,
+                                        onConfirm = { selected ->
+                                            saveModerators(groupId, selected)
+                                            perGroupMap = perGroupMap + (groupId to selected)
+                                            onDismiss()
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
                 }
             }
 
             AlertDialogContent(
                 title = { Text("群协管") },
                 text = {
-                    DefaultColumn(scrollable = true) {
-                        Text("协管可以在群里发 #踢 / #警告 / #拉黑 指令（需自己也是群主或管理员才有实际权限）。")
-
-                        ListItem(
-                            modifier = Modifier.clickable {
+                    AppearanceSettingsColumn {
+                        Text("协管可以发 #踢 / #警告 / #拉黑 指令。本人需有相应群管理权限。")
+                        AppearanceSettingsSection("协管名单") {
+                            AppearanceSettingsEntry(
+                                title = "统一名单",
+                                description = "${unifyState.size} 人 · 对所有群生效",
+                            ) {
                                 if (friends.isEmpty()) {
-                                    showToast(context, "好友列表未加载完成")
+                                    showToast(context, "暂无可选好友")
                                 } else {
                                     showComposeDialog(context) {
                                         ContactsSelector(
                                             title = "统一名单（所有群生效）",
                                             contacts = friends,
                                             initialSelectedWxIds = unifyState,
+                                            confirmLabel = "保存",
                                             onDismiss = onDismiss,
-                                            onConfirm = { sel ->
-                                                unifyState = sel
-                                                runCatching { WePrefs.putStringSet(KEY_UNIFY, sel) }
+                                            onConfirm = { selected ->
+                                                unifyState = selected
+                                                WePrefs.putStringSet(KEY_UNIFY, selected)
                                                 onDismiss()
-                                            }
+                                            },
                                         )
                                     }
                                 }
-                            },
-                            headlineContent = { Text("统一名单") },
-                            supportingContent = {
-                                Text(
-                                    if (unifyState.isEmpty()) "未设置（对所有群生效）"
-                                    else "${unifyState.size} 人，对所有群生效"
-                                )
                             }
-                        )
-
-                        Text("按群设置")
-                        groups.take(80).forEach { g ->
-                            val current = perGroupMap[g.wxId].orEmpty()
-                            ListItem(
-                                modifier = Modifier.clickable {
-                                    val gid = g.wxId
-                                    scope.launch {
-                                        val mem = withContext(Dispatchers.IO) {
-                                            runCatching { WeDatabaseApi.getGroupMembers(gid) }
-                                                .getOrDefault(emptyList())
-                                        }
-                                        if (mem.isEmpty()) {
-                                            showToast(context, "该群成员读取失败，请重试")
-                                            return@launch
-                                        }
-                                        showComposeDialog(context) {
-                                            ContactsSelector(
-                                            title = "${g.nickname.ifBlank { gid }} 的协管",
-                                            contacts = mem,
-                                            initialSelectedWxIds = current,
-                                            onDismiss = onDismiss,
-                                            onConfirm = { sel ->
-                                                saveModerators(gid, sel)
-                                                perGroupMap = perGroupMap + (gid to sel)
-                                                onDismiss()
-                                            }
-                                        )
-                                        }
-                                    }
-                                },
-                                headlineContent = { Text(g.nickname.ifBlank { g.wxId }) },
-                                supportingContent = {
-                                    Text(if (current.isEmpty()) "未设置" else "${current.size} 名协管")
-                                }
-                            )
+                            AppearanceSettingsEntry(
+                                title = "按群设置",
+                                description = "${groups.size} 个群聊 · 按群名或群 ID 搜索",
+                            ) { openGroupPicker(groups) }
+                            val configuredGroups = groups.filter { !perGroupMap[it.wxId].isNullOrEmpty() }
+                            if (configuredGroups.isNotEmpty()) {
+                                AppearanceSettingsEntry(
+                                    title = "查看已配置的群",
+                                    description = "${configuredGroups.size} 个群聊",
+                                ) { openGroupPicker(configuredGroups) }
+                            }
                         }
                     }
                 },
-                confirmButton = {
-                    Button({ onDismiss() }) { Text("完成") }
-                },
+                confirmButton = { Button(onDismiss) { Text("关闭") } },
                 dismissButton = {
                     TextButton({
                         runCatching {

@@ -5,10 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Parcelable
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
 import dev.ujhhgtg.reflekt.reflekt
 import dev.ujhhgtg.reflekt.utils.toClass
 import com.Johnny.wcx.dexkit.abc.IResolveDex
@@ -17,7 +14,8 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
-import com.Johnny.wcx.ui.content.DefaultColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.OsmLocationPicker
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -93,23 +91,15 @@ object FakeLocation : ClickableFeature(), IResolveDex {
             AlertDialogContent(
                 title = { Text("选择虚拟定位") },
                 text = {
-                    DefaultColumn {
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                onDismiss()
-                                launchWechatLocationPicker()
-                            },
-                            supportingContent = { Text("调用微信内置地图选择位置") },
-                            headlineContent = { Text("微信原生地图选点") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                onDismiss()
-                                showOsmLocationPicker(context)
-                            },
-                            supportingContent = { Text("使用 OpenStreetMap 选择位置") },
-                            headlineContent = { Text("OSM 地图选点") },
-                        )
+                    AppearanceSettingsSection("选点方式") {
+                        AppearanceSettingsEntry("微信原生地图选点", "使用微信内置地图") {
+                            onDismiss()
+                            launchWechatLocationPicker()
+                        }
+                        AppearanceSettingsEntry("OSM 地图选点", "使用 OpenStreetMap 选择位置") {
+                            onDismiss()
+                            showOsmLocationPicker(context)
+                        }
                     }
                 },
                 dismissButton = {

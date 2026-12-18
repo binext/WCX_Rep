@@ -13,6 +13,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.Johnny.wcx.ui.style.WxPalette
 
 @Composable
 fun Button(
@@ -47,7 +49,10 @@ fun TextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shapes: ButtonShapes = ButtonDefaults.shapes(),
-    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    colors: ButtonColors = if (LocalDialogFooter.current) ButtonDefaults.textButtonColors(
+        containerColor = WxPalette.textPrimary().copy(alpha = 0.045f),
+        contentColor = WxPalette.textPrimary(),
+    ) else ButtonDefaults.textButtonColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
@@ -61,7 +66,9 @@ fun TextButton(
         shapes = shapes,
         colors = colors,
         elevation = elevation,
-        border = border,
+        border = border ?: if (LocalDialogFooter.current) {
+            BorderStroke(1.dp, WxPalette.textPrimary().copy(alpha = if (enabled) 0.14f else 0.06f))
+        } else null,
         contentPadding = contentPadding,
         interactionSource = interactionSource,
         content = content

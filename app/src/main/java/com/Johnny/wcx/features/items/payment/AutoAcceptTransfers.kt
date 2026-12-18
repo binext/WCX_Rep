@@ -31,6 +31,9 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
@@ -177,6 +180,8 @@ object AutoAcceptTransfers : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
             var notification by remember { mutableStateOf(transferNotif) }
             var delayInput by remember { mutableStateOf(transferDelayCustom) }
             var useWhitelist by remember { mutableStateOf(transferUseWhitelist) }
+            var whitelistCount by remember { mutableStateOf(transferWhitelist.size) }
+            var blacklistCount by remember { mutableStateOf(transferBlacklist.size) }
             var randomRangeInput by remember { mutableStateOf(transferDelayRandomRange) }
             var autoReplyInput by remember { mutableStateOf(transferAutoReply) }
 
@@ -184,37 +189,40 @@ object AutoAcceptTransfers : ClickableFeature(), WeDatabaseListenerApi.IInsertLi
                 title = { Text("自动接收转账") },
                 text = {
                     DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        ListItem(
-                            modifier = Modifier.clickable { useWhitelist = !useWhitelist },
-                            trailingContent = { Switch(checked = useWhitelist, onCheckedChange = { useWhitelist = it }) },
-                            supportingContent = { Text(if (useWhitelist) "仅对选中联系人接收转账" else "对选中联系人跳过接收转账") },
-                            headlineContent = { Text(if (useWhitelist) "黑名单 [> 白名单 <]" else "[> 黑名单 <] 白名单") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
-                                val currentList = if (useWhitelist) transferWhitelist else transferBlacklist
+                        AppearanceSettingsSection("接收范围") {
+                            AppearanceSettingsSegments(
+                                options = listOf("黑名单", "白名单"),
+                                selectedIndex = if (useWhitelist) 1 else 0,
+                            ) { useWhitelist = it == 1 }
+                            AppearanceSettingsEntry(
+                                title = if (useWhitelist) "配置白名单" else "配置黑名单",
+                                description = "已选 ${if (useWhitelist) whitelistCount else blacklistCount} 个联系人 · 点击编辑",
+                                onClick = {
+                                    val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+                                    val currentList = if (useWhitelist) transferWhitelist else transferBlacklist
 
-                                showComposeDialog(context) {
-                                    ContactsSelector(
-                                        title = if (useWhitelist) "选择白名单" else "选择黑名单",
-                                        contacts = regularContacts,
-                                        initialSelectedWxIds = currentList,
-                                        onDismiss = onDismiss
-                                    ) { selected ->
-                                        if (useWhitelist) {
-                                            transferWhitelist = selected
-                                        } else {
-                                            transferBlacklist = selected
+                                    showComposeDialog(context) {
+                                        ContactsSelector(
+                                            title = if (useWhitelist) "选择白名单" else "选择黑名单",
+                                            contacts = regularContacts,
+                                            initialSelectedWxIds = currentList,
+                                            confirmLabel = "保存",
+                                            onDismiss = onDismiss
+                                        ) { selected ->
+                                            if (useWhitelist) {
+                                                transferWhitelist = selected
+                                                whitelistCount = selected.size
+                                            } else {
+                                                transferBlacklist = selected
+                                                blacklistCount = selected.size
+                                            }
+                                            showToast("已保存 ${selected.size} 个联系人")
+                                            onDismiss()
                                         }
-                                        showToast("已保存 ${selected.size} 个联系人")
-                                        onDismiss()
                                     }
-                                }
-                            },
-                            supportingContent = { Text("点击选择联系人") },
-                            headlineContent = { Text(if (useWhitelist) "配置白名单" else "配置黑名单") },
-                        )
+                                },
+                            )
+                        }
                         ListItem(
                             modifier = Modifier.clickable { notification = !notification },
                             leadingContent = null,

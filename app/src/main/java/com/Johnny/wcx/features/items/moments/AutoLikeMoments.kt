@@ -35,6 +35,9 @@ import com.Johnny.wcx.features.api.ui.WeMomentsApi
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
@@ -115,44 +118,48 @@ object AutoLikeMoments : AutoMomentsBase(),
             var action by remember { mutableIntStateOf(currentAction) }
             var delayInput by remember { mutableStateOf(actionDelayMs.toString()) }
             var useWhitelist by remember { mutableStateOf(momentsUseWhitelist) }
+            var whitelistCount by remember { mutableStateOf(momentsWhitelist.size) }
+            var blacklistCount by remember { mutableStateOf(momentsBlacklist.size) }
             var optimistic by remember { mutableStateOf(optimisticEnabled) }
 
             AlertDialogContent(
                 title = { Text("自动点赞") },
                 text = {
                     DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        ListItem(
-                            modifier = Modifier.clickable { useWhitelist = !useWhitelist },
-                            trailingContent = { Switch(checked = useWhitelist, onCheckedChange = null) },
-                            supportingContent = { Text(if (useWhitelist) "仅对选中联系人点赞" else "对选中联系人跳过点赞") },
-                            headlineContent = { Text(if (useWhitelist) "黑名单 [> 白名单 <]" else "[> 黑名单 <] 白名单") },
-                        )
+                        AppearanceSettingsSection("点赞范围") {
+                            AppearanceSettingsSegments(
+                                options = listOf("黑名单", "白名单"),
+                                selectedIndex = if (useWhitelist) 1 else 0,
+                            ) { useWhitelist = it == 1 }
+                            AppearanceSettingsEntry(
+                                title = if (useWhitelist) "配置白名单" else "配置黑名单",
+                                description = "已选 ${if (useWhitelist) whitelistCount else blacklistCount} 个联系人 · 点击编辑",
+                                onClick = {
+                                    val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+                                    val currentList = if (useWhitelist) momentsWhitelist else momentsBlacklist
 
-                        ListItem(
-                            modifier = Modifier.clickable {
-                                val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
-                                val currentList = if (useWhitelist) momentsWhitelist else momentsBlacklist
-
-                                showComposeDialog(context) {
-                                    ContactsSelector(
-                                        title = if (useWhitelist) "选择白名单" else "选择黑名单",
-                                        contacts = regularContacts,
-                                        initialSelectedWxIds = currentList,
-                                        onDismiss = onDismiss
-                                    ) { selectedIds ->
-                                        if (useWhitelist) {
-                                            momentsWhitelist = selectedIds
-                                        } else {
-                                            momentsBlacklist = selectedIds
+                                    showComposeDialog(context) {
+                                        ContactsSelector(
+                                            title = if (useWhitelist) "选择白名单" else "选择黑名单",
+                                            contacts = regularContacts,
+                                            initialSelectedWxIds = currentList,
+                                            confirmLabel = "保存",
+                                            onDismiss = onDismiss
+                                        ) { selectedIds ->
+                                            if (useWhitelist) {
+                                                momentsWhitelist = selectedIds
+                                                whitelistCount = selectedIds.size
+                                            } else {
+                                                momentsBlacklist = selectedIds
+                                                blacklistCount = selectedIds.size
+                                            }
+                                            showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
+                                            onDismiss()
                                         }
-                                        showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
-                                        onDismiss()
                                     }
-                                }
-                            },
-                            supportingContent = { Text("点击选择联系人") },
-                            headlineContent = { Text(if (useWhitelist) "配置白名单" else "配置黑名单") },
-                        )
+                                },
+                            )
+                        }
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 

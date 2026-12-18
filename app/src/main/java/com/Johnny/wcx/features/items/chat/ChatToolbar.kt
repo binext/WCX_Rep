@@ -36,8 +36,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -70,7 +68,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Account_box
 import com.composables.icons.materialsymbols.outlined.Add
-import com.composables.icons.materialsymbols.outlined.Arrow_drop_down
 import com.composables.icons.materialsymbols.outlined.Attach_file
 import com.composables.icons.materialsymbols.outlined.Attach_money
 import com.composables.icons.materialsymbols.outlined.Camera
@@ -102,6 +99,8 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.Button
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.InjectedUiTheme
@@ -844,123 +843,91 @@ object ChatToolbar : ClickableFeature(), IResolveDex {
             var currentDisplayMode by remember {
                 mutableStateOf(ToolbarDisplayMode.fromPreference(displayModeValue))
             }
-            var displayModeMenuExpanded by remember { mutableStateOf(false) }
-
             AlertDialogContent(
                 modifier = Modifier.fillMaxWidth(),
                 title = { Text("聊天工具栏") },
                 text = {
                     DefaultColumn {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            ListItem(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { displayModeMenuExpanded = true },
-                                headlineContent = { Text("显示样式") },
-                                supportingContent = { Text(currentDisplayMode.label) },
-                                trailingContent = {
-                                    Icon(
-                                        MaterialSymbols.Outlined.Arrow_drop_down,
-                                        contentDescription = "选择显示样式",
-                                    )
-                                },
-                            )
-                            DropdownMenu(
-                                expanded = displayModeMenuExpanded,
-                                onDismissRequest = { displayModeMenuExpanded = false },
-                            ) {
-                                ToolbarDisplayMode.entries.forEach { mode ->
-                                    DropdownMenuItem(
-                                        text = { Text(mode.label) },
-                                        trailingIcon = if (mode == currentDisplayMode) ({
-                                            Icon(
-                                                MaterialSymbols.Outlined.Check,
-                                                contentDescription = null,
-                                            )
-                                        }) else null,
-                                        onClick = {
-                                            currentDisplayMode = mode
-                                            displayModeMenuExpanded = false
-                                        },
-                                    )
-                                }
-                            }
+                        AppearanceSettingsSection("显示样式") {
+                            AppearanceSettingsSegments(
+                                options = ToolbarDisplayMode.entries.map { it.label },
+                                selectedIndex = currentDisplayMode.ordinal,
+                            ) { currentDisplayMode = ToolbarDisplayMode.entries[it] }
                         }
-                        Column {
-                            Text("显示与顺序", style = MaterialTheme.typography.titleSmall)
+                        AppearanceSettingsSection("显示与顺序") {
                             Text(
                                 "长按拖动手柄调整顺序，使用开关控制是否显示",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                        ReorderableList(
-                            items = currentOrder,
-                            itemKey = { it },
-                            onMove = { from, to ->
-                                currentOrder.add(to, currentOrder.removeAt(from))
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 480.dp),
-                        ) { name, dragHandleModifier ->
-                            Row(
+                            ReorderableList(
+                                items = currentOrder,
+                                itemKey = { it },
+                                onMove = { from, to ->
+                                    currentOrder.add(to, currentOrder.removeAt(from))
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 60.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
+                                    .heightIn(max = 480.dp),
+                            ) { name, dragHandleModifier ->
+                                Row(
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .then(dragHandleModifier),
-                                    contentAlignment = Alignment.Center,
+                                        .fillMaxWidth()
+                                        .heightIn(min = 60.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        MaterialSymbols.Outlined.Drag_handle,
-                                        contentDescription = "拖动 $name",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier.size(36.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        iconFor(name),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(24.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Text(
-                                    text = name,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 8.dp),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                if (name == QUICK_REPLY_NAME) {
-                                    IconButton(onClick = { showQuickReplyConfig(context) }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .then(dragHandleModifier),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         Icon(
-                                            MaterialSymbols.Outlined.Settings,
-                                            contentDescription = "配置快捷回复",
+                                            MaterialSymbols.Outlined.Drag_handle,
+                                            contentDescription = "拖动 $name",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                }
-                                Switch(
-                                    checked = name in currentEnabled,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            if (name !in currentEnabled) currentEnabled.add(name)
-                                        } else {
-                                            currentEnabled.remove(name)
+                                    Box(
+                                        modifier = Modifier.size(36.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            iconFor(name),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Text(
+                                        text = name,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 8.dp),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    if (name == QUICK_REPLY_NAME) {
+                                        IconButton(onClick = { showQuickReplyConfig(context) }) {
+                                            Icon(
+                                                MaterialSymbols.Outlined.Settings,
+                                                contentDescription = "配置快捷回复",
+                                            )
                                         }
-                                    },
-                                )
+                                    }
+                                    Switch(
+                                        checked = name in currentEnabled,
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                if (name !in currentEnabled) currentEnabled.add(name)
+                                            } else {
+                                                currentEnabled.remove(name)
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

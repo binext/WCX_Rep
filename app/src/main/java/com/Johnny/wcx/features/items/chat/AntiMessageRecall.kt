@@ -14,21 +14,11 @@ import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -36,9 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import androidx.core.view.isVisible
 import android.content.ContentValues
@@ -59,12 +47,13 @@ import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
-import com.Johnny.wcx.ui.content.TextButton
+import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
+import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
+import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.m3.BaseWidget
-import com.Johnny.wcx.ui.content.m3.DropDownMenuWidget
-import com.Johnny.wcx.ui.content.m3.DropdownOption
-import com.Johnny.wcx.ui.content.m3.SegmentedColumn
-import com.Johnny.wcx.ui.content.m3.SwitchWidget
 import com.Johnny.wcx.ui.utils.VectorPathDrawable
 import com.Johnny.wcx.ui.utils.dpToPx
 import com.Johnny.wcx.ui.utils.findViewWhich
@@ -1044,202 +1033,142 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
             var timeFormatInput by remember { mutableStateOf(legacyTimeFormat) }
             var migrationState by remember { mutableStateOf<MigrationState>(MigrationState.Idle) }
 
-            // 自己排版的弹窗：标题固定、正文可滚动、按钮固定。
-            // 用 AlertDialogContent 时正文区高度写死且标题和正文挤在一起，
-            // 设置项一多就既滑不动、又像是标题压住了内容。
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight()
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        "防撤回",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                    HorizontalDivider()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 400.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-                            item {
-                                SwitchWidget(
-                                    iconPlaceholder = false,
-                                    title = "防撤回自己的消息",
-                                    description = "是否对自己发出的消息也生效",
-                                    checked = recallOutgoingInput,
-                                    onCheckedChange = {
-                                        recallOutgoingInput = it
-                                        recallOutgoing = it
-                                    },
-                                )
+            AlertDialogContent(
+                title = { Text("防撤回") },
+                text = {
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("撤回徽标") {
+                            AppearanceSettingsSwitch(
+                                "防撤回自己的消息", recallOutgoingInput, "对自己发出的消息也生效",
+                            ) {
+                                recallOutgoingInput = it
+                                recallOutgoing = it
                             }
-                            item {
-                                DropDownMenuWidget(
-                                    iconPlaceholder = false,
-                                    title = "徽标类型",
-                                    description = if (legacyInput) "当前用旧版样式，此项不生效" else null,
-                                    value = badgeTypeInput,
-                                    options = listOf(
-                                        DropdownOption(BADGE_TYPE_ICON, "图标"),
-                                        DropdownOption(BADGE_TYPE_TEXT, "文本"),
-                                    ),
-                                    enabled = !legacyInput,
-                                    onValueChange = {
-                                        badgeTypeInput = it
-                                        badgeType = it
-                                    },
-                                )
+                            Text("徽标类型", style = MaterialTheme.typography.bodyMedium)
+                            AppearanceSettingsSegments(
+                                options = listOf("图标", "文本"),
+                                selectedIndex = if (badgeTypeInput == BADGE_TYPE_TEXT) 1 else 0,
+                                enabled = { !legacyInput },
+                            ) {
+                                badgeTypeInput = if (it == 1) BADGE_TYPE_TEXT else BADGE_TYPE_ICON
+                                badgeType = badgeTypeInput
                             }
-                            item {
-                                val migrating = migrationState is MigrationState.Running ||
-                                    migrationState is MigrationState.Progress
-                                BaseWidget(
-                                    iconPlaceholder = false,
-                                    title = "迁移旧版撤回提示",
-                                    description = when (val state = migrationState) {
-                                        MigrationState.Idle -> "把旧版插入的系统提示转成新样式并删除旧提示（单次最多处理最近 $MIGRATION_SCAN_LIMIT 条）；重新进入会话后生效"
-                                        MigrationState.Running -> "正在迁移…"
-                                        is MigrationState.Progress ->
-                                            "正在迁移… ${state.done}/${state.total}"
-                                        is MigrationState.Done ->
-                                            "已迁移 ${state.migrated} 条提示，${state.unmatched} 条未能定位原消息"
-                                        MigrationState.Failed -> "迁移失败"
-                                    },
-                                    isError = migrationState is MigrationState.Failed,
-                                    enabled = !migrating,
-                                    onClick = {
-                                        migrationState = MigrationState.Running
-                                        CoroutineScope(Dispatchers.IO).launch {
-                                            val outcome = runCatching {
-                                                migrateLegacyNotices { done, total ->
-                                                    mainHandler.post {
-                                                        migrationState =
-                                                            MigrationState.Progress(done, total)
-                                                    }
-                                                }
-                                            }
-                                            withContext(Dispatchers.Main) {
-                                                migrationState = outcome.fold(
-                                                    onSuccess = { (migrated, unmatched) ->
-                                                        MigrationState.Done(migrated, unmatched)
-                                                    },
-                                                    onFailure = {
-                                                        WeLogger.e(
-                                                            TAG,
-                                                            "legacy notice migration failed",
-                                                            it
-                                                        )
-                                                        MigrationState.Failed
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    },
-                                    trailingContent = {
-                                        if (migrating) {
-                                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                                        }
-                                    },
-                                )
-                            }
-                            item {
-                                SwitchWidget(
-                                    iconPlaceholder = false,
-                                    title = "旧版样式：插入系统消息提示",
-                                    description = "开启后改用最开始那版防撤回：在会话里插一条灰色系统提示（与上面的徽标样式互斥，同时只能用一种）",
-                                    checked = legacyInput,
-                                    onCheckedChange = {
-                                        legacyInput = it
-                                        recallLegacyNotice = it
-                                        if (it) {
-                                            // 切到旧版样式：把已经画上去的徽标清掉。
-                                            WeChatMessageViewApi.findBoundViews { true }
-                                                .forEach { (view, _) -> view.post { clearRecallStyle(view) } }
-                                        }
-                                    },
-                                )
-                            }
-                            item(animatedVisibility = false) {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        "旧版提示内容",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (legacyInput) MaterialTheme.colorScheme.onSurface
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        "占位符：\$sender 昵称、\$sendTime 发送时间、\$recallTime 撤回时间、\$content 消息内容",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    OutlinedTextField(
-                                        value = patternInput,
-                                        onValueChange = {
-                                            patternInput = it
-                                            legacyPattern = it
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 6.dp),
-                                        enabled = legacyInput,
-                                        textStyle = MaterialTheme.typography.bodyMedium,
-                                        shape = MaterialTheme.shapes.small,
-                                    )
-                                    Text(
-                                        "时间格式",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (legacyInput) MaterialTheme.colorScheme.onSurface
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 12.dp),
-                                    )
-                                    Text(
-                                        "例如 yyyy/MM/dd HH:mm:ss，留空则用默认格式",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    OutlinedTextField(
-                                        value = timeFormatInput,
-                                        onValueChange = {
-                                            timeFormatInput = it
-                                            legacyTimeFormat = it.ifBlank { LEGACY_TIME_FORMAT }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 6.dp),
-                                        enabled = legacyInput,
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium,
-                                        shape = MaterialTheme.shapes.small,
-                                    )
+                            if (legacyInput) Text("使用旧版提示时，徽标设置暂不生效。")
+                        }
+                        AppearanceSettingsSection("旧版提示") {
+                            AppearanceSettingsSwitch(
+                                "插入系统消息提示", legacyInput, "开启后在聊天中插入一条撤回提示",
+                            ) {
+                                legacyInput = it
+                                recallLegacyNotice = it
+                                if (it) {
+                                    WeChatMessageViewApi.findBoundViews { true }
+                                        .forEach { (view, _) -> view.post { clearRecallStyle(view) } }
                                 }
                             }
+                            if (legacyInput) {
+                                Text(
+                                    "旧版提示内容",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    "占位符：\$sender 昵称、\$sendTime 发送时间、\$recallTime 撤回时间、\$content 消息内容",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OutlinedTextField(
+                                    value = patternInput,
+                                    onValueChange = {
+                                        patternInput = it
+                                        legacyPattern = it
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                    shape = MaterialTheme.shapes.small,
+                                )
+                                Text(
+                                    "时间格式",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(top = 12.dp),
+                                )
+                                Text(
+                                    "例如 yyyy/MM/dd HH:mm:ss，留空则用默认格式",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OutlinedTextField(
+                                    value = timeFormatInput,
+                                    onValueChange = {
+                                        timeFormatInput = it
+                                        legacyTimeFormat = it.ifBlank { LEGACY_TIME_FORMAT }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                    shape = MaterialTheme.shapes.small,
+                                )
+                            }
+                        }
+                        AppearanceSettingsSection("历史提示迁移") {
+                            val migrating = migrationState is MigrationState.Running ||
+                                migrationState is MigrationState.Progress
+                            BaseWidget(
+                                iconPlaceholder = false,
+                                title = "迁移旧版撤回提示",
+                                description = when (val state = migrationState) {
+                                    MigrationState.Idle -> "把旧版插入的系统提示转成新样式并删除旧提示（单次最多处理最近 $MIGRATION_SCAN_LIMIT 条）；重新进入会话后生效"
+                                    MigrationState.Running -> "正在迁移…"
+                                    is MigrationState.Progress ->
+                                        "正在迁移… ${state.done}/${state.total}"
+                                    is MigrationState.Done ->
+                                        "已迁移 ${state.migrated} 条提示，${state.unmatched} 条未能定位原消息"
+                                    MigrationState.Failed -> "迁移失败"
+                                },
+                                isError = migrationState is MigrationState.Failed,
+                                enabled = !migrating,
+                                onClick = {
+                                    migrationState = MigrationState.Running
+                                    CoroutineScope(Dispatchers.IO).launch {
+                                        val outcome = runCatching {
+                                            migrateLegacyNotices { done, total ->
+                                                mainHandler.post {
+                                                    migrationState =
+                                                        MigrationState.Progress(done, total)
+                                                }
+                                            }
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            migrationState = outcome.fold(
+                                                onSuccess = { (migrated, unmatched) ->
+                                                    MigrationState.Done(migrated, unmatched)
+                                                },
+                                                onFailure = {
+                                                    WeLogger.e(
+                                                        TAG,
+                                                        "legacy notice migration failed",
+                                                        it
+                                                    )
+                                                    MigrationState.Failed
+                                                },
+                                            )
+                                        }
+                                    }
+                                },
+                                trailingContent = {
+                                    if (migrating) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                            )
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onDismiss) { Text("关闭") }
-                    }
-                }
-            }
+                },
+                confirmButton = { Button(onDismiss) { Text("关闭") } },
+            )
         }
     }
 }

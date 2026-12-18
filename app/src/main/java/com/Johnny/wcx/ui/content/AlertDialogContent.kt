@@ -17,12 +17,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.Johnny.wcx.ui.style.WxPalette
+
+internal val LocalDialogFooter = staticCompositionLocalOf { false }
 
 @Composable
 fun AlertDialogContent(
@@ -95,7 +98,10 @@ fun AlertDialogContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.labelLarge) {
+                    CompositionLocalProvider(
+                        LocalTextStyle provides MaterialTheme.typography.labelLarge,
+                        LocalDialogFooter provides true,
+                    ) {
                         dismissButton?.invoke()
                         confirmButton?.invoke()
                     }

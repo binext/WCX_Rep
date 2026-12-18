@@ -161,15 +161,11 @@ object BeautifyConversationList : ClickableFeature() {
                 val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
                 val launcher = launcherForReturn(activity) ?: return@hookBefore
                 val hadSnapshot = clearLauncherSnapshot(activity, launcher)
-                val animated = args[0] == true
-                // 8.0.80 普通关闭时，宿主先显示首页，再等聊天离场动画结束。
-                // 用同一入口的直接关闭分支，避免灰色窗口底在这段交接中露出。
-                if (animated) args[0] = false
                 val decor = activity.window.decorView
                 decor.doOnPreDraw {
                     if (!isActive || !launcher.isShown) return@doOnPreDraw
                     val windowColor = (decor.background as? ColorDrawable)?.color
-                    WeLogger.d(TAG, "会话返回 direct=$animated snapshot=$hadSnapshot window=${windowColor?.toUInt()?.toString(16)}")
+                    WeLogger.d(TAG, "会话返回 snapshot=$hadSnapshot window=${windowColor?.toUInt()?.toString(16)}")
                 }
             }
         }.onFailure { WeLogger.w(TAG, "会话返回兼容入口不可用", it) }

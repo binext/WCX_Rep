@@ -503,6 +503,10 @@ internal class FloatingChatShadow(
 }
 
 /** 玻璃上缘的直接高光与下缘的反光，沿圆端自然变弱。 */
+/** 玻璃下透出深色壁纸时，仍为原生文字和图标保留足够对比度。 */
+internal fun floatingChatGlassOpacity(opacity: Int, dark: Boolean): Int =
+    opacity.coerceAtLeast(if (dark) 160 else 148)
+
 internal class FloatingChatGlassRim {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var fallbackHeight = 0f
@@ -573,7 +577,7 @@ internal class FloatingChatGlassRim {
                     float shoulder = smoothstep(0.30, 0.67, inside) * (1.0 - smoothstep(0.67, 1.36, inside));
                     float neutral = shoulder * (0.09 + 0.035 * max(upper, lower));
                     // 浅色用一道渐隐亮边。取消灰色内沿，让玻璃深度来自底图和外部软阴影。
-                    white = mix(white, falloff * (0.015 + 0.64 * upper + 0.34 * lower), lightTheme);
+                    white = mix(white, falloff * (0.02 + 0.80 * upper + 0.50 * lower), lightTheme);
                     neutral *= (1.0 - lightTheme) * (1.0 - white);
                     return half4(half3(white + 0.38 * neutral), white + neutral);
                 }

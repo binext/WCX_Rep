@@ -21,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.SingleContactSelector
@@ -195,18 +198,15 @@ object RedPacketGroupMemberFilter {
             AlertDialogContent(
                 title = { Text(groupName) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ListItem(
-                            modifier = Modifier.clickable { useWhitelist = !useWhitelist },
-                            trailingContent = { Switch(checked = useWhitelist, onCheckedChange = { useWhitelist = it }) },
-                            supportingContent = { Text(if (useWhitelist) "仅抢选中成员的红包" else "对选中成员跳过抢红包") },
-                            headlineContent = { Text(if (useWhitelist) "黑名单 [> 白名单 <]" else "[> 黑名单 <] 白名单") },
-                        )
-                        ListItem(
-                            modifier = Modifier.clickable { selectingMembers = true },
-                            supportingContent = { Text("已选择 ${members.size} 个成员, 点击选择") },
-                            headlineContent = { Text(if (useWhitelist) "配置白名单成员" else "配置黑名单成员") },
-                        )
+                    AppearanceSettingsSection("接收范围") {
+                        AppearanceSettingsSegments(
+                            options = listOf("黑名单", "白名单"),
+                            selectedIndex = if (useWhitelist) 1 else 0,
+                        ) { useWhitelist = it == 1 }
+                        AppearanceSettingsEntry(
+                            title = if (useWhitelist) "配置白名单成员" else "配置黑名单成员",
+                            description = "已选 ${members.size} 名成员 · 点击编辑",
+                        ) { selectingMembers = true }
                     }
                 },
                 dismissButton = {

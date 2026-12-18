@@ -85,9 +85,11 @@ object ImmersiveStatusBar : SwitchFeature() {
         val state = if (current?.layout === layout) current else {
             restore(activity)
             val flags = decor.systemUiVisibility
-            // 归拢列表与聊天共享窗口，仅处理聊天自己的顶部 padding。
+            // 列表和聊天共享的窗口保留原来的布局标志，避免返回时整页重新计算边距。
             val folder = activity.javaClass.simpleName == "ConvBoxServiceConversationUI"
-            val changeWindow = !folder && flags and View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN == 0
+            val sharedLauncher = HostInfo.versionCode == 3220L &&
+                activity.javaClass.name == "com.tencent.mm.ui.LauncherUI"
+            val changeWindow = !folder && !sharedLauncher && flags and View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN == 0
             val parents = generateSequence(layout.parent as? View) { it.parent as? View }
             val wrapper = parents.firstOrNull { it.javaClass.name == EDGE_WRAPPER }
             val statusPainter = if (HostInfo.versionCode == 3220L) {
