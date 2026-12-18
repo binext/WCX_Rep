@@ -759,7 +759,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             canvas.drawRoundRect(rect, radius, radius, paint)
             val density = host.resources.displayMetrics.density
             if (liquidGlass && Build.VERSION.SDK_INT >= 31) {
-                glassRim.draw(canvas, rect, radius, density)
+                glassRim.draw(canvas, rect, radius, density, dark = host.context.isDarkMode)
             } else if (stroke != Color.TRANSPARENT) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = density

@@ -504,7 +504,7 @@ internal class FloatingChatGlassRim {
         if (Build.VERSION.SDK_INT >= 33) EdgeLight() else null
     }
 
-    fun draw(canvas: Canvas, rect: RectF, radius: Float, density: Float) {
+    fun draw(canvas: Canvas, rect: RectF, radius: Float, density: Float, dark: Boolean) {
         val width = rect.width()
         val height = rect.height()
         if (width <= 0f || height <= 0f) return
@@ -514,7 +514,7 @@ internal class FloatingChatGlassRim {
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 paint.style = Paint.Style.FILL
-                paint.shader = edgeLight?.shader(width, height, radius, density)
+                paint.shader = edgeLight?.shader(width, height, radius, density, dark)
                 canvas.drawRoundRect(0f, 0f, width, height, radius, radius, paint)
             } else {
                 if (fallbackLight == null || fallbackHeight != height) {
@@ -545,6 +545,7 @@ internal class FloatingChatGlassRim {
                 uniform float2 halfSize;
                 uniform float radius;
                 uniform float rimWidth;
+                uniform float lightTheme;
                 half4 main(float2 position) {
                     float2 p = position - halfSize;
                     float corner = min(radius, min(halfSize.x, halfSize.y));
@@ -562,16 +563,21 @@ internal class FloatingChatGlassRim {
                     float white = falloff * (0.025 + 0.87 * upper + 0.65 * lower);
                     // 白底上的内沿保留很浅的中性过渡，避免亮线融进背景。
                     float shoulder = smoothstep(0.30, 0.67, inside) * (1.0 - smoothstep(0.67, 1.36, inside));
-                    float neutral = shoulder * (0.09 + 0.035 * max(upper, lower)) * (1.0 - white);
-                    return half4(half3(white + 0.38 * neutral), white + neutral);
+                    float neutral = shoulder * (0.09 + 0.035 * max(upper, lower));
+                    // 浅色模式下让灰阶在亮线内侧更宽地淡出，玻璃中央仍保留底图。
+                    float innerShade = smoothstep(0.45, 1.00, inside) * (1.0 - smoothstep(1.0, 4.4, inside));
+                    neutral += lightTheme * innerShade * (0.135 + 0.055 * lower);
+                    neutral *= 1.0 - white;
+                    return half4(half3(white + (0.38 + 0.12 * lightTheme) * neutral), white + neutral);
                 }
             """.trimIndent())
         }
 
-        fun shader(width: Float, height: Float, radius: Float, density: Float): Shader {
+        fun shader(width: Float, height: Float, radius: Float, density: Float, dark: Boolean): Shader {
             shader.setFloatUniform("halfSize", width * 0.5f, height * 0.5f)
             shader.setFloatUniform("radius", radius)
             shader.setFloatUniform("rimWidth", 1.05f * density)
+            shader.setFloatUniform("lightTheme", if (dark) 0f else 1f)
             return shader
         }
     }

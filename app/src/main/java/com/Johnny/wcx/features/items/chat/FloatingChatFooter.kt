@@ -252,6 +252,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         private var panelExpanded = false
         private var radius = 0f
         private var density = 1f
+        private var dark = false
 
         fun update(footer: ChatFooter, color: Int, visible: Int, expanded: Boolean) {
             if (Build.VERSION.SDK_INT < 31) return
@@ -268,13 +269,15 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
 
             val scale = footer.resources.displayMetrics.density
             val corner = cornerRadiusDp * scale
+            val darkMode = footer.context.isDarkMode
             val updateGeometry = visibleBottom != visible || panelExpanded != expanded || radius != corner ||
-                density != scale || surfaceColor != color
+                density != scale || surfaceColor != color || dark != darkMode
             visibleBottom = visible
             panelExpanded = expanded
             radius = corner
             density = scale
             surfaceColor = color
+            dark = darkMode
             if (updateGeometry || updateSource || backdrop?.needsUpdate() == true) invalidateSelf()
         }
 
@@ -295,7 +298,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             backdrop?.draw(canvas, section, corner, glass = true, softBlur = panelExpanded)
             paint.color = surfaceColor
             canvas.drawRoundRect(section, corner, corner, paint)
-            rim.draw(canvas, section, corner, density)
+            rim.draw(canvas, section, corner, density, dark)
         }
 
         override fun setAlpha(alpha: Int) { paint.alpha = alpha }
