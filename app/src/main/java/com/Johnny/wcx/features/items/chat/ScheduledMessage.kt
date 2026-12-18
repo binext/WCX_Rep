@@ -1,6 +1,42 @@
 package com.Johnny.wcx.features.items.chat
 
 import com.Johnny.wcx.ui.content.AppearanceSettingsListItem
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
+import com.Johnny.wcx.ui.content.ContactsSelector
+import com.Johnny.wcx.ui.content.GlobalImageLoader
+import com.Johnny.wcx.features.api.core.models.IWeContact
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import coil3.compose.AsyncImage
+import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.Edit
+import com.composables.icons.materialsymbols.outlined.Delete
+import com.composables.icons.materialsymbols.outlined.Arrow_upward
+import com.composables.icons.materialsymbols.outlined.Arrow_downward
+import com.composables.icons.materialsymbols.outlined.Chevron_right
+import com.composables.icons.materialsymbols.outlined.Chevron_left
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.Instant
+import java.util.UUID
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -27,7 +63,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -47,7 +82,6 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
-import com.Johnny.wcx.ui.content.SingleContactSelector
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
@@ -62,11 +96,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CancellationException
@@ -75,7 +106,7 @@ import kotlin.io.path.absolutePathString
 @Feature(
     name = "定时发送消息",
     categories = ["聊天"],
-    description = "在指定时间发送消息到群聊或私聊，支持每天重复或单次发送，支持多种消息类型"
+    description = "向选定的好友或群聊定时发送多个消息段，支持每天、每周、每月和指定日期"
 )
 object ScheduledMessage : ClickableFeature() {
 
@@ -83,8 +114,7 @@ object ScheduledMessage : ClickableFeature() {
 
     private const val ALARM_ACTION = "com.Johnny.wcx.SCHEDULED_MESSAGE"
     private const val EXTRA_SCHEDULE_ID = "schedule_id"
-
-    private val json = Json { ignoreUnknownKeys = true }
+    private const val EXTRA_SLOT = "schedule_slot"
 
     @Serializable
     data class MessageSegment(
@@ -95,22 +125,35 @@ object ScheduledMessage : ClickableFeature() {
     ) : java.io.Serializable
 
     @Serializable
+    data class Recipient(val wxId: String, val name: String)
+
+    @Serializable
+    data class RecipientResult(val wxId: String, val name: String, val accepted: Int, val total: Int)
+
+    enum class SchedulePeriod(val title: String) {
+        DAILY("每天"), WEEKLY("每周"), MONTHLY("每月"), DATES("指定日期"),
+    }
+
+    @Serializable
     data class ScheduleConfig(
         val id: String,
-        val talker: String,
-        val talkerName: String,
-        val messageType: MessageType = MessageType.TEXT,
-        val content: String = "",
-        val filePath: String = "",
-        val duration: Int = 0,
+        val recipients: List<Recipient>,
         val hour: Int = 9,
         val minute: Int = 0,
-        val repeatDaily: Boolean = true,
+        val period: SchedulePeriod = SchedulePeriod.DAILY,
+        /** ISO 星期：周一=1，周日=7。 */
+        val weekdays: Set<Int> = emptySet(),
+        val monthDays: Set<Int> = emptySet(),
+        val lastDay: Boolean = false,
+        /** ISO yyyy-MM-dd，支持跨月跨年。 */
+        val dates: Set<String> = emptySet(),
         val enabled: Boolean = true,
-        val oneTimeOnly: Boolean = false,
         val nextSendTime: Long = 0,
-        val segments: List<MessageSegment> = emptyList()
-    ) : java.io.Serializable
+        val lastRun: Long = 0,
+        val lastResult: String = "",
+        val lastRecipientResults: List<RecipientResult> = emptyList(),
+        val segments: List<MessageSegment> = emptyList(),
+    )
 
     enum class MessageType(val description: String) {
         TEXT("文本"),
@@ -121,7 +164,7 @@ object ScheduledMessage : ClickableFeature() {
         LINK("链接")
     }
 
-    private var storedSchedules by prefOption("scheduled_messages", emptyList<ScheduleConfig>())
+    private var storedSchedules by prefOption("scheduled_messages_v2", emptyList<ScheduleConfig>())
     private val scheduleLock = Any()
     private val scheduleState by lazy { MutableStateFlow(storedSchedules) }
     private val schedules: List<ScheduleConfig> get() = scheduleState.value
@@ -133,8 +176,6 @@ object ScheduledMessage : ClickableFeature() {
     private val activeAlarms = ConcurrentHashMap<String, PendingIntent>()
     private val timerJobs = ConcurrentHashMap<String, Job>()
 
-    /** 同一触发时刻只处理一次：进程内定时器与 AlarmManager 双源同刻触发时去重。 */
-    private val firedSlots = ConcurrentHashMap<String, Boolean>()
 
     private lateinit var alarmReceiver: BroadcastReceiver
 
@@ -142,14 +183,16 @@ object ScheduledMessage : ClickableFeature() {
         alarmReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 val scheduleId = intent?.getStringExtra(EXTRA_SCHEDULE_ID) ?: return
+                val slot = intent.getLongExtra(EXTRA_SLOT, 0)
+                if (slot <= 0) return
                 CoroutineScope(Dispatchers.IO).launch {
-                    handleScheduleTrigger(scheduleId)
+                    handleScheduleTrigger(scheduleId, slot)
                 }
             }
         }
 
         runCatching {
-            val filter = IntentFilter(ALARM_ACTION)
+            val filter = IntentFilter(ALARM_ACTION).apply { addDataScheme("wcx-schedule") }
             // Android 13+ 必须声明接收器导出标志，否则注册抛 SecurityException
             ContextCompat.registerReceiver(
                 HostInfo.application,
@@ -162,8 +205,15 @@ object ScheduledMessage : ClickableFeature() {
         }
 
         runCatching {
-            schedules.filter { it.enabled }.forEach { schedule ->
-                scheduleAlarm(schedule)
+            synchronized(scheduleLock) {
+                if (schedules.any { it.lastResult == "执行中" }) {
+                    storeSchedules(schedules.map {
+                        if (it.lastResult == "执行中") it.copy(lastResult = "上次执行中断，未自动重发") else it
+                    })
+                }
+                schedules.filter { it.enabled }.forEach { schedule ->
+                    scheduleAlarm(schedule, allowCatchUp = true)
+                }
             }
         }.onFailure {
             WeLogger.e(TAG, "failed to schedule alarms", it)
@@ -182,243 +232,133 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    private fun scheduleAlarm(schedule: ScheduleConfig, allowCatchUp: Boolean = true) = synchronized(scheduleLock) {
-        if (!schedule.enabled || schedules.none { it == schedule }) return@synchronized
+    private const val CATCH_UP_WINDOW_MS = 15 * 60 * 1000L
+
+    /** 自然日历计算，而不是简单加 24h；月末规则与固定日期重合时仅返回一次。 */
+    private fun nextOccurrence(schedule: ScheduleConfig, after: Long = System.currentTimeMillis()): Long =
+        ScheduledMessageCalendar.next(
+            after, schedule.hour, schedule.minute, schedule.period.name,
+            schedule.weekdays, schedule.monthDays, schedule.lastDay, schedule.dates,
+        )
+
+    private fun scheduleAlarm(schedule: ScheduleConfig, allowCatchUp: Boolean = false) = synchronized(scheduleLock) {
+        if (!isActive || !schedule.enabled || schedules.none { it == schedule }) return@synchronized
+        val now = System.currentTimeMillis()
+        // 只对已经持久化、未领取且刚错过的时刻补发；新建/重新启用不补发历史任务。
+        val previous = schedule.nextSendTime
+        val slot = if (allowCatchUp && previous > schedule.lastRun &&
+            previous > 0L && now - previous < CATCH_UP_WINDOW_MS) previous
+        else nextOccurrence(schedule, maxOf(now, schedule.lastRun))
+        if (slot <= 0) {
+            if (updateSchedule(schedule.copy(enabled = false, nextSendTime = 0), expected = schedule)) cancelAlarm(schedule)
+            return@synchronized
+        }
+        val scheduled = schedule.copy(nextSendTime = slot)
+        if (!updateSchedule(scheduled, expected = schedule)) return@synchronized
+        val triggerTime = maxOf(slot, now + 200L)
+
         val context = HostInfo.application
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(ALARM_ACTION).apply {
+            setPackage(context.packageName)
+            data = Uri.parse("wcx-schedule://task/${schedule.id}")
             putExtra(EXTRA_SCHEDULE_ID, schedule.id)
+            putExtra(EXTRA_SLOT, slot)
         }
-
         val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            schedule.id.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-
-        val triggerTime =
-            if (allowCatchUp) calculateNextTriggerTime(schedule) else calculateNextOccurrence(schedule)
-        if (triggerTime <= 0) return@synchronized
-        val scheduled = schedule.copy(nextSendTime = triggerTime)
-        updateSchedule(scheduled, expected = schedule)
-
-        // 进程内定时器：只要微信进程存活就保证准点触发，不受系统闹钟权限/省电策略影响
-        scheduleInProcess(scheduled)
-
+        timerJobs.remove(schedule.id)?.cancel()
+        timerJobs[schedule.id] = CoroutineScope(Dispatchers.IO).launch {
+            delay(maxOf(0L, triggerTime - System.currentTimeMillis()))
+            handleScheduleTrigger(schedule.id, slot)
+        }
         runCatching {
-            val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                    alarmManager.canScheduleExactAlarms()
-            if (exactAllowed) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerTime,
-                    pendingIntent
-                )
-            } else {
-                // 未授予精确闹钟权限：退化为不精确闹钟，系统会尽量在相近时间触发
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerTime,
-                    pendingIntent
-                )
-            }
-
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+            } else alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
             activeAlarms[schedule.id] = pendingIntent
         }.onFailure {
-            WeLogger.e(TAG, "failed to set exact alarm for schedule ${schedule.id}", it)
-            // 最后兜底：精确闹钟被拒绝时再尝试一次不精确闹钟
+            WeLogger.e(TAG, "定时任务闹钟设置失败", it)
             runCatching {
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerTime,
-                    pendingIntent
-                )
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
                 activeAlarms[schedule.id] = pendingIntent
-            }.onFailure { e2 ->
-                WeLogger.e(TAG, "fallback alarm also failed for ${schedule.id}", e2)
-            }
+            }.onFailure { error -> WeLogger.e(TAG, "定时任务备用闹钟设置失败", error) }
         }
         Unit
     }
 
-    /**
-     * 进程内准点定时器：微信进程存活时按 nextSendTime 用 delay 触发，
-     * 与 AlarmManager 互为冗余（配合 handleScheduleTrigger 的时间守卫去重，不会重复发送）。
-     */
-    private fun scheduleInProcess(schedule: ScheduleConfig) {
-        timerJobs.remove(schedule.id)?.cancel()
-        val next = schedule.nextSendTime
-        val delayMs = next - System.currentTimeMillis()
-        if (delayMs <= 0) return
-        val job = CoroutineScope(Dispatchers.IO).launch {
-            try {
-                delay(delayMs)
-                handleScheduleTrigger(schedule.id)
-            } catch (e: CancellationException) {
-                // 任务被取消（停用/删除/重设闹钟）
-            } catch (e: Throwable) {
-                WeLogger.e(TAG, "in-process timer failed for ${schedule.id}", e)
+    private suspend fun handleScheduleTrigger(scheduleId: String, slot: Long) {
+        // 双触发源在同一锁内领取同一个自然时刻，并在任何消息发送之前落库。
+        // 即使进程随后退出，也不会把已领取的任务整批重复发送。
+        val claimed = synchronized(scheduleLock) {
+            val current = schedules.find { it.id == scheduleId } ?: return
+            if (!isActive || !current.enabled || current.nextSendTime != slot || slot <= current.lastRun) return
+            val now = System.currentTimeMillis()
+            if (now < slot - 1000L) return
+            val next = nextOccurrence(current, maxOf(now, slot))
+            if (now - slot >= CATCH_UP_WINDOW_MS) {
+                val skipped = current.copy(nextSendTime = next.coerceAtLeast(0), enabled = next > 0,
+                    lastRun = slot, lastResult = "已跳过错过的发送时刻")
+                if (updateSchedule(skipped, expected = current) && skipped.enabled) scheduleAlarm(skipped, allowCatchUp = true)
+                return
             }
-        }
-        timerJobs[schedule.id] = job
-    }
-
-    private const val CATCH_UP_WINDOW_MS = 15 * 60 * 1000L
-    private const val DAY_MS = 24 * 60 * 60 * 1000L
-
-    private fun todayTargetMillis(schedule: ScheduleConfig): Long =
-        java.time.LocalDateTime.now()
-            .with(LocalTime.of(schedule.hour, schedule.minute))
-            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-
-    /**
-     * 下一次触发时刻（仅用于启用/注册任务时，允许 15 分钟错过补发）：
-     * 今天目标已过且在补发窗口内 → 立即补发；否则取 [calculateNextOccurrence]。
-     */
-    private fun calculateNextTriggerTime(schedule: ScheduleConfig): Long {
-        val now = System.currentTimeMillis()
-        val todayTarget = todayTargetMillis(schedule)
-        if (todayTarget > now) return todayTarget
-        if (!schedule.repeatDaily) return -1L
-        // 错过不久（15分钟内）视为“上次未发”，立即补发一次
-        return if (now - todayTarget < CATCH_UP_WINDOW_MS) now + 2000L
-        else calculateNextOccurrence(schedule)
-    }
-
-    /**
-     * 严格取下一次自然触发时刻：今天目标已过则取明天同一时间。
-     * 发送完成后的重排必须走这里，绝不能再进补发窗口，
-     * 否则每次发送后 2 秒又触发一次，形成无限重发循环。
-     */
-    private fun calculateNextOccurrence(schedule: ScheduleConfig): Long {
-        if (!schedule.repeatDaily) return -1L
-        val todayTarget = todayTargetMillis(schedule)
-        return if (todayTarget > System.currentTimeMillis()) todayTarget
-        else todayTarget + DAY_MS
-    }
-
-    private suspend fun handleScheduleTrigger(scheduleId: String) {
-        val schedule = schedules.find { it.id == scheduleId } ?: return
-
-        if (!schedule.enabled) return
-
-        // 时间守卫：进程内定时器与闹钟可能先后触发，只允许到点后执行，避免重复发送
-        val nowMs = System.currentTimeMillis()
-        if (schedule.nextSendTime > 0 && nowMs < schedule.nextSendTime - 2000) {
-            WeLogger.i(TAG, "trigger for ${schedule.id} fired too early, skipping (next=${schedule.nextSendTime}, now=$nowMs)")
-            return
+            val running = current.copy(
+                nextSendTime = next.coerceAtLeast(0),
+                enabled = next > 0,
+                lastRun = slot,
+                lastResult = "执行中",
+                lastRecipientResults = emptyList(),
+            )
+            if (!updateSchedule(running, expected = current)) return
+            current to running
         }
 
-        // 同刻占位去重：同一触发时刻（闹钟+进程内定时器双源）只处理一次
-        val slot = schedule.nextSendTime
-        if (firedSlots.putIfAbsent("${schedule.id}#$slot", true) != null) {
-            WeLogger.i(TAG, "duplicate trigger for ${schedule.id} at slot $slot, skipping")
-            return
+        val (schedule, running) = claimed
+        val results = mutableListOf<RecipientResult>()
+        var complete = 0
+        var partial = 0
+        var failed = 0
+        for (recipient in schedule.recipients.distinctBy { it.wxId }) {
+            var delivered = 0
+            for (segment in schedule.segments) {
+                // 停用、编辑、删除或关闭总开关后，不继续发送剩余消息段。
+                if (!isActive || schedules.find { it.id == scheduleId } != running) break
+                val ok = try {
+                    sendSegment(recipient.wxId, segment)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    WeLogger.e(TAG, "定时发送段失败", e)
+                    false
+                }
+                if (ok) delivered++
+                delay(500)
+            }
+            when {
+                delivered == schedule.segments.size && delivered > 0 -> complete++
+                delivered > 0 -> partial++
+                else -> failed++
+            }
+            results += RecipientResult(recipient.wxId, recipient.name, delivered, schedule.segments.size)
+            WeLogger.i(TAG, "定时任务 ${schedule.id} 对象发送接口结果：$delivered/${schedule.segments.size}")
         }
-        WeLogger.i(TAG, "scheduled trigger fired for ${schedule.id} (next=${schedule.nextSendTime}, now=$nowMs)")
-
-        // 发送前先把每日任务的 nextSendTime 推进到下一个自然日并落库：
-        // 迟到/重复的同刻触发会被上面的时间守卫直接拦截，确保同一时间窗内只发送一次
-        val next = if (!schedule.oneTimeOnly && schedule.repeatDaily) {
-            schedule.copy(nextSendTime = calculateNextOccurrence(schedule)).also {
-                if (!updateSchedule(it, expected = schedule)) return
-            }
-        } else schedule
-
-        runCatching {
-            if (schedule.segments.isNotEmpty()) {
-                schedule.segments.forEachIndexed { index, segment ->
-                    sendSegment(schedule.talker, segment)
-                    if (index < schedule.segments.size - 1) {
-                        delay(500)
-                    }
-                }
-            } else {
-                sendLegacySingle(schedule)
-            }
-
-            WeLogger.i(TAG, "scheduled message sent to ${schedule.talker}")
-        }.onFailure {
-            WeLogger.e(TAG, "failed to send scheduled message", it)
-        }
-
-        if (next.oneTimeOnly) {
-            synchronized(scheduleLock) {
-                if (updateSchedule(next.copy(enabled = false), expected = next)) cancelAlarm(next)
-            }
-        } else if (next.repeatDaily) {
-            // 重排前核对当前任务，避免刚刚暂停或删除的任务被重新启用。
-            scheduleAlarm(next, allowCatchUp = false)
-        }
-    }
-
-    private fun sendSegment(talker: String, segment: MessageSegment) {
-        when (segment.type) {
-            MessageType.TEXT -> {
-                if (segment.content.isNotBlank()) {
-                    WeMessageApi.sendText(talker, segment.content)
-                }
-            }
-            MessageType.LINK -> {
-                if (segment.content.isNotBlank()) {
-                    WeMessageApi.sendText(talker, segment.content)
-                }
-            }
-            MessageType.IMAGE -> {
-                if (segment.filePath.isNotBlank()) {
-                    WeMessageApi.sendImage(talker, segment.filePath)
-                }
-            }
-            MessageType.VOICE -> {
-                if (segment.filePath.isNotBlank()) {
-                    WeMessageApi.sendVoice(talker, segment.filePath, segment.duration)
-                }
-            }
-            MessageType.VIDEO -> {
-                if (segment.filePath.isNotBlank()) {
-                    WeMessageApi.sendVideo(talker, segment.filePath)
-                }
-            }
-            MessageType.FILE -> {
-                if (segment.filePath.isNotBlank()) {
-                    val fileName = segment.filePath.substringAfterLast('/')
-                    WeMessageApi.sendFile(talker, segment.filePath, fileName)
-                }
+        // 发送接口成功不等于服务端送达。记录实际接口结果，不自动重试失败消息。
+        synchronized(scheduleLock) {
+            val finished = running.copy(lastResult = "成功 $complete · 部分成功 $partial · 失败 $failed", lastRecipientResults = results)
+            if (updateSchedule(finished, expected = running)) {
+                if (finished.enabled) scheduleAlarm(finished, allowCatchUp = true)
+                else cancelAlarm(finished)
             }
         }
     }
 
-    private fun sendLegacySingle(schedule: ScheduleConfig) {
-        when (schedule.messageType) {
-            MessageType.TEXT -> {
-                WeMessageApi.sendText(schedule.talker, schedule.content)
-            }
-            MessageType.LINK -> {
-                WeMessageApi.sendText(schedule.talker, schedule.content)
-            }
-            MessageType.IMAGE -> {
-                if (schedule.filePath.isNotBlank()) {
-                    WeMessageApi.sendImage(schedule.talker, schedule.filePath)
-                }
-            }
-            MessageType.VOICE -> {
-                if (schedule.filePath.isNotBlank()) {
-                    WeMessageApi.sendVoice(schedule.talker, schedule.filePath, schedule.duration)
-                }
-            }
-            MessageType.VIDEO -> {
-                if (schedule.filePath.isNotBlank()) {
-                    WeMessageApi.sendVideo(schedule.talker, schedule.filePath)
-                }
-            }
-            MessageType.FILE -> {
-                if (schedule.filePath.isNotBlank()) {
-                    val fileName = schedule.filePath.substringAfterLast('/')
-                    WeMessageApi.sendFile(schedule.talker, schedule.filePath, fileName)
-                }
-            }
-        }
+    private fun sendSegment(talker: String, segment: MessageSegment): Boolean = when (segment.type) {
+        MessageType.TEXT, MessageType.LINK -> WeMessageApi.sendText(talker, segment.content)
+        MessageType.IMAGE -> WeMessageApi.sendImage(talker, segment.filePath)
+        MessageType.VOICE -> WeMessageApi.sendVoice(talker, segment.filePath, segment.duration)
+        MessageType.VIDEO -> WeMessageApi.sendVideo(talker, segment.filePath)
+        MessageType.FILE -> WeMessageApi.sendFile(talker, segment.filePath, segment.filePath.substringAfterLast('/'))
     }
 
     private fun cancelAlarm(schedule: ScheduleConfig) {
@@ -445,9 +385,12 @@ object ScheduledMessage : ClickableFeature() {
         }
 
     private fun replaceSchedule(schedule: ScheduleConfig) = synchronized(scheduleLock) {
-        if (!updateSchedule(schedule)) return@synchronized
-        cancelAlarm(schedule)
-        if (schedule.enabled) scheduleAlarm(schedule)
+        val current = schedules.firstOrNull { it.id == schedule.id } ?: return@synchronized
+        val updated = schedule.copy(nextSendTime = 0, lastRun = maxOf(schedule.lastRun, current.lastRun),
+            lastResult = current.lastResult, lastRecipientResults = current.lastRecipientResults)
+        if (!updateSchedule(updated, expected = current)) return@synchronized
+        cancelAlarm(updated)
+        if (updated.enabled) scheduleAlarm(updated)
     }
 
     private fun deleteSchedule(schedule: ScheduleConfig) = synchronized(scheduleLock) {
@@ -534,8 +477,8 @@ object ScheduledMessage : ClickableFeature() {
             )?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             } ?: "picked_${System.currentTimeMillis()}"
-            val safeName = displayName.ifBlank { "picked_${System.currentTimeMillis()}" }
-            val destFile = KnownPaths.moduleCache.resolve("sched_${System.currentTimeMillis()}_$safeName")
+            val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "picked_file" }
+            val destFile = KnownPaths.moduleCache.resolve("sched_${UUID.randomUUID()}_$safeName")
             resolver.openInputStream(uri)?.use { input ->
                 Files.copy(input, destFile, StandardCopyOption.REPLACE_EXISTING)
             } ?: run {
@@ -550,102 +493,91 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    private fun ScheduleConfig.timeLabel() = "%02d:%02d".format(hour, minute)
+    private val weekLabels = listOf("一", "二", "三", "四", "五", "六", "日")
+    private fun ScheduleConfig.periodLabel(): String = when (period) {
+        SchedulePeriod.DAILY -> "每天"
+        SchedulePeriod.WEEKLY -> "每周" + weekdays.sorted().joinToString("、") { weekLabels[it - 1] }
+        SchedulePeriod.MONTHLY -> "每月" + (monthDays.sorted().map { "${it}日" } +
+            if (lastDay) listOf("最后一天") else emptyList()).joinToString("、")
+        SchedulePeriod.DATES -> "指定日期 · ${dates.size} 天"
+    }
+    private fun ScheduleConfig.recipientLabel(): String =
+        recipients.take(2).joinToString("、") { it.name } +
+            if (recipients.size > 2) "等${recipients.size}个对象" else ""
+    private fun nextTimeLabel(value: Long): String = Instant.ofEpochMilli(value)
+        .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
+
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
             var showAddDialog by remember { mutableStateOf(false) }
-            var showEditDialog by remember { mutableStateOf(false) }
             var editingSchedule by remember { mutableStateOf<ScheduleConfig?>(null) }
             var pendingDeletion by remember { mutableStateOf<ScheduleConfig?>(null) }
             val visibleSchedules by scheduleState.collectAsState()
             val deletion = pendingDeletion
-
-            if (deletion != null) {
-                AlertDialogContent(
+            when {
+                deletion != null -> AlertDialogContent(
                     title = { Text("删除定时任务？") },
-                    text = { Text("发给 ${deletion.talkerName} 的这项定时任务将被取消。") },
+                    text = { Text("发给 ${deletion.recipientLabel()} 的任务将被取消。") },
                     dismissButton = { TextButton({ pendingDeletion = null }) { Text("取消") } },
                     confirmButton = {
                         Button(onClick = {
                             deleteSchedule(deletion)
+                            editingSchedule = null
                             pendingDeletion = null
                             showToast("定时任务已删除")
                         }) { Text("删除") }
                     },
                 )
-                return@showComposeDialog
-            }
-
-            if (showAddDialog) {
-                ScheduleEditorDialog(
-                    onDismiss = { showAddDialog = false },
+                showAddDialog || editingSchedule != null -> ScheduleEditorDialog(
+                    onDismiss = { showAddDialog = false; editingSchedule = null },
                     onSave = { schedule ->
-                        addSchedule(schedule)
-                        showToast("定时任务已添加")
+                        if (editingSchedule == null) addSchedule(schedule) else replaceSchedule(schedule)
                         showAddDialog = false
-                    }
-                )
-            } else if (showEditDialog && editingSchedule != null) {
-                ScheduleEditorDialog(
-                    onDismiss = { showEditDialog = false },
-                    onSave = { schedule ->
-                        replaceSchedule(schedule)
-                        showToast("定时任务已更新")
-                        showEditDialog = false
+                        editingSchedule = null
+                        showToast("定时任务已保存")
                     },
-                    existing = editingSchedule!!,
-                    onDelete = {
-                        pendingDeletion = editingSchedule
-                        showEditDialog = false
-                    },
+                    existing = editingSchedule,
+                    onDelete = editingSchedule?.let { current -> { pendingDeletion = current } },
                 )
-            } else {
-                AlertDialogContent(
+                else -> AlertDialogContent(
                     title = { Text("定时发送消息") },
                     text = {
-                        DefaultColumn(scrollable = true) {
-                            if (visibleSchedules.isEmpty()) {
-                                Text(
-                                    "还没有定时任务，点击下方按钮添加",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 16.dp)
-                                )
-                            } else {
-                                visibleSchedules.forEach { schedule ->
-                                    AppearanceSettingsListItem(
-                                        modifier = Modifier.clickable {
-                                            editingSchedule = schedule
-                                            showEditDialog = true
-                                        },
-                                        headlineContent = { Text(schedule.talkerName) },
-                                        supportingContent = {
-                                            val summary = if (schedule.segments.isNotEmpty()) {
-                                                segmentsSummary(schedule.segments)
-                                            } else {
-                                                schedule.messageType.description
-                                            }
-                                            Text(
-                                                "${schedule.hour.toString().padStart(2, '0')}:${schedule.minute.toString().padStart(2, '0')} " +
-                                                        "${if (schedule.repeatDaily) "每天" else "单次"} $summary"
-                                            )
-                                        },
-                                        trailingContent = {
-                                            Switch(
-                                                checked = schedule.enabled,
-                                                onCheckedChange = { enabled ->
-                                                    replaceSchedule(schedule.copy(enabled = enabled))
-                                                }
-                                            )
+                        AppearanceSettingsColumn {
+                            if (visibleSchedules.isEmpty()) Text("还没有定时任务", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            visibleSchedules.forEach { schedule ->
+                                AppearanceSettingsListItem(
+                                    modifier = Modifier.clickable { editingSchedule = schedule },
+                                    headlineContent = {
+                                        Text("${schedule.timeLabel()}  ${schedule.periodLabel()}",
+                                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(schedule.recipientLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(segmentsSummary(schedule.segments), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(when {
+                                                schedule.enabled && schedule.nextSendTime > 0 -> "下次发送：${nextTimeLabel(schedule.nextSendTime)}"
+                                                schedule.enabled -> "等待调度"
+                                                schedule.period == SchedulePeriod.DATES && nextOccurrence(schedule) <= 0 -> "已结束"
+                                                else -> "已暂停"
+                                            })
+                                            if (schedule.lastResult.isNotBlank()) Text(schedule.lastResult, style = MaterialTheme.typography.labelSmall)
                                         }
-                                    )
-                                }
+                                    },
+                                    trailingContent = {
+                                        Switch(checked = schedule.enabled, onCheckedChange = { enabled ->
+                                            if (enabled && nextOccurrence(schedule) <= 0) {
+                                                showToast("没有未来的发送日期，请先编辑任务")
+                                            } else replaceSchedule(schedule.copy(enabled = enabled))
+                                        })
+                                    },
+                                )
                             }
                         }
                     },
                     dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-                    confirmButton = {
-                        Button(onClick = { showAddDialog = true }) { Text("添加任务") }
-                    }
+                    confirmButton = { Button(onClick = { showAddDialog = true }) { Text("添加任务") } },
                 )
             }
         }
@@ -659,331 +591,353 @@ object ScheduledMessage : ClickableFeature() {
         existing: ScheduleConfig? = null,
         onDelete: (() -> Unit)? = null,
     ) {
-        val isEditing = existing != null
-        val contacts = remember {
-            WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+        var contacts by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
+        var contactsLoaded by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            contacts = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+            }
+            contactsLoaded = true
         }
+        var recipients by remember { mutableStateOf(existing?.recipients.orEmpty()) }
+        var segments by remember { mutableStateOf(existing?.segments.orEmpty()) }
+        var hour by remember { mutableStateOf(existing?.hour ?: 9) }
+        var minute by remember { mutableStateOf(existing?.minute ?: 0) }
+        var period by remember { mutableStateOf(existing?.period ?: SchedulePeriod.DAILY) }
+        var weekdays by remember { mutableStateOf(existing?.weekdays.orEmpty()) }
+        var monthDays by remember { mutableStateOf(existing?.monthDays.orEmpty()) }
+        var lastDay by remember { mutableStateOf(existing?.lastDay ?: false) }
+        var dates by remember { mutableStateOf(existing?.dates.orEmpty()) }
+        var editor by remember { mutableStateOf("") }
+        var segmentIndex by remember { mutableStateOf(-1) }
 
-        var selectedTalker by remember { mutableStateOf(existing?.talker ?: "") }
-        var selectedTalkerName by remember { mutableStateOf(existing?.talkerName ?: "") }
-        var segments by remember {
-            mutableStateOf(
-                existing?.let {
-                    if (it.segments.isNotEmpty()) {
-                        it.segments
-                    } else if (it.content.isNotBlank() || it.filePath.isNotBlank()) {
-                        listOf(
-                            MessageSegment(
-                                type = it.messageType,
-                                content = it.content,
-                                filePath = it.filePath,
-                                duration = it.duration
-                            )
-                        )
-                    } else {
-                        emptyList()
-                    }
-                } ?: emptyList()
-            )
-        }
-        val timePickerState = rememberTimePickerState(
-            initialHour = existing?.hour ?: 9,
-            initialMinute = existing?.minute ?: 0,
-            is24Hour = true
-        )
-        var repeatDaily by remember { mutableStateOf(existing?.repeatDaily ?: true) }
-        var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
-        var showTalkerSelector by remember { mutableStateOf(false) }
-        var showSegmentTypeDialog by remember { mutableStateOf(false) }
-        var pendingSegmentType by remember { mutableStateOf<MessageType?>(null) }
-        var showSegmentEditDialog by remember { mutableStateOf(false) }
-
-        var tempContent by remember { mutableStateOf("") }
-        var tempFilePath by remember { mutableStateOf("") }
-        var tempDuration by remember { mutableStateOf("0") }
-
-        if (showTalkerSelector) {
-            SingleContactSelector(
-                title = "选择发送对象",
-                contacts = contacts,
-                initialSelectedWxId = selectedTalker.takeIf { it.isNotBlank() },
-                onDismiss = { showTalkerSelector = false },
-                onConfirm = { wxId ->
-                    selectedTalker = wxId
-                    selectedTalkerName = contacts.firstOrNull { it.wxId == wxId }?.displayName ?: wxId
-                    showTalkerSelector = false
-                },
-            )
-            return
+        // 子编辑器与主编辑器互斥显示，不在同一 Compose 窗口叠两张卡片，避免贴边与重复标题。
+        when (editor) {
+            "contacts" -> {
+                ContactsSelector(
+                    title = "选择发送对象",
+                    contacts = contacts,
+                    initialSelectedWxIds = recipients.map { it.wxId }.toSet(),
+                    onDismiss = { editor = "" },
+                    onConfirm = { ids ->
+                        recipients = ids.mapNotNull { id ->
+                            contacts.firstOrNull { it.wxId == id }?.let { Recipient(id, it.displayName) }
+                                ?: recipients.firstOrNull { it.wxId == id }
+                        }
+                        editor = ""
+                    },
+                )
+                return
+            }
+            "time" -> {
+                val state = rememberTimePickerState(hour, minute, true)
+                AlertDialogContent(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    title = { Text("发送时间") },
+                    text = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TimeInput(state) } },
+                    dismissButton = { TextButton({ editor = "" }) { Text("取消") } },
+                    confirmButton = { Button(onClick = { hour = state.hour; minute = state.minute; editor = "" }) { Text("确定") } },
+                )
+                return
+            }
+            "month" -> {
+                var picked by remember { mutableStateOf(monthDays) }
+                var last by remember { mutableStateOf(lastDay) }
+                AlertDialogContent(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    title = { Text("每月发送日期") },
+                    text = {
+                        DefaultColumn(scrollable = true) {
+                            ChoiceGrid((1..31).toList(), picked, { it.toString() }) { value ->
+                                picked = if (value in picked) picked - value else picked + value
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(last, { last = it })
+                                Text("每月最后一天", Modifier.clickable { last = !last })
+                            }
+                            Text("当月没有所选日期时跳过；与最后一天重合仅发送一次。", style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    dismissButton = { TextButton({ editor = "" }) { Text("取消") } },
+                    confirmButton = { Button(onClick = { monthDays = picked; lastDay = last; editor = "" }) { Text("确定") } },
+                )
+                return
+            }
+            "dates" -> {
+                DateSelectionDialog(dates, onDismiss = { editor = "" }) { dates = it; editor = "" }
+                return
+            }
+            "segment" -> {
+                SegmentEditorDialog(segments.getOrNull(segmentIndex), { editor = "" }) { edited ->
+                    segments = if (segmentIndex in segments.indices) {
+                        segments.take(segmentIndex) + edited + segments.drop(segmentIndex + 1)
+                    } else segments + edited
+                    editor = ""
+                }
+                return
+            }
         }
 
         AlertDialogContent(
-            title = { Text(if (isEditing) "编辑定时任务" else "添加定时任务") },
+            title = { Text(if (existing == null) "添加定时任务" else "编辑定时任务") },
             text = {
-                DefaultColumn(scrollable = true) {
-                    AppearanceSettingsListItem(
-                        opensPicker = true,
-                        modifier = Modifier.clickable { showTalkerSelector = true },
-                        headlineContent = { Text(if (selectedTalkerName.isNotBlank()) selectedTalkerName else "选择发送对象") },
-                        supportingContent = { Text(selectedTalker) }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("消息段列表", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-
-                    if (segments.isEmpty()) {
-                        Text(
-                            "还没有消息段，点击下方按钮添加",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    } else {
-                        segments.forEachIndexed { index, segment ->
-                            AppearanceSettingsListItem(
-                                headlineContent = { Text(segment.summary()) },
-                                supportingContent = { Text("第${index + 1}段 - ${segment.type.description}") },
-                                trailingContent = {
-                                    TextButton(onClick = {
-                                        segments = segments.toMutableList().also { it.removeAt(index) }
-                                    }) { Text("删除") }
+                AppearanceSettingsColumn {
+                    AppearanceSettingsSection("发送对象") {
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = contactsLoaded) { editor = "contacts" },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(if (!contactsLoaded) "正在读取联系人…" else if (recipients.isEmpty()) "选择好友或群聊" else "已选 ${recipients.size} 个对象",
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Icon(MaterialSymbols.Outlined.Chevron_right, "选择发送对象", Modifier.size(20.dp))
+                        }
+                        if (recipients.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth().clickable { if (contactsLoaded) editor = "contacts" },
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                recipients.take(4).forEach { recipient ->
+                                    val avatar = contacts.firstOrNull { it.wxId == recipient.wxId }?.avatarUrl
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                                            if (avatar.isNullOrBlank()) Text(recipient.name.take(1)) else AsyncImage(
+                                                model = avatar, contentDescription = recipient.name, imageLoader = GlobalImageLoader,
+                                                contentScale = ContentScale.Crop, modifier = Modifier.size(34.dp))
+                                        }
+                                        Text(recipient.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
-                            )
+                                if (recipients.size > 4) Box(Modifier.weight(1f).height(34.dp), contentAlignment = Alignment.Center) {
+                                    Text("+${recipients.size - 4}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
                     }
-
-                    Button(
-                        onClick = { showSegmentTypeDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("+ 添加消息段") }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("发送时间", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-
-                    TimePicker(state = timePickerState)
-
-                    AppearanceSettingsListItem(
-                        modifier = Modifier.clickable { repeatDaily = !repeatDaily },
-                        trailingContent = { Switch(checked = repeatDaily, onCheckedChange = null) },
-                        headlineContent = { Text("每天重复") },
-                        supportingContent = { Text(if (repeatDaily) "每天同一时间发送" else "仅发送一次") }
-                    )
-
-                    AppearanceSettingsListItem(
-                        modifier = Modifier.clickable { enabled = !enabled },
-                        trailingContent = { Switch(checked = enabled, onCheckedChange = null) },
-                        headlineContent = { Text("启用") },
-                        supportingContent = { Text(if (enabled) "任务将在指定时间执行" else "任务不会执行") }
-                    )
+                    AppearanceSettingsSection("发送计划") {
+                        CompactEntry("发送时间", "%02d:%02d".format(hour, minute)) { editor = "time" }
+                        AppearanceSettingsSegments(SchedulePeriod.entries.map { it.title }, period.ordinal) {
+                            period = SchedulePeriod.entries[it]
+                        }
+                        when (period) {
+                            SchedulePeriod.DAILY -> Unit
+                            SchedulePeriod.WEEKLY -> ChoiceGrid((1..7).toList(), weekdays, { weekLabels[it - 1] }) { day ->
+                                weekdays = if (day in weekdays) weekdays - day else weekdays + day
+                            }
+                            SchedulePeriod.MONTHLY -> CompactEntry("发送日期",
+                                (monthDays.sorted().map { "${it}日" } + if (lastDay) listOf("最后一天") else emptyList())
+                                    .joinToString("、").ifBlank { "请选择" }) { editor = "month" }
+                            SchedulePeriod.DATES -> CompactEntry("发送日期", if (dates.isEmpty()) "请选择" else "已选 ${dates.size} 个日期") { editor = "dates" }
+                        }
+                    }
+                    AppearanceSettingsSection("消息内容（${segments.size} 段）") {
+                        if (segments.isNotEmpty()) {
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                items(segments.size) { index ->
+                                    val segment = segments[index]
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${index + 1}. ${segment.summary()}", Modifier.weight(1f),
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                        IconButton({ changeOrder(segments, index, index - 1)?.let { segments = it } },
+                                            enabled = index > 0, modifier = Modifier.size(30.dp)) {
+                                            Icon(MaterialSymbols.Outlined.Arrow_upward, "上移", Modifier.size(17.dp))
+                                        }
+                                        IconButton({ changeOrder(segments, index, index + 1)?.let { segments = it } },
+                                            enabled = index < segments.lastIndex, modifier = Modifier.size(30.dp)) {
+                                            Icon(MaterialSymbols.Outlined.Arrow_downward, "下移", Modifier.size(17.dp))
+                                        }
+                                        IconButton({ segmentIndex = index; editor = "segment" }, modifier = Modifier.size(30.dp)) {
+                                            Icon(MaterialSymbols.Outlined.Edit, "编辑", Modifier.size(17.dp))
+                                        }
+                                        IconButton({ segments = segments.filterIndexed { i, _ -> i != index } }, modifier = Modifier.size(30.dp)) {
+                                            Icon(MaterialSymbols.Outlined.Delete, "删除", Modifier.size(17.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        TextButton({ segmentIndex = -1; editor = "segment" }, modifier = Modifier.fillMaxWidth()) {
+                            Text("＋ 添加消息段")
+                        }
+                    }
+                    if (onDelete != null) TextButton(onDelete, modifier = Modifier.fillMaxWidth()) { Text("删除任务", color = MaterialTheme.colorScheme.error) }
                 }
             },
-            dismissButton = {
-                if (onDelete != null) TextButton(onDelete) { Text("删除任务") }
-                TextButton(onDismiss) { Text("取消") }
-            },
+            dismissButton = { TextButton(onDismiss) { Text("取消") } },
             confirmButton = {
                 Button(onClick = {
-                    val h = timePickerState.hour
-                    val m = timePickerState.minute
-
-                    if (selectedTalker.isBlank()) {
-                        showToast("请选择发送对象")
-                        return@Button
-                    }
-
-                    if (segments.isEmpty()) {
-                        showToast("请至少添加一个消息段")
-                        return@Button
-                    }
-
-                    segments.forEachIndexed { index, segment ->
-                        val valid = when (segment.type) {
-                            MessageType.TEXT, MessageType.LINK -> segment.content.isNotBlank()
-                            MessageType.IMAGE, MessageType.VOICE,
-                            MessageType.VIDEO, MessageType.FILE -> segment.filePath.isNotBlank()
-                        }
-                        if (!valid) {
-                            showToast("第${index + 1}段消息内容无效")
-                            return@Button
-                        }
-                    }
-
+                    if (recipients.isEmpty()) { showToast("请选择发送对象"); return@Button }
+                    if (segments.isEmpty()) { showToast("请至少添加一个消息段"); return@Button }
                     val schedule = ScheduleConfig(
-                        id = existing?.id ?: "${System.currentTimeMillis()}",
-                        talker = selectedTalker,
-                        talkerName = selectedTalkerName,
-                        messageType = existing?.messageType ?: MessageType.TEXT,
-                        content = existing?.content ?: "",
-                        filePath = existing?.filePath ?: "",
-                        duration = existing?.duration ?: 0,
-                        hour = h,
-                        minute = m,
-                        repeatDaily = repeatDaily,
-                        enabled = enabled,
-                        segments = segments
+                        id = existing?.id ?: UUID.randomUUID().toString(),
+                        recipients = recipients.distinctBy { it.wxId },
+                        hour = hour, minute = minute, period = period,
+                        weekdays = weekdays, monthDays = monthDays, lastDay = lastDay, dates = dates,
+                        enabled = existing?.enabled ?: true,
+                        lastRun = existing?.lastRun ?: 0,
+                        lastResult = existing?.lastResult.orEmpty(),
+                        segments = segments,
                     )
-
+                    if (nextOccurrence(schedule) <= 0) {
+                        showToast("请选择未来的发送日期或有效的发送周期")
+                        return@Button
+                    }
                     onSave(schedule)
-                }) { Text(if (isEditing) "保存" else "添加") }
-            }
+                }) { Text("保存任务") }
+            },
         )
+    }
 
-        if (showSegmentTypeDialog) {
-            AlertDialogContent(
-                title = { Text("选择消息段类型") },
-                text = {
-                    DefaultColumn {
-                        MessageType.values().forEach { type ->
-                            AppearanceSettingsListItem(
-                                opensPicker = true,
-                                modifier = Modifier.clickable {
-                                    pendingSegmentType = type
-                                    tempContent = ""
-                                    tempFilePath = ""
-                                    tempDuration = "0"
-                                    showSegmentTypeDialog = false
-                                    showSegmentEditDialog = true
-                                },
-                                headlineContent = { Text(type.description) }
-                            )
-                        }
-                    }
-                },
-                dismissButton = { TextButton(onClick = { showSegmentTypeDialog = false }) { Text("取消") } },
-                confirmButton = {}
-            )
-        }
+    private fun changeOrder(list: List<MessageSegment>, from: Int, to: Int): List<MessageSegment>? =
+        if (from !in list.indices || to !in list.indices) null else list.toMutableList().apply { add(to, removeAt(from)) }
 
-        if (showSegmentEditDialog && pendingSegmentType != null) {
-            val type = pendingSegmentType!!
-            AlertDialogContent(
-                title = { Text("添加${type.description}消息段") },
-                text = {
-                    DefaultColumn {
-                        when (type) {
-                            MessageType.TEXT -> {
-                                OutlinedTextField(
-                                    value = tempContent,
-                                    onValueChange = { tempContent = it },
-                                    label = { Text("消息内容") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    minLines = 3
-                                )
-                            }
-                            MessageType.LINK -> {
-                                OutlinedTextField(
-                                    value = tempContent,
-                                    onValueChange = { tempContent = it },
-                                    label = { Text("链接URL") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    minLines = 2
-                                )
-                            }
-                            MessageType.VOICE -> {
-                                Button(
-                                    onClick = {
-                                        pickMediaFiles(type) { paths ->
-                                            paths.firstOrNull()?.let { tempFilePath = it }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择语音文件") }
-                                if (tempFilePath.isNotBlank()) {
-                                    Text(
-                                        "已选: ${tempFilePath.substringAfterLast('/')}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                OutlinedTextField(
-                                    value = tempDuration,
-                                    onValueChange = { tempDuration = it.filter { c -> c.isDigit() } },
-                                    label = { Text("语音时长（毫秒）") },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            MessageType.IMAGE, MessageType.VIDEO -> {
-                                Text(
-                                    "可一次选择多张${type.description}，选完自动加入消息段列表；" +
-                                        "同一任务的多个消息段会在设定时间按顺序连续发送（可用来一次发多条巡检图）。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Button(
-                                    onClick = {
-                                        pickMediaFiles(type) { paths ->
-                                            if (paths.isNotEmpty()) {
-                                                segments = segments + paths.map { path ->
-                                                    MessageSegment(type = type, filePath = path)
-                                                }
-                                                runCatching {
-                                                    android.widget.Toast.makeText(
-                                                        HostInfo.application,
-                                                        "已添加 ${paths.size} 个${type.description}消息段",
-                                                        android.widget.Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                                showSegmentEditDialog = false
-                                                pendingSegmentType = null
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择${type.description}（可多选）") }
-                            }
-                            MessageType.FILE -> {
-                                Button(
-                                    onClick = {
-                                        pickMediaFiles(type) { paths ->
-                                            paths.firstOrNull()?.let { tempFilePath = it }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择文件") }
-                                if (tempFilePath.isNotBlank()) {
-                                    Text(
-                                        "已选: ${tempFilePath.substringAfterLast('/')}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        showSegmentEditDialog = false
-                        pendingSegmentType = null
-                    }) { Text("取消") }
-                },
-                confirmButton = {
-                    if (type == MessageType.IMAGE || type == MessageType.VIDEO) {
-                        // 图片 / 视频在选择时已经直接写入 segments，这里只留一个关闭入口，
-                        // 避免再点「添加」加出一个空文件段的脏数据。
-                        TextButton(onClick = {
-                            showSegmentEditDialog = false
-                            pendingSegmentType = null
-                        }) { Text("完成") }
-                    } else {
-                        Button(onClick = {
-                            val newSegment = MessageSegment(
-                                type = type,
-                                content = tempContent,
-                                filePath = tempFilePath,
-                                duration = tempDuration.toIntOrNull() ?: 0
-                            )
-                            segments = segments + newSegment
-                            showSegmentEditDialog = false
-                            pendingSegmentType = null
-                        }) { Text("添加") }
-                    }
-                }
-            )
+    @Composable
+    private fun CompactEntry(title: String, value: String, onClick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(value, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End, style = MaterialTheme.typography.bodySmall)
+            Icon(MaterialSymbols.Outlined.Chevron_right, null, Modifier.size(20.dp))
         }
     }
 
     @Composable
-    private fun Spacer(modifier: Modifier) {
-        androidx.compose.foundation.layout.Spacer(modifier)
+    private fun ChoiceGrid(values: List<Int>, selected: Set<Int>, label: (Int) -> String, toggle: (Int) -> Unit) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            values.chunked(7).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    row.forEach { value ->
+                        val checked = value in selected
+                        Surface(onClick = { toggle(value) }, modifier = Modifier.weight(1f).height(34.dp),
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                            Box(contentAlignment = Alignment.Center) { Text(label(value), style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                    repeat(7 - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun DateSelectionDialog(initial: Set<String>, onDismiss: () -> Unit, onConfirm: (Set<String>) -> Unit) {
+        var selected by remember { mutableStateOf(initial) }
+        var month by remember { mutableStateOf(YearMonth.now()) }
+        val today = LocalDate.now()
+        AlertDialogContent(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            title = { Text("指定发送日期") },
+            text = {
+                DefaultColumn(scrollable = true) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ month = month.minusMonths(1) }, enabled = month > YearMonth.from(today)) {
+                            Icon(MaterialSymbols.Outlined.Chevron_left, "上月")
+                        }
+                        Text("${month.year}年${month.monthValue}月", Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        IconButton({ month = month.plusMonths(1) }) { Icon(MaterialSymbols.Outlined.Chevron_right, "下月") }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        weekLabels.forEach { day -> Text(day, Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelSmall) }
+                    }
+                    val leading = month.atDay(1).dayOfWeek.value - 1
+                    val cells = List(leading) { 0 } + (1..month.lengthOfMonth()).toList()
+                    cells.chunked(7).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            row.forEach { d ->
+                                if (d == 0) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                                else {
+                                    val date = month.atDay(d)
+                                    val chosen = date.toString() in selected
+                                    Surface(onClick = {
+                                        val key = date.toString()
+                                        selected = if (chosen) selected - key else selected + key
+                                    }, modifier = Modifier.weight(1f).height(32.dp),
+                                        enabled = date >= today || chosen, shape = RoundedCornerShape(7.dp),
+                                        color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                                        Box(contentAlignment = Alignment.Center) { Text(d.toString(), style = MaterialTheme.typography.bodySmall) }
+                                    }
+                                }
+                            }
+                            repeat(7 - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("已选 ${selected.size} 个日期", Modifier.weight(1f))
+                        TextButton({ selected = emptySet() }) { Text("清空") }
+                    }
+                    if (selected.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 88.dp)) {
+                        items(selected.sorted()) { date ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(date, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                TextButton({ selected = selected - date }) { Text("移除") }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = { TextButton(onDismiss) { Text("取消") } },
+            confirmButton = { Button(onClick = { onConfirm(selected) }) { Text("确定") } },
+        )
+    }
+
+    @Composable
+    private fun SegmentEditorDialog(existing: MessageSegment?, onDismiss: () -> Unit, onConfirm: (List<MessageSegment>) -> Unit) {
+        var type by remember { mutableStateOf(existing?.type ?: MessageType.TEXT) }
+        var content by remember { mutableStateOf(existing?.content.orEmpty()) }
+        var paths by remember { mutableStateOf(listOfNotNull(existing?.filePath?.takeIf { it.isNotBlank() })) }
+        var duration by remember { mutableStateOf(existing?.duration?.toString() ?: "0") }
+        AlertDialogContent(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            title = { Text(if (existing == null) "添加消息段" else "编辑消息段") },
+            text = {
+                DefaultColumn(scrollable = true) {
+                    // 六种类型同窗选择，采用两行小型选项避免挤压标签。
+                    MessageType.entries.chunked(3).forEach { types ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            types.forEach { candidate ->
+                                Surface(onClick = {
+                                    if (type != candidate) {
+                                        type = candidate
+                                        content = ""; paths = emptyList(); duration = "0"
+                                    }
+                                }, modifier = Modifier.weight(1f).height(36.dp), shape = RoundedCornerShape(8.dp),
+                                    color = if (type == candidate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (type == candidate) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                                    Box(contentAlignment = Alignment.Center) { Text(candidate.description) }
+                                }
+                            }
+                        }
+                    }
+                    if (type == MessageType.TEXT || type == MessageType.LINK) {
+                        OutlinedTextField(content, { content = it }, label = { Text(if (type == MessageType.TEXT) "消息内容" else "链接URL") },
+                            minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        val multiple = type == MessageType.IMAGE || type == MessageType.VIDEO
+                        Button(onClick = { val picking = type; pickMediaFiles(picking) { picked -> if (type == picking) paths = picked } },
+                            modifier = Modifier.fillMaxWidth()) { Text("选择${type.description}" + if (multiple) "（可多选）" else "") }
+                        if (paths.isNotEmpty()) Text("已选 ${paths.size} 个文件\n${paths.take(2).joinToString("\n") { it.substringAfterLast('/') }}",
+                            maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        if (type == MessageType.VOICE) OutlinedTextField(duration, { duration = it.filter(Char::isDigit) },
+                            label = { Text("语音时长（毫秒）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            dismissButton = { TextButton(onDismiss) { Text("取消") } },
+            confirmButton = {
+                Button(onClick = {
+                    if (type == MessageType.TEXT || type == MessageType.LINK) {
+                        if (content.isBlank()) { showToast("请输入消息内容"); return@Button }
+                        onConfirm(listOf(MessageSegment(type, content = content)))
+                    } else {
+                        if (paths.isEmpty()) { showToast("请选择文件"); return@Button }
+                        onConfirm(paths.map { MessageSegment(type, filePath = it, duration = duration.toIntOrNull() ?: 0) })
+                    }
+                }) { Text("确定") }
+            },
+        )
     }
 }

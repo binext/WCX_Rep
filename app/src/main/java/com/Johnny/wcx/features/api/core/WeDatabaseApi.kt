@@ -18,6 +18,7 @@ import com.Johnny.wcx.features.api.core.models.WeContact
 import com.Johnny.wcx.features.api.core.models.WeGroup
 import com.Johnny.wcx.features.api.core.models.WeMessage
 import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
+import com.Johnny.wcx.features.api.core.models.OfficialAccountKind
 import com.Johnny.wcx.features.api.net.models.protobuf.ChatRoomDataProto
 import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature
@@ -901,14 +902,23 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
      * 获取【公众号】
      */
     fun getOfficialAccounts(): List<WeOfficialAccount> {
-        return executeQuery(SqlStatements.OFFICIAL_LIST).map { row ->
+        val rows = executeQuery(SqlStatements.OFFICIAL_LIST)
+        val kinds = getOfficialAccountKinds()
+        return rows.map { row ->
             WeOfficialAccount(
                 wxId = row.str("username"),
                 nickname = row.str("nickname"),
-                avatarUrl = row.str("avatarUrl")
+                avatarUrl = row.str("avatarUrl"),
+                kind = kinds[row.str("username")] ?: OfficialAccountKind.UNKNOWN,
             )
         }
     }
+
+    /** bizinfo.type 缺失或其他值时保留未知，不根据账号名猜测。 */
+    fun getOfficialAccountKinds(): Map<String, OfficialAccountKind> =
+        executeQuery("SELECT username, type FROM bizinfo").associate { row ->
+            row.str("username") to OfficialAccountKind.fromBizType(row["type"])
+        }
 
     /**
      * 获取【消息】
@@ -1077,12 +1087,23 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
     fun getLastMessageTimes(): Map<String, Long> {
         return try {
             executeQuery(SqlStatements.LAST_MESSAGE_TIMES).associate { row ->
-                row.str("talker") to row.long("lastTime")
+                row.str("talker") to normalizeMessageTimestampMillis(row["lastTime"])
             }
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to get last message times", e)
             emptyMap()
         }
+    }
+
+    /** 微信消息时间可能按秒或毫秒保存；只接受合理年代的时间，统一输出毫秒。 */
+    fun normalizeMessageTimestampMillis(raw: Any?): Long {
+        val value = raw?.toString()?.toLongOrNull() ?: return 0L
+        val millis = when (value) {
+            in 946684800L..9999999999L -> value * 1000L
+            in 946684800000L..9999999999999L -> value
+            else -> return 0L
+        }
+        return millis.takeIf { it <= System.currentTimeMillis() + 86400000L } ?: 0L
     }
 
     /**

@@ -35,11 +35,24 @@ data class WeGroup(
         get() = nickname
 }
 
+enum class OfficialAccountKind(val label: String) {
+    SUBSCRIPTION("订阅号"), SERVICE("服务号"), UNKNOWN("类型未知");
+
+    companion object {
+        fun fromBizType(value: Any?): OfficialAccountKind = when (value?.toString()?.toIntOrNull()) {
+            0 -> SUBSCRIPTION
+            1 -> SERVICE
+            else -> UNKNOWN
+        }
+    }
+}
+
 // 公众号信息模型
 data class WeOfficialAccount(
     override val wxId: String,
     override val nickname: String,
-    override val avatarUrl: String
+    override val avatarUrl: String,
+    val kind: OfficialAccountKind = OfficialAccountKind.UNKNOWN,
 ) : IWeContact {
     override val displayName: String
         get() = nickname

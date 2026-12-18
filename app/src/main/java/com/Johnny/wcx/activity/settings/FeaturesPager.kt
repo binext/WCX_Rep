@@ -96,7 +96,7 @@ internal val CATEGORY_COLORS = listOf(
 )
 
 @Composable
-fun FeaturesPager(onOpenCategory: (String) -> Unit) {
+fun FeaturesPager(onOpenCategory: (String) -> Unit, backEnabled: Boolean = true) {
     val showAprilFools = remember { LocalDate.now().isAprilFools }
 
     val queryState = rememberTextFieldState()
@@ -117,7 +117,7 @@ fun FeaturesPager(onOpenCategory: (String) -> Unit) {
 
     // A back press while searching clears the query first (after the IME's own
     // back has dismissed the keyboard) rather than exiting the module settings.
-    BackHandler(enabled = searching) { queryState.clearText() }
+    BackHandler(enabled = backEnabled && searching) { queryState.clearText() }
 
     MiuixListScaffold(title = "功能") {
         item {

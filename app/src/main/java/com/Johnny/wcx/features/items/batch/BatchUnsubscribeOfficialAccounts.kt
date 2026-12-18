@@ -30,6 +30,7 @@ import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
+import com.Johnny.wcx.features.api.core.models.OfficialAccountKind
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
@@ -143,7 +144,8 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
         val username: String,
         val nickname: String,
         val remark: String,
-        val lastActive: Long,
+        val lastMessage: Long,
+        val kind: OfficialAccountKind,
         val avatarUrl: String,
     ) {
         val title: String get() = remark.ifBlank { nickname }.ifBlank { username }
@@ -156,20 +158,18 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
             SELECT r.username AS username,
                    IFNULL(r.nickname, '') AS nickname,
                    IFNULL(r.conRemark, '') AS conRemark,
-                   IFNULL(c.conversationTime, 0) AS conversationTime,
+                   b.type AS bizType,
                    COALESCE(NULLIF(i.reserved2, ''), i.reserved1, '') AS avatarUrl
             FROM rcontact r
             LEFT JOIN img_flag i ON i.username = r.username
-            LEFT JOIN rconversation c ON c.username = r.username
+            INNER JOIN bizinfo b ON b.username = r.username
             WHERE r.username GLOB 'gh_*'
               AND (r.type & 1) != 0
               AND (r.verifyFlag & 8) != 0
-              AND EXISTS (
-                  SELECT 1 FROM bizinfo b
-                  WHERE b.username = r.username AND b.type IN (0, 1)
-              )
+              AND b.type IN (0, 1)
             """.trimIndent()
         )
+        val times = WeDatabaseApi.getLastMessageTimes()
         val result = ArrayList<BizAccount>(rows.size)
         for (row in rows) {
             val username = row["username"]?.toString().orEmpty()
@@ -178,11 +178,12 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
                 username = username,
                 nickname = row["nickname"]?.toString().orEmpty(),
                 remark = row["conRemark"]?.toString().orEmpty(),
-                lastActive = (row["conversationTime"] as? Number)?.toLong() ?: 0L,
+                lastMessage = times[username] ?: 0L,
+                kind = OfficialAccountKind.fromBizType(row["bizType"]),
                 avatarUrl = row["avatarUrl"]?.toString().orEmpty(),
             )
         }
-        return result
+        return result.distinctBy { it.username }
     }
 
     // ------------------------------------------------------------------ UI
@@ -208,8 +209,8 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
 
     private fun showSelector(context: ComponentActivity, accounts: List<BizAccount>) {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val times = accounts.associate { it.username to it.lastActive }
-        val contacts = accounts.map { WeOfficialAccount(it.username, it.title, it.avatarUrl) }
+        val times = accounts.associate { it.username to it.lastMessage }
+        val contacts = accounts.map { WeOfficialAccount(it.username, it.title, it.avatarUrl, it.kind) }
         showComposeDialog(context) {
             var byActive by remember { mutableStateOf(sortByActive) }
             var native by remember { mutableStateOf(useNative) }
@@ -219,9 +220,10 @@ object BatchUnsubscribeOfficialAccounts : ClickableFeature(), IResolveDex {
                 initialSelectedWxIds = emptySet(),
                 confirmLabel = "确认取关",
                 subtitleProvider = { contact ->
-                    val lastActive = times[contact.wxId] ?: 0L
-                    if (lastActive > 0L) "最后活跃 ${formatter.format(Date(lastActive * 1000L))}"
-                    else "无会话记录"
+                    val lastMessage = times[contact.wxId] ?: 0L
+                    val kind = (contact as? WeOfficialAccount)?.kind?.label ?: "类型未知"
+                    if (lastMessage > 0L) "$kind · 最近消息 ${formatter.format(Date(lastMessage))}"
+                    else "$kind · 暂无消息记录"
                 },
                 header = {
                     AppearanceSettingsSection("取关方式") {

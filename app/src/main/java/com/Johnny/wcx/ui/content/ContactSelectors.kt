@@ -105,6 +105,7 @@ import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.api.core.models.WeContact
 import com.Johnny.wcx.features.api.core.models.WeGroup
 import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
+import com.Johnny.wcx.features.api.core.models.OfficialAccountKind
 import com.Johnny.wcx.features.items.chat.ConversationAggregation
 import com.Johnny.wcx.features.items.chat.ConversationGrouping
 import com.Johnny.wcx.preferences.WePrefs
@@ -128,6 +129,9 @@ enum class FilterType(val displayNameRes: String) {
     FRIENDS("好友"),
     GROUPS("群聊"),
     OFFICIAL_ACCOUNTS("公众号"),
+    SUBSCRIPTIONS("订阅号"),
+    SERVICES("服务号"),
+    OFFICIAL_UNKNOWN("类型未知"),
     OTHERS("其他"),
 }
 
@@ -241,7 +245,7 @@ fun BaseContactSelector(
 
     var friendWxIds by remember { mutableStateOf(emptySet<String>()) }
     var groupWxIds by remember { mutableStateOf(emptySet<String>()) }
-    var officialAccountWxIds by remember { mutableStateOf(emptySet<String>()) }
+    var officialAccountsById by remember { mutableStateOf(emptyMap<String, OfficialAccountKind>()) }
     var allLabels by remember { mutableStateOf(emptyList<WeContactLabelApi.ContactLabel>()) }
     var labelContactsMap by remember { mutableStateOf(emptyMap<String, Set<String>>()) }
     var aggregationOptions by remember { mutableStateOf(emptyList<ContactFilterOption>()) }
@@ -258,7 +262,7 @@ fun BaseContactSelector(
                 if (WeDatabaseApi.isReady) {
                     val friends = WeDatabaseApi.getFriends().map { it.wxId }.toSet()
                     val groups = WeDatabaseApi.getGroups().map { it.wxId }.toSet()
-                    val officialAccounts = WeDatabaseApi.getOfficialAccounts().map { it.wxId }.toSet()
+                    val officialAccounts = WeDatabaseApi.getOfficialAccounts().associate { it.wxId to it.kind }
                     val labels = WeContactLabelApi.getAllLabels()
                     val labelMap = labels.associate { label ->
                         label.labelName to WeContactLabelApi.getContactsByLabelId(label.labelId).toSet()
@@ -285,7 +289,7 @@ fun BaseContactSelector(
                     withContext(Dispatchers.Main) {
                         friendWxIds = friends
                         groupWxIds = groups
-                        officialAccountWxIds = officialAccounts
+                        officialAccountsById = officialAccounts
                         allLabels = labels
                         labelContactsMap = labelMap
                         aggregationOptions = aggregation
@@ -373,65 +377,53 @@ fun BaseContactSelector(
         }
     }
 
-    val typeCounts = remember(filteredContacts, friendWxIds, groupWxIds, officialAccountWxIds) {
-        var friends = 0
-        var groups = 0
-        var officialAccounts = 0
-        var others = 0
-        for (contact in filteredContacts) {
-            val isGroup = contact is WeGroup || contact.wxId.endsWith("@chatroom") || contact.wxId in groupWxIds
-            val isOfficial = contact is WeOfficialAccount || contact.wxId.startsWith("gh_") || contact.wxId in officialAccountWxIds
-            val isFriend = contact.wxId in friendWxIds || contact is WeContact && !isGroup && !isOfficial && contact.type and 1 != 0
-            when {
-                isGroup -> groups++
-                isOfficial -> officialAccounts++
-                isFriend -> friends++
-                else -> others++
+    // 公共分类与计数走同一套规则，单选、多选、批量操作不再各自判断。
+    fun classify(contact: IWeContact): FilterType {
+        if (contact is WeGroup || contact.wxId.endsWith("@chatroom") || contact.wxId in groupWxIds) return FilterType.GROUPS
+        if (contact is WeOfficialAccount || contact.wxId.startsWith("gh_") || contact.wxId in officialAccountsById) {
+            val kind = (contact as? WeOfficialAccount)?.kind
+                ?.takeUnless { it == OfficialAccountKind.UNKNOWN }
+                ?: officialAccountsById[contact.wxId]
+                ?: OfficialAccountKind.UNKNOWN
+            return when (kind) {
+                OfficialAccountKind.SUBSCRIPTION -> FilterType.SUBSCRIPTIONS
+                OfficialAccountKind.SERVICE -> FilterType.SERVICES
+                OfficialAccountKind.UNKNOWN -> FilterType.OFFICIAL_UNKNOWN
             }
         }
-        mapOf(
-            FilterType.ALL to filteredContacts.size,
-            FilterType.FRIENDS to friends,
-            FilterType.GROUPS to groups,
-            FilterType.OFFICIAL_ACCOUNTS to officialAccounts,
-            FilterType.OTHERS to others
-        )
+        return if (contact.wxId in friendWxIds || contact is WeContact && contact.type and 1 != 0)
+            FilterType.FRIENDS else FilterType.OTHERS
     }
 
-    // Row visibility is decided from the full contact list so that filter rows do not
-    // disappear while a search query is active (the filters still apply, hiding them is confusing).
-    val allTypeCounts = remember(allContacts, friendWxIds, groupWxIds, officialAccountWxIds) {
-        var friends = 0
-        var groups = 0
-        var officialAccounts = 0
-        var others = 0
-        for (contact in allContacts) {
-            val isGroup = contact is WeGroup || contact.wxId.endsWith("@chatroom") || contact.wxId in groupWxIds
-            val isOfficial = contact is WeOfficialAccount || contact.wxId.startsWith("gh_") || contact.wxId in officialAccountWxIds
-            val isFriend = contact.wxId in friendWxIds || contact is WeContact && !isGroup && !isOfficial && contact.type and 1 != 0
-            when {
-                isGroup -> groups++
-                isOfficial -> officialAccounts++
-                isFriend -> friends++
-                else -> others++
-            }
+    val officialTypes = setOf(FilterType.SUBSCRIPTIONS, FilterType.SERVICES, FilterType.OFFICIAL_UNKNOWN)
+    fun matchesType(contact: IWeContact, type: FilterType): Boolean =
+        type == FilterType.ALL || classify(contact).let {
+            if (type == FilterType.OFFICIAL_ACCOUNTS) it in officialTypes else it == type
         }
-        mapOf(
-            FilterType.ALL to allContacts.size,
-            FilterType.FRIENDS to friends,
-            FilterType.GROUPS to groups,
-            FilterType.OFFICIAL_ACCOUNTS to officialAccounts,
-            FilterType.OTHERS to others
-        )
+
+    fun countTypes(contacts: List<IWeContact>): Map<FilterType, Int> {
+        val counts = contacts.groupingBy(::classify).eachCount().toMutableMap()
+        counts[FilterType.ALL] = contacts.size
+        counts[FilterType.OFFICIAL_ACCOUNTS] = officialTypes.sumOf { counts[it] ?: 0 }
+        return counts
     }
 
+    val typeCounts = remember(filteredContacts, friendWxIds, groupWxIds, officialAccountsById) {
+        countTypes(filteredContacts)
+    }
+    val allTypeCounts = remember(allContacts, friendWxIds, groupWxIds, officialAccountsById) {
+        countTypes(allContacts)
+    }
     val availableTypes = remember(allTypeCounts) {
         FilterType.entries.filter { type ->
-            type == FilterType.ALL || allTypeCounts[type] ?: 0 > 0
+            type == FilterType.ALL || (allTypeCounts[type] ?: 0) > 0 &&
+                !(type == FilterType.OFFICIAL_ACCOUNTS && allTypeCounts[type] == allTypeCounts[FilterType.ALL])
         }
     }
     val showTypeFilterRow = remember(availableTypes, isFiltersLoaded) { isFiltersLoaded && availableTypes.size > 2 }
-
+    LaunchedEffect(availableTypes) {
+        if (selectedType !in availableTypes) selectedType = FilterType.ALL
+    }
 
     val labelCounts = remember(filteredContacts, labelContactsMap) {
         labelContactsMap.mapValues { (_, wxIds) ->
@@ -462,19 +454,9 @@ fun BaseContactSelector(
     }
     val showFilterModeRow = availableFilterModes.isNotEmpty()
 
-    val displayedContacts = remember(filteredContacts, selectedType, filterMode, selectedLabelName, selectedAggregationId, selectedGroupingId, friendWxIds, groupWxIds, officialAccountWxIds, labelContactsMap, aggregationOptions, groupingOptions) {
+    val displayedContacts = remember(filteredContacts, selectedType, filterMode, selectedLabelName, selectedAggregationId, selectedGroupingId, friendWxIds, groupWxIds, officialAccountsById, labelContactsMap, aggregationOptions, groupingOptions) {
         filteredContacts.filter { contact ->
-            val isGroup = contact is WeGroup || contact.wxId.endsWith("@chatroom") || contact.wxId in groupWxIds
-            val isOfficial = contact is WeOfficialAccount || contact.wxId.startsWith("gh_") || contact.wxId in officialAccountWxIds
-            val isFriend = contact.wxId in friendWxIds || contact is WeContact && !isGroup && !isOfficial && contact.type and 1 != 0
-
-            val matchesType = when (selectedType) {
-                FilterType.ALL -> true
-                FilterType.FRIENDS -> isFriend
-                FilterType.GROUPS -> isGroup
-                FilterType.OFFICIAL_ACCOUNTS -> isOfficial
-                FilterType.OTHERS -> !isFriend && !isGroup && !isOfficial
-            }
+            val matchesType = matchesType(contact, selectedType)
 
             val matchesMode = when (filterMode) {
                 ContactFilterMode.LABELS -> selectedLabelName == null || contact.wxId in (labelContactsMap[selectedLabelName] ?: emptySet())
@@ -490,7 +472,7 @@ fun BaseContactSelector(
         if (sortMode == SortMode.LAST_MESSAGE_TIME) {
             val times = lastMessageTimes ?: emptyMap()
             val sorted = if (sortReversed) {
-                displayedContacts.sortedBy { times[it.wxId] ?: Long.MIN_VALUE }
+                displayedContacts.sortedBy { times[it.wxId]?.takeIf { t -> t > 0L } ?: Long.MAX_VALUE }
             } else {
                 displayedContacts.sortedByDescending { times[it.wxId] ?: Long.MIN_VALUE }
             }
@@ -669,7 +651,7 @@ fun BaseContactSelector(
                                                     FilterType.ALL -> MaterialSymbols.Outlined.Search
                                                     FilterType.FRIENDS -> MaterialSymbols.Outlined.Person
                                                     FilterType.GROUPS -> MaterialSymbols.Outlined.Groups
-                                                    FilterType.OFFICIAL_ACCOUNTS -> MaterialSymbols.Outlined.Chat
+                                                    FilterType.OFFICIAL_ACCOUNTS, FilterType.SUBSCRIPTIONS, FilterType.SERVICES, FilterType.OFFICIAL_UNKNOWN -> MaterialSymbols.Outlined.Chat
                                                     FilterType.OTHERS -> MaterialSymbols.Outlined.Tag
                                                 },
                                                 contentDescription = displayName,

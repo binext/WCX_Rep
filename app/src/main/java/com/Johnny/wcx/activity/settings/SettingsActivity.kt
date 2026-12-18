@@ -379,7 +379,7 @@ private fun MainPagerScreen(
                             onOpenSettings = { scope.launch { pagerState.animateScrollToPage(3) } },
                             onOpenScript = { h.Hchat.ui.miuix.MiuixSettingsPage.showScriptPlugin(context) },
                         )
-                        1 -> FeaturesPager(onOpenCategory = onOpenCategory)
+                        1 -> FeaturesPager(onOpenCategory = onOpenCategory, backEnabled = backEnabled && pagerState.currentPage == 1)
                         2 -> LogsPager()
                         else -> SettingsPager(
                             onOpenAi = onOpenAi,

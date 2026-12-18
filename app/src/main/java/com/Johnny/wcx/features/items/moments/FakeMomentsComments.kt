@@ -170,7 +170,7 @@ object FakeMomentsComments : ClickableFeature(), WeMomentsContextMenuApi.IMenuIt
                                 "共 ${templates.size} 条，勾选后可批量删除",
                                 style = MaterialTheme.typography.labelSmall,
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            ScrollableList(maxHeight = 160.dp) {
                                 templates.forEach { item ->
                                     CompactTemplateRow(
                                         text = item,

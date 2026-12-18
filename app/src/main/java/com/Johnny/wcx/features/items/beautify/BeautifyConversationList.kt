@@ -11,7 +11,7 @@ import android.graphics.drawable.InsetDrawable
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.doOnPreDraw
-import android.widget.ImageView
+import android.widget.AdapterView
 import android.widget.ListView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -56,6 +56,7 @@ import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.isDarkMode
 import com.Johnny.wcx.utils.android.runOnUiThread
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
@@ -83,8 +84,6 @@ object BeautifyConversationList : ClickableFeature() {
 
     private const val TAG = "BeautifyConversationList"
     private const val LAUNCHER_CLASS = "com.tencent.mm.ui.LauncherUI"
-    private const val LAUNCHER_CONTAINER_ID = 2131377614
-    private const val CHATTING_SNAPSHOT_ID = 2131383059
 
     private var presetName by prefOption(
         "beautify_conversation_list_preset",
@@ -125,6 +124,9 @@ object BeautifyConversationList : ClickableFeature() {
 
     private data class SelectorState(val original: Drawable?, val transparent: Drawable)
 
+    private var clickedRow: WeakReference<View>? = null
+    private var clickedList: WeakReference<ListView>? = null
+
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
@@ -134,6 +136,10 @@ object BeautifyConversationList : ClickableFeature() {
     private val usernameFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
 
     private val bindListener = WeConversationListViewApi.IBindViewListener { param, row, conversation, context ->
+        if (clickedRow?.get() === row && row.parent == null) {
+            clickedRow = null
+            clickedList = null
+        }
         val preset = selectedPreset
         (param.args[2] as? ListView)?.let { list -> updateListSelector(list, preset) }
         applyRowVisuals(row, conversation, context, preset)
@@ -141,74 +147,97 @@ object BeautifyConversationList : ClickableFeature() {
 
     override fun onEnable() {
         WeConversationListViewApi.addListener(bindListener)
+        installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
         updateDividerRequest()
     }
 
+    /** 在宿主 onItemClick / 聊天预览截图之前终止真正触发导航的那一行的按压态。 */
+    private fun installConversationClickCleanup() {
+        val method = AdapterView::class.java.getDeclaredMethod(
+            "performItemClick", View::class.java, Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!,
+        )
+        method.hookBefore {
+            if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return@hookBefore
+            val list = thisObject as? ListView ?: return@hookBefore
+            val row = args[0] as? View ?: return@hookBefore
+            if (row !in rowStates || list !in selectors) return@hookBefore
+            clickedRow = WeakReference(row)
+            clickedList = WeakReference(list)
+            cleanClickedRow("click")
+        }
+    }
+
+    /** 不改变选中、激活、置顶或未读状态，只结束按压及 Drawable 的退出动画。 */
+    private fun clearPressedTree(view: View): Int {
+        var count = 0
+        if (view.isPressed) {
+            view.isPressed = false
+            count++
+        }
+        view.jumpDrawablesToCurrentState()
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) count += clearPressedTree(view.getChildAt(i))
+        }
+        return count
+    }
+
+    private fun describeClickedRow(row: View): String =
+        "pressed=${row.isPressed} selected=${row.isSelected} activated=${row.isActivated}" +
+            " bg=${row.background?.javaClass?.simpleName} fg=${row.foreground?.javaClass?.simpleName}"
+
+    private fun cleanClickedRow(stage: String) {
+        if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return
+        val row = clickedRow?.get() ?: return
+        val list = clickedList?.get() ?: return
+        if (row.parent !== list || !row.isAttachedToWindow) return
+        val state = rowStates[row] ?: return
+        val before = describeClickedRow(row)
+        if (list.isPressed) list.isPressed = false
+        list.jumpDrawablesToCurrentState()
+        val count = clearPressedTree(row)
+        // 只针对未发生重绑的当前行恢复已计算好的美化背景，不改整表或返回窗口。
+        state.moduleBackground?.let { background ->
+            if (row.background !== background) setRowBackground(row, state, background)
+        }
+        WeLogger.i(TAG, "会话点击态 $stage clear=$count $before -> ${describeClickedRow(row)}")
+    }
+
     private fun installLiveConversationReturn() {
-        runCatching {
-            // 8.0.80：_performOnSettleImpl 和 closeChatting 负责内嵌聊天的返回过渡。
+        // 8.0.80 的两种返回共用 closeChatting；不再强行删除微信的返回预览层。
+        val (activityField, settle, close) = runCatching {
             val controller = HostInfo.application.classLoader.loadClass("com.tencent.mm.ui.NewChattingTabUI")
             val activityField = controller.getDeclaredField("a").apply { isAccessible = true }
             val boolean = Boolean::class.javaPrimitiveType!!
-            val settle = controller.getDeclaredMethod("a", boolean, Int::class.javaPrimitiveType)
-            val close = controller.getDeclaredMethod("g", boolean)
-            settle.hookBefore {
-                if (args[0] != true) return@hookBefore
-                val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
-                launcherForReturn(activity)?.let { clearLauncherSnapshot(activity, it) }
+            Triple(activityField, controller.getDeclaredMethod("a", boolean, Int::class.javaPrimitiveType!!),
+                controller.getDeclaredMethod("g", boolean))
+        }.getOrElse {
+            WeLogger.w(TAG, "会话返回点击态入口不可用", it)
+            return
+        }
+        settle.hookBefore {
+            if (args[0] == true) cleanClickedRow("settle")
+        }
+        close.hookBefore { cleanClickedRow("close-before") }
+        close.hookAfter {
+            if (result == false) return@hookAfter
+            cleanClickedRow("close-after")
+            val activity = activityField.get(thisObject) as? Activity ?: return@hookAfter
+            if (activity.javaClass.name != LAUNCHER_CLASS) return@hookAfter
+            val decor = activity.window.decorView
+            if (!decor.isAttachedToWindow) return@hookAfter
+            decor.doOnPreDraw {
+                cleanClickedRow("return-first-draw")
+                clickedRow = null
+                clickedList = null
             }
-            close.hookBefore {
-                val activity = activityField.get(thisObject) as? Activity ?: return@hookBefore
-                launcherForReturn(activity)?.let { clearLauncherSnapshot(activity, it) }
-            }
-            close.hookAfter {
-                if (result == false) return@hookAfter
-                val activity = activityField.get(thisObject) as? Activity ?: return@hookAfter
-                val launcher = launcherForReturn(activity) ?: return@hookAfter
-                // 宿主可能在 closeChatting 内重新挂载预览，回调结束后再检查一次。
-                val removed = clearLauncherSnapshot(activity, launcher)
-                val decor = activity.window.decorView
-                if (!decor.isAttachedToWindow) return@hookAfter
-                decor.doOnPreDraw {
-                    if (!isActive) return@doOnPreDraw
-                    val first = describeReturnFrame(decor, launcher)
-                    decor.postOnAnimation {
-                        if (!isActive || !decor.isAttachedToWindow) return@postOnAnimation
-                        val next = describeReturnFrame(decor, launcher)
-                        WeLogger.i(TAG, "会话返回绘制：snapshotCleared=$removed first=$first next=$next")
-                    }
-                }
-            }
-        }.onFailure { WeLogger.w(TAG, "会话返回兼容入口不可用", it) }
-    }
-
-    private fun describeReturnFrame(decor: View, launcher: View): String {
-        val snapshot = decor.findViewById<ImageView>(CHATTING_SNAPSHOT_ID)
-        val windowColor = (decor.background as? ColorDrawable)?.color?.toUInt()?.toString(16)
-        val list = selectors.keys.firstOrNull { it.rootView === decor && it.isShown }
-        val launcherChildren = (launcher as? ViewGroup)?.childCount
-        return "home=${launcher.visibility}/${launcher.alpha}/${launcher.width}x${launcher.height}" +
-            "/children=$launcherChildren listRows=${list?.childCount} pendingLayout=${launcher.isLayoutRequested}" +
-            " preview=${snapshot?.visibility}/${snapshot?.drawable != null} window=$windowColor"
-    }
-
-    private fun launcherForReturn(activity: Activity): View? {
-        if (selectedPreset == ConversationListPreset.NO_LAYOUT || activity.javaClass.name != LAUNCHER_CLASS) return null
-        return activity.window.peekDecorView()?.findViewById(LAUNCHER_CONTAINER_ID)
-    }
-
-    private fun clearLauncherSnapshot(activity: Activity, launcher: View): Boolean {
-        val snapshot = activity.window.peekDecorView()?.findViewById<ImageView>(CHATTING_SNAPSHOT_ID)
-        if (snapshot?.drawable == null || snapshot.tag !== launcher) return false
-        if (launcher.visibility != View.VISIBLE) launcher.visibility = View.VISIBLE
-        snapshot.visibility = View.GONE
-        snapshot.setImageDrawable(null)
-        return true
+        }
     }
 
     override fun onDisable() {
         WeConversationListViewApi.removeListener(bindListener)
+        clickedRow = null
+        clickedList = null
         runOnUiThread {
             if (isActive) return@runOnUiThread
             rowStates.forEach(::restoreRowBaseline)
