@@ -9,6 +9,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.core.view.doOnAttach
+import androidx.core.view.doOnPreDraw
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ListItem
@@ -38,6 +40,8 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.nul
 import com.Johnny.wcx.utils.reflection.BString
 import com.Johnny.wcx.utils.reflection.bool
+import de.robv.android.xposed.XposedBridge
+import java.lang.reflect.Method
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.WeakHashMap
@@ -49,6 +53,10 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
 
     private const val TAG = "ModifyWalletBalanceDisplay"
     private const val KINDA_PAGE = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+    private const val WECHAT_8080 = 3220L
+    private const val MONEY_VIEW = "com.tencent.mm.plugin.wallet_core.ui.view.WcPayMoneyLoadingView"
+    private const val KINDA_MONEY_VIEW = "com.tencent.kinda.framework.widget.base.KindaMoneyLoadingView"
+    private const val KINDA_MAIN_FRAGMENT = "com.tencent.kinda.framework.app.MainFragment"
     private const val WALLET_MALL = "com.tencent.mm.plugin.mall.ui.MallIndexUI"
     private const val WALLET_CELL = "com.tencent.mm.plugin.mall.ui.MallWalletSectionCellView"
     private const val WALLET_LAUNCH_TIMEOUT_MS = 2_500L
@@ -116,16 +124,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
     }
 
-    // 8.0.80 的钱包条目通过微信自己的点击分发器进入业务页。
-    private val methodWalletCellClick by dexMethod(allowFailure = true) {
-        searchPackages("com.tencent.mm.plugin.mall.ui")
-        matcher {
-            name = "onRealClick"
-            paramTypes("android.view.View")
-            usingStrings("lqtOnClickRedDotReq, redDotID: %s")
-        }
-    }
-
     private val methodStartLqtDetail by dexMethod(allowFailure = true) {
         matcher {
             declaredClass = "com.tencent.kinda.framework.WxCrossServices"
@@ -161,11 +159,19 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
     private var lqtRealtimeOffsetYuan by prefOption(KEY_LQT_REALTIME_OFFSET, "")
 
     override fun onEnable() {
+        if (HostInfo.versionCode == WECHAT_8080) {
+            installWallet8080()
+            return
+        }
+        installLegacyWallet()
+    }
+
+    private fun installLegacyWallet() {
         val lqtEntry = if (methodStartLqtDetail.isPlaceholder) methodOpenLqtDetail else methodStartLqtDetail
         if (!lqtEntry.isPlaceholder) {
             lqtEntry.hookBefore { rememberWalletEntry(true) }
         }
-        if (!trackNativeWalletCellClicks()) trackWalletEntryClicks()
+        trackWalletEntryClicks()
         Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java).hookBefore {
             val activity = thisObject as Activity
             if (activity.javaClass.name == KINDA_PAGE) bindWalletPage(activity)
@@ -189,6 +195,221 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         }
     }
 
+    private enum class MoneyRole(val label: String) { BALANCE("零钱"), LQT("零钱通") }
+
+    private data class MoneyTarget(val role: MoneyRole, val source: String)
+    private data class MoneyRefresh(val text: String, val stopLoading: Boolean, val useNewMoneySetter: Boolean)
+
+    private val nativeRows = WeakHashMap<View, MoneyRole>()
+    private val kindaIds = WeakHashMap<View, String>()
+    private val kindaPages = WeakHashMap<View, String>()
+    private val kindaMoney = WeakHashMap<View, Unit>()
+    private val deferredMoney = WeakHashMap<View, MoneyRefresh>()
+
+    private fun installWallet8080() {
+        val loader = HostInfo.application.classLoader
+        val widget = loader.loadClass(MONEY_VIEW)
+        val primitiveBoolean = Boolean::class.javaPrimitiveType!!
+        val refresh = widget.getDeclaredMethod(
+            "f", String::class.java, primitiveBoolean, primitiveBoolean, primitiveBoolean,
+        )
+        runCatching { installNativeRowBinding(loader) }
+            .onFailure { WeLogger.w(TAG, "钱包条目模型不可用", it) }
+        runCatching { installKindaViewBinding(loader) }
+            .onFailure { WeLogger.w(TAG, "Kinda 余额标识不可用", it) }
+
+        for (setter in listOf(methodSetFirstMoney, methodSetNewMoney, methodG)) {
+            if (setter.isPlaceholder) continue
+            setter.hookBefore {
+                val view = thisObject as? View ?: return@hookBefore
+                val raw = (args[0] as? String)?.takeIf(String::isNotBlank) ?: return@hookBefore
+                val page = kindaPageOf(view)
+                val target = identifyWalletTarget(view, page) ?: return@hookBefore
+                args[0] = displayMoney(raw, target, page)
+            }
+        }
+
+        refresh.hookBefore {
+            val view = thisObject as? View ?: return@hookBefore
+            deferredMoney.remove(view)
+            val raw = (args[0] as? String)?.takeIf(String::isNotBlank) ?: return@hookBefore
+            val page = kindaPageOf(view)
+            val target = identifyWalletTarget(view, page)
+            if (target != null) {
+                args[0] = displayMoney(raw, target, page)
+            } else if (kindaMoney.containsKey(view)) {
+                // Kinda 可以在父布局和文案创建前先设置金额，首帧前用完整视图树再判断一次。
+                deferKindaMoney(view, refresh, MoneyRefresh(raw, args[1] == true, args[3] == true))
+            }
+        }
+    }
+
+    override fun onDisable() {
+        pendingWalletEntry.set(null)
+        synchronized(walletPages) { walletPages.clear() }
+        walletCells.clear()
+        nativeRows.clear()
+        kindaIds.clear()
+        kindaPages.clear()
+        kindaMoney.clear()
+        deferredMoney.clear()
+        loggedMoneyCallers.clear()
+    }
+
+    private fun installNativeRowBinding(loader: ClassLoader) {
+        val cell = loader.loadClass(WALLET_CELL)
+        val bind = cell.declaredMethods.singleOrNull {
+            val parameters = it.parameterTypes
+            it.name == "c" && parameters.size == 7 &&
+                parameters[1].name == "org.json.JSONObject" && parameters[3] == String::class.java
+        }
+        val rowKey = bind?.parameterTypes?.firstOrNull()?.getDeclaredField("i")?.apply { isAccessible = true }
+        if (bind == null || rowKey == null) {
+            WeLogger.w(TAG, "钱包条目绑定未找到，余额按可确认的标签处理")
+            return
+        }
+        val amountView = cell.getDeclaredField("t").apply { isAccessible = true }
+        bind.hookBefore {
+            val view = amountView.get(thisObject) as? View ?: return@hookBefore
+            val model = args[0]
+            val role = roleForViewId(model?.let { rowKey.get(it) as? String })
+            if (role != null) nativeRows[view] = role else nativeRows.remove(view)
+        }
+    }
+
+    private fun installKindaViewBinding(loader: ClassLoader) {
+        val kinda = loader.loadClass("com.tencent.kinda.framework.widget.base.MMKView")
+        val getView = kinda.getDeclaredMethod("getView")
+        kinda.getDeclaredMethod("setViewId", String::class.java).hookAfter {
+            val id = args[0] as? String ?: return@hookAfter
+            val view = getView.invoke(thisObject) as? View ?: return@hookAfter
+            if (roleForViewId(id) != null) kindaIds[view] = id else kindaIds.remove(view)
+        }
+
+        val loading = loader.loadClass(KINDA_MONEY_VIEW)
+        val loadingView = loading.getDeclaredField("loadingView").apply { isAccessible = true }
+        loading.getDeclaredMethod("createView", Context::class.java).hookAfter {
+            val view = loadingView.get(thisObject) as? View ?: return@hookAfter
+            kindaMoney[view] = Unit
+        }
+
+        val baseFragment = loader.loadClass("com.tencent.kinda.framework.widget.base.BaseFragment")
+        val mainFragment = loader.loadClass(KINDA_MAIN_FRAGMENT)
+        val getReportUrl = mainFragment.getDeclaredMethod("getReportUrl")
+        baseFragment.getDeclaredMethod("onViewCreated", View::class.java, Bundle::class.java).hookBefore {
+            if (!mainFragment.isInstance(thisObject)) return@hookBefore
+            val root = args[0] as? View ?: return@hookBefore
+            val page = (getReportUrl.invoke(thisObject) as? String)?.takeIf(String::isNotBlank) ?: return@hookBefore
+            kindaPages[root] = page.substringBefore('?').substringBefore('#').take(80)
+        }
+    }
+
+    private fun roleForViewId(id: String?): MoneyRole? = when (id) {
+        "balance_cell", "balance_entry_balnce_detail" -> MoneyRole.BALANCE
+        "lqt_cell" -> MoneyRole.LQT
+        else -> null
+    }
+
+    private fun kindaPageOf(view: View): String? {
+        var node: View? = view
+        while (node != null) {
+            kindaPages[node]?.let { return it }
+            node = node.parent as? View
+        }
+        return null
+    }
+
+    private fun identifyWalletTarget(view: View, page: String?): MoneyTarget? {
+        var node: View? = view
+        while (node != null) {
+            nativeRows[node]?.let { return MoneyTarget(it, "钱包原生条目") }
+            roleForViewId(kindaIds[node])?.let { return MoneyTarget(it, "Kinda 条目 ID") }
+            if (kindaPages.containsKey(node)) break
+            node = node.parent as? View
+        }
+
+        val activity = findActivity(view.context)
+        val isWalletMall = activity?.javaClass?.name?.startsWith(WALLET_MALL) == true
+        val isLqtDetail = page.equals("LQT|DetailUIPage", ignoreCase = true) ||
+            page.equals("lqtDetailUIPage", ignoreCase = true)
+        val isBalanceDetail = page.equals("balanceEntryUIPage", ignoreCase = true)
+        val isWalletPage = page.equals("wallet_page", ignoreCase = true)
+        if (isWalletMall || isWalletPage || isBalanceDetail || isLqtDetail ||
+            (page != null && kindaMoney.containsKey(view))
+        ) {
+            val role = walletRowLabel(view)
+            if (role != null) return MoneyTarget(role, "余额所在行的标签")
+        }
+        // 只使用控件所属的实际 Fragment，零钱入口页仍可能混有零钱通条目。
+        if (isLqtDetail) return MoneyTarget(MoneyRole.LQT, "零钱通详情页")
+        if (isBalanceDetail) {
+            val root = generateSequence(view) { it.parent as? View }.firstOrNull { kindaPages.containsKey(it) }
+            if (root != null && countMoneyViews(root, depth = 16) == 1) {
+                return MoneyTarget(MoneyRole.BALANCE, "零钱详情页主金额")
+            }
+        }
+        val screen = activity?.javaClass?.name.orEmpty()
+        return when (screen.substringAfterLast('.')) {
+            "WalletBalanceManagerUI", "WalletBalanceDetailUI" -> MoneyTarget(MoneyRole.BALANCE, "零钱详情页")
+            "WalletLqtDetailUI" -> MoneyTarget(MoneyRole.LQT, "零钱通详情页")
+            else -> null
+        }
+    }
+
+    private fun walletRowLabel(view: View): MoneyRole? {
+        var group = view.parent as? ViewGroup
+        repeat(4) {
+            val row = group ?: return null
+            if (kindaPages.containsKey(row) || countMoneyViews(row, depth = 8) > 1) return null
+            val role = walletLabelIn(row, depth = 3)
+            if (role != null) return if (role) MoneyRole.LQT else MoneyRole.BALANCE
+            group = row.parent as? ViewGroup
+        }
+        return null
+    }
+
+    private fun countMoneyViews(view: View, depth: Int): Int {
+        if (view.javaClass.name == MONEY_VIEW) return 1
+        if (depth == 0 || view !is ViewGroup) return 0
+        var count = 0
+        for (index in 0 until view.childCount) {
+            count += countMoneyViews(view.getChildAt(index), depth - 1)
+            if (count > 1) return count
+        }
+        return count
+    }
+
+    private fun displayMoney(raw: String, target: MoneyTarget, page: String?): String {
+        if (loggedMoneyCallers.add("8080|$page|${target.source}|${target.role}")) {
+            WeLogger.i(TAG, "余额绑定：页面=${page.orEmpty()}，来源=${target.source}，分流=${target.role.label}")
+        }
+        return applyConfig(raw, isLqt = target.role == MoneyRole.LQT)
+    }
+
+    private fun deferKindaMoney(view: View, method: Method, refresh: MoneyRefresh) {
+        deferredMoney[view] = refresh
+        view.doOnAttach {
+            view.doOnPreDraw {
+                if (deferredMoney[view] !== refresh || !isActive) return@doOnPreDraw
+                deferredMoney.remove(view)
+                val page = kindaPageOf(view)
+                val target = identifyWalletTarget(view, page)
+                if (target == null) {
+                    if (loggedMoneyCallers.add("8080|$page|unknown")) {
+                        WeLogger.i(TAG, "余额绑定未确认条目，页面=${page.orEmpty()}")
+                    }
+                    return@doOnPreDraw
+                }
+                val adjusted = displayMoney(refresh.text, target, page)
+                if (adjusted != refresh.text) {
+                    XposedBridge.invokeOriginalMethod(
+                        method, view, arrayOf<Any>(adjusted, refresh.stopLoading, false, refresh.useNewMoneySetter),
+                    )
+                }
+            }
+        }
+    }
+
     private data class WalletEntry(val isLqt: Boolean, val deadline: Long)
     private val pendingWalletEntry = AtomicReference<WalletEntry>()
     private val walletPages = WeakHashMap<Activity, Boolean>()
@@ -207,32 +428,6 @@ object ModifyWalletBalanceDisplay : ClickableFeature(), IResolveDex {
         synchronized(walletPages) { walletPages[activity] = entry.isLqt }
         WeLogger.i(TAG, "钱包入口已关联 Kinda 页面，分流=${if (entry.isLqt) "零钱通" else "零钱"}")
         return entry.isLqt
-    }
-
-    private fun trackNativeWalletCellClicks(): Boolean {
-        // 8.0.80 已核对 listener.d 为钱包数据，数据的 i 字段是条目 ID。
-        if (HostInfo.versionCode != 3220L || methodWalletCellClick.isPlaceholder) return false
-        val fields = runCatching {
-            val model = methodWalletCellClick.method.declaringClass.getDeclaredField("d").apply { isAccessible = true }
-            val key = model.type.getDeclaredField("i").apply { isAccessible = true }
-            model to key
-        }.getOrElse {
-            WeLogger.d(TAG, "原生钱包条目字段不可用: ${it.message}")
-            return false
-        }
-        val (modelField, keyField) = fields
-        methodWalletCellClick.hookBefore {
-            val listener = thisObject ?: return@hookBefore
-            val model = modelField.get(listener) ?: return@hookBefore
-            val isLqt = when (keyField.get(model)) {
-                "lqt_cell" -> true
-                "balance_cell" -> false
-                else -> return@hookBefore
-            }
-            rememberWalletEntry(isLqt)
-            WeLogger.i(TAG, "原生钱包入口点击: ${if (isLqt) "零钱通" else "零钱"}")
-        }
-        return true
     }
 
     private fun trackWalletEntryClicks() {
