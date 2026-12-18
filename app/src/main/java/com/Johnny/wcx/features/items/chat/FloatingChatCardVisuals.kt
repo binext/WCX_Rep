@@ -22,18 +22,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.Johnny.wcx.utils.android.isDarkMode
 import java.util.WeakHashMap
 import kotlin.math.ceil
@@ -571,29 +559,5 @@ internal class FloatingChatGlassRim {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun FloatingChatAppearanceChoice(
-    title: String,
-    first: String,
-    second: String,
-    secondSelected: Boolean,
-    secondEnabled: Boolean = true,
-    onSelect: (Boolean) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            listOf(first, second).forEachIndexed { index, label ->
-                val isSecond = index == 1
-                SegmentedButton(
-                    selected = isSecond == secondSelected,
-                    onClick = { if (isSecond != secondSelected) onSelect(isSecond) },
-                    enabled = !isSecond || secondEnabled,
-                    shape = SegmentedButtonDefaults.itemShape(index, 2),
-                    label = { Text(label) },
-                )
-            }
-        }
-    }
-}
+internal fun floatingChatGlassLabel(): String =
+    if (Build.VERSION.SDK_INT >= 33) "液态玻璃" else "磨砂玻璃"

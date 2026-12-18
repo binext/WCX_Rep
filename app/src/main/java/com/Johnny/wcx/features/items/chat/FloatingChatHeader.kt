@@ -32,19 +32,12 @@ import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
@@ -60,11 +53,12 @@ import com.Johnny.wcx.features.core.ILateAttach
 
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
+import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.TextButton
-import com.Johnny.wcx.ui.content.m3.BaseItemContainer
-import com.Johnny.wcx.ui.content.m3.IntNumberPickerWidget
-import com.Johnny.wcx.ui.content.m3.SegmentedColumn
-import com.Johnny.wcx.ui.content.m3.SwitchWidget
 import com.Johnny.wcx.ui.utils.allViews
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.findViewsWhich
@@ -2764,135 +2758,54 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             AlertDialogContent(
                 title = { Text("悬浮标题栏") },
                 text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-                            item {
-                                BaseItemContainer {
-                                    FloatingChatAppearanceChoice("标题栏布局", "一体式", "分段式", segmentedSelected) { second ->
-                                        segmentedSelected = second
-                                    }
-                                }
-                            }
-                            item {
-                                BaseItemContainer {
-                                    FloatingChatAppearanceChoice(
-                                        title = "背景效果",
-                                        first = "透明",
-                                        second = if (Build.VERSION.SDK_INT >= 33) "液态玻璃" else "磨砂玻璃",
-                                        secondSelected = glassSelected,
-                                        secondEnabled = Build.VERSION.SDK_INT >= 31,
-                                        onSelect = { glassSelected = it },
-                                    )
-                                }
-                            }
-                            item {
-                                BaseItemContainer {
-                                    IntNumberPickerWidget(
-                                        hapticFeedbackEnabled = false,
-                                        title = "背景透明度",
-                                        value = if (glassSelected) glassTransparencyInput else transparentInput,
-                                        startInt = 0,
-                                        endInt = 100,
-                                        stepSize = 1,
-                                        valueSuffix = "%",
-                                        onValueChange = {
-                                            if (glassSelected) glassTransparencyInput = it else transparentInput = it
-                                        },
-                                    )
-                                }
-                            }
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("背景") {
+                            AppearanceSettingsSegments(
+                                options = listOf("透明", floatingChatGlassLabel()),
+                                selectedIndex = if (glassSelected) 1 else 0,
+                                enabled = { it == 0 || Build.VERSION.SDK_INT >= 31 },
+                                onSelect = { glassSelected = it == 1 },
+                            )
+                            AppearanceSettingsSlider(
+                                title = "背景透明度",
+                                value = if (glassSelected) glassTransparencyInput else transparentInput,
+                                range = 0..100,
+                                suffix = "%",
+                                onValueChange = {
+                                    if (glassSelected) glassTransparencyInput = it else transparentInput = it
+                                },
+                            )
+                        }
+                        AppearanceSettingsSection("布局") {
+                            AppearanceSettingsSegments(
+                                options = listOf("一体式", "分段式"),
+                                selectedIndex = if (segmentedSelected) 1 else 0,
+                                onSelect = { segmentedSelected = it == 1 },
+                            )
                             if (segmentedSelected) {
-                                item {
-                                    BaseItemContainer {
-                                        IntNumberPickerWidget(
-                                            hapticFeedbackEnabled = false,
-                                            title = "中间胶囊长度（0 为自动）",
-                                            value = capsuleLength,
-                                            startInt = 0,
-                                            endInt = 320,
-                                            stepSize = 4,
-                                            valueSuffix = "dp",
-                                            onValueChange = { capsuleLength = it },
-                                        )
-                                    }
+                                AppearanceSettingsSlider("中间胶囊长度（0 为自动）", capsuleLength, 0..320, step = 4) {
+                                    capsuleLength = it
                                 }
                             }
-                            item {
-                                BaseItemContainer {
-                                    IntNumberPickerWidget(
-                                        hapticFeedbackEnabled = false,
-                                        title = "圆角半径",
-                                        value = corner,
-                                        startInt = MIN_CORNER_RADIUS,
-                                        endInt = MAX_CORNER_RADIUS,
-                                        stepSize = 1,
-                                        valueSuffix = "dp",
-                                        onValueChange = { corner = it },
-                                    )
-                                }
+                            AppearanceSettingsSlider("侧边距", side, MIN_SIDE_MARGIN..MAX_SIDE_MARGIN) { side = it }
+                            AppearanceSettingsSlider("顶部间距", topGap, MIN_TOP_GAP..MAX_TOP_GAP) { topGap = it }
+                            AppearanceSettingsSlider("下方卡片间距", extraGap, MIN_EXTRA_GAP..MAX_EXTRA_GAP) {
+                                extraGap = it
                             }
-                            item {
-                                BaseItemContainer {
-                                    IntNumberPickerWidget(
-                                        hapticFeedbackEnabled = false,
-                                        title = "侧边距",
-                                        value = side,
-                                        startInt = MIN_SIDE_MARGIN,
-                                        endInt = MAX_SIDE_MARGIN,
-                                        stepSize = 1,
-                                        valueSuffix = "dp",
-                                        onValueChange = { side = it },
-                                    )
-                                }
+                        }
+                        AppearanceSettingsSection("轮廓") {
+                            AppearanceSettingsSlider("圆角半径", corner, MIN_CORNER_RADIUS..MAX_CORNER_RADIUS) {
+                                corner = it
                             }
-                            item {
-                                BaseItemContainer {
-                                    IntNumberPickerWidget(
-                                        hapticFeedbackEnabled = false,
-                                        title = "顶部间距",
-                                        value = topGap,
-                                        startInt = MIN_TOP_GAP,
-                                        endInt = MAX_TOP_GAP,
-                                        stepSize = 1,
-                                        valueSuffix = "dp",
-                                        onValueChange = { topGap = it },
-                                    )
-                                }
-                            }
-                            item {
-                                BaseItemContainer {
-                                    IntNumberPickerWidget(
-                                        hapticFeedbackEnabled = false,
-                                        title = "下方卡片间距",
-                                        value = extraGap,
-                                        startInt = MIN_EXTRA_GAP,
-                                        endInt = MAX_EXTRA_GAP,
-                                        stepSize = 1,
-                                        valueSuffix = "dp",
-                                        onValueChange = { extraGap = it },
-                                    )
-                                }
-                            }
-                            item {
-                                BaseItemContainer {
-                                    IntNumberPickerWidget(
-                                        hapticFeedbackEnabled = false,
-                                        title = "阴影强度",
-                                        value = elevation,
-                                        startInt = MIN_ELEVATION,
-                                        endInt = MAX_ELEVATION,
-                                        stepSize = 1,
-                                        valueSuffix = "dp",
-                                        onValueChange = { elevation = it },
-                                    )
-                                }
+                            AppearanceSettingsSlider("阴影强度", elevation, MIN_ELEVATION..MAX_ELEVATION) {
+                                elevation = it
                             }
                         }
                     }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } },
                 confirmButton = {
-                    TextButton(onClick = {
+                    Button(onClick = {
                         setHeaderLayoutStyle(if (segmentedSelected) HEADER_STYLE_SEPARATED else HEADER_STYLE_INTEGRATED)
                         if (Build.VERSION.SDK_INT >= 31) liquidGlass = glassSelected
                         backgroundTransparency = transparentInput

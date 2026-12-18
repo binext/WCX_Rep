@@ -21,6 +21,7 @@ import java.nio.ByteOrder
 object WeConversationApi : ApiFeature(), IResolveDex {
 
     private const val TAG = "WeConversationApi"
+    internal const val PLACED_TOP_BIT = 1L shl 62
 
     internal val classConversationStorage by dexClass {
         // 两串在这个类里属于**不同方法**（PRAGMA 在构造器、rconversation 在多个查询方法），

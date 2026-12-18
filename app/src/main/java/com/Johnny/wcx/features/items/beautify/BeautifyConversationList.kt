@@ -1,20 +1,35 @@
 package com.Johnny.wcx.features.items.beautify
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.RippleDrawable
 import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 import dev.ujhhgtg.reflekt.reflekt
@@ -26,30 +41,30 @@ import com.Johnny.wcx.features.core.Feature
 
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.TextButton
-import com.Johnny.wcx.ui.content.m3.DropDownMenuWidget
-import com.Johnny.wcx.ui.content.m3.DropdownOption
-import com.Johnny.wcx.ui.content.m3.SegmentedColumn
-import com.Johnny.wcx.ui.content.m3.SwitchWidget
 import com.Johnny.wcx.ui.utils.dpToPx
 import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.isDarkMode
+import com.Johnny.wcx.utils.android.runOnUiThread
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 private enum class ConversationListPreset(
+    val title: String,
     val rowRadiusDp: Int,
     val horizontalInsetDp: Int,
     val verticalInsetDp: Int,
     val lightBackgroundColor: Int,
     val darkBackgroundColor: Int,
 ) {
-    NO_LAYOUT(0, 0, 0, 0, 0),
-    COMFORT_CARD(14, 10, 4, 0xFFF7FAF9.toInt(), 0xFF252827.toInt()),
-    PINNED_GROUPED_CARD(14, 10, 4, 0xFFF7FAF9.toInt(), 0xFF252827.toInt()),
-    COMPACT_ROUNDED(10, 6, 2, 0xFFF9FBFA.toInt(), 0xFF272928.toInt()),
-    MINIMAL_LIST(6, 0, 0, 0xFFFCFCFC.toInt(), 0xFF232323.toInt()),
+    NO_LAYOUT("跟随微信", 0, 0, 0, 0, 0),
+    COMFORT_CARD("舒适卡片", 14, 10, 4, 0xFFF7FAF9.toInt(), 0xFF252827.toInt()),
+    PINNED_GROUPED_CARD("置顶分组卡片", 14, 10, 4, 0xFFF7FAF9.toInt(), 0xFF252827.toInt()),
+    COMPACT_ROUNDED("紧凑圆角", 10, 6, 2, 0xFFF9FBFA.toInt(), 0xFF272928.toInt()),
+    MINIMAL_LIST("简洁列表", 6, 0, 0, 0xFFFCFCFC.toInt(), 0xFF232323.toInt()),
 }
 
 @Feature(
@@ -76,6 +91,7 @@ object BeautifyConversationList : ClickableFeature() {
 
     private data class RowBackgroundKey(
         val preset: ConversationListPreset,
+        val pinned: Boolean,
         val unread: Boolean,
         val isDark: Boolean,
         val density: Float,
@@ -92,15 +108,16 @@ object BeautifyConversationList : ClickableFeature() {
         var backgroundKey: RowBackgroundKey? = null,
     )
 
-    private sealed interface UnreadAccessor {
-        data class Field(val get: (Any) -> Any?) : UnreadAccessor
-        data object Missing : UnreadAccessor
+    private sealed interface RowFieldAccessor {
+        data class Field(val get: (Any) -> Any?) : RowFieldAccessor
+        data object Missing : RowFieldAccessor
     }
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
-    private val unreadAccessorCache = ConcurrentHashMap<Class<*>, UnreadAccessor>()
+    private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val unreadFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
-    private val usernameAccessorCache = ConcurrentHashMap<Class<*>, UnreadAccessor>()
+    private val flagAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
+    private val usernameAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val usernameFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
 
     private val bindListener = WeConversationListViewApi.IBindViewListener { _, row, conversation, context ->
@@ -110,14 +127,18 @@ object BeautifyConversationList : ClickableFeature() {
     override fun onEnable() {
         WeConversationListViewApi.addListener(bindListener)
         updateDividerRequest()
-        WeConversationListViewApi.refresh()
     }
 
     override fun onDisable() {
         WeConversationListViewApi.removeListener(bindListener)
-        WeConversationListViewApi.removeDividerOwner(this)
-        rowStates.clear()
+        runOnUiThread {
+            if (isActive) return@runOnUiThread
+            rowStates.forEach(::restoreRowBaseline)
+            rowStates.clear()
+            WeConversationListViewApi.removeDividerOwner(this)
+        }
         unreadAccessorCache.clear()
+        flagAccessorCache.clear()
         usernameAccessorCache.clear()
         unreadFailuresLogged.clear()
         usernameFailuresLogged.clear()
@@ -133,66 +154,53 @@ object BeautifyConversationList : ClickableFeature() {
                 highlightUnreadEnabled = highlight
                 hideDividersEnabled = dividers
                 updateDividerRequest()
-                WeConversationListViewApi.refresh()
             }
 
             AlertDialogContent(
                 title = { Text("美化对话列表") },
                 text = {
-                    SegmentedColumn(contentPadding = PaddingValues(0.dp)) {
-                        item(key = "preset") {
-                            DropDownMenuWidget(
-                                iconPlaceholder = false,
-                                title = "卡片布局",
-                                description = null,
-                                value = preset,
-                                options = ConversationListPreset.entries.map { entry ->
-                                    DropdownOption(
-                                        entry,
-                                        when (entry) {
-                                            ConversationListPreset.NO_LAYOUT -> "不修改卡片布局"
-                                            ConversationListPreset.COMFORT_CARD -> "舒适卡片"
-                                            ConversationListPreset.PINNED_GROUPED_CARD -> "置顶分组卡片"
-                                            ConversationListPreset.COMPACT_ROUNDED -> "紧凑圆角"
-                                            ConversationListPreset.MINIMAL_LIST -> "简洁列表"
-                                        },
-                                    )
-                                },
-                                onValueChange = { entry ->
-                                    preset = entry
-                                    if (entry == ConversationListPreset.NO_LAYOUT) highlightUnread = false
-                                    presetName = entry.name
-                                    applyChanges(
-                                        highlight = entry != ConversationListPreset.NO_LAYOUT && highlightUnread,
-                                        dividers = hideDividers,
-                                    )
-                                },
-                            )
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("卡片布局") {
+                            val color = MaterialTheme.colorScheme
+                            Column(
+                                Modifier.fillMaxWidth().selectableGroup(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                ConversationListPreset.entries.forEach { entry ->
+                                    val selected = preset == entry
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                            .then(if (selected) Modifier.background(
+                                                color.primaryContainer.copy(alpha = 0.48f),
+                                            ) else Modifier)
+                                            .selectable(selected, role = Role.RadioButton, onClick = {
+                                                if (preset != entry) {
+                                                    preset = entry
+                                                    if (entry == ConversationListPreset.NO_LAYOUT) highlightUnread = false
+                                                    presetName = entry.name
+                                                    applyChanges(highlightUnread, hideDividers)
+                                                }
+                                            })
+                                            .heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(entry.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                        RadioButton(selected = selected, onClick = null)
+                                    }
+                                }
+                            }
                         }
-                        item(
-                            key = "highlight_unread",
-                            animatedVisibility = preset != ConversationListPreset.NO_LAYOUT,
-                        ) {
-                            SwitchWidget(
-                                iconPlaceholder = false,
-                                title = "突出未读会话",
-                                checked = highlightUnread,
-                                onCheckedChange = {
+                        AppearanceSettingsSection("列表显示") {
+                            if (preset != ConversationListPreset.NO_LAYOUT) {
+                                DisplaySwitch("突出未读会话", highlightUnread) {
                                     highlightUnread = it
-                                    applyChanges(highlight = it, dividers = hideDividers)
-                                },
-                            )
-                        }
-                        item(key = "hide_dividers") {
-                            SwitchWidget(
-                                iconPlaceholder = false,
-                                title = "隐藏分隔线",
-                                checked = hideDividers,
-                                onCheckedChange = {
-                                    hideDividers = it
-                                    applyChanges(highlight = highlightUnread, dividers = it)
-                                },
-                            )
+                                    applyChanges(it, hideDividers)
+                                }
+                            }
+                            DisplaySwitch("隐藏分隔线", hideDividers) {
+                                hideDividers = it
+                                applyChanges(highlightUnread, it)
+                            }
                         }
                     }
                 },
@@ -203,54 +211,77 @@ object BeautifyConversationList : ClickableFeature() {
         }
     }
 
+    @Composable
+    private fun DisplaySwitch(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = checked, onCheckedChange = null)
+        }
+    }
+
     private fun applyRowVisuals(
         row: View,
         conversation: Any,
         context: WeConversationListViewApi.BindContext,
     ) {
-        val state = rowStates.getOrPut(row) {
-            RowVisualState(
-                baselineBackground = row.background,
-                baselinePaddingLeft = row.paddingLeft,
-                baselinePaddingTop = row.paddingTop,
-                baselinePaddingRight = row.paddingRight,
-                baselinePaddingBottom = row.paddingBottom,
-            )
-        }
-        restoreRowBaseline(row, state)
-
         val preset = selectedPreset
         if (preset == ConversationListPreset.NO_LAYOUT) {
+            rowStates.remove(row)?.let { restoreRowBaseline(row, it) }
             WeConversationListViewApi.setRowDividerHidden(this, row, false)
             return
         }
 
+        val pinned = isPinnedConversation(conversation)
         val grouped = preset == ConversationListPreset.PINNED_GROUPED_CARD
-        val groupPosition = if (grouped) groupPosition(conversation, context) else GroupPosition.SINGLE
-        val pinned = if (grouped) isPinnedConversation(conversation) else false
+        val previousPinned = if (grouped) context.previousConversation?.let(::isPinnedConversation) else null
         val nextPinned = if (grouped) context.nextConversation?.let(::isPinnedConversation) else null
+        val groupPosition = if (grouped) groupPosition(pinned, previousPinned, nextPinned) else GroupPosition.SINGLE
         WeConversationListViewApi.setRowDividerHidden(
             owner = this,
             row = row,
             hidden = grouped && pinned && nextPinned == false,
         )
 
-        val unread = highlightUnreadEnabled && isUnread(conversation)
         val backgroundKey = RowBackgroundKey(
             preset = preset,
-            unread = unread,
+            pinned = pinned,
+            unread = highlightUnreadEnabled && isUnread(conversation),
             isDark = row.context.isDarkMode,
             density = row.resources.displayMetrics.density,
             groupPosition = groupPosition,
         )
-        val background = if (state.backgroundKey == backgroundKey) {
-            state.moduleBackground!!
-        } else {
-            buildRowBackground(row.context, preset, unread, groupPosition).also {
+        val state = rowStates[row]
+            ?: RowVisualState(row.background, row.paddingLeft, row.paddingTop, row.paddingRight, row.paddingBottom)
+                .also { rowStates[row] = it }
+        if (state.moduleBackground != null && row.background !== state.moduleBackground) {
+            state.baselineBackground = row.background
+            state.baselinePaddingLeft = row.paddingLeft
+            state.baselinePaddingTop = row.paddingTop
+            state.baselinePaddingRight = row.paddingRight
+            state.baselinePaddingBottom = row.paddingBottom
+        }
+        val background = state.moduleBackground?.takeIf { state.backgroundKey == backgroundKey }
+            ?: buildRowBackground(row.context, backgroundKey).also {
                 state.backgroundKey = backgroundKey
                 state.moduleBackground = it
             }
+        // 重绑同一外观时保留当前背景，避免先切回微信底色再切回卡片。
+        if (row.background !== background) setRowBackground(row, state, background)
+    }
+
+    private fun restoreRowBaseline(row: View, state: RowVisualState) {
+        if (state.moduleBackground != null && row.background === state.moduleBackground) {
+            setRowBackground(row, state, state.baselineBackground)
         }
+    }
+
+    private fun setRowBackground(row: View, state: RowVisualState, background: Drawable?) {
         row.background = background
         row.setPadding(
             state.baselinePaddingLeft,
@@ -260,33 +291,8 @@ object BeautifyConversationList : ClickableFeature() {
         )
     }
 
-    private fun restoreRowBaseline(row: View, state: RowVisualState) {
-        if (row.background === state.moduleBackground) {
-            row.background = state.baselineBackground
-            row.setPadding(
-                state.baselinePaddingLeft,
-                state.baselinePaddingTop,
-                state.baselinePaddingRight,
-                state.baselinePaddingBottom,
-            )
-        } else {
-            state.baselineBackground = row.background
-            state.baselinePaddingLeft = row.paddingLeft
-            state.baselinePaddingTop = row.paddingTop
-            state.baselinePaddingRight = row.paddingRight
-            state.baselinePaddingBottom = row.paddingBottom
-            state.moduleBackground = null
-            state.backgroundKey = null
-        }
-    }
-
-    private fun buildRowBackground(
-        context: Context,
-        preset: ConversationListPreset,
-        unread: Boolean,
-        groupPosition: GroupPosition,
-    ): Drawable {
-        val isDark = context.isDarkMode
+    private fun buildRowBackground(context: Context, key: RowBackgroundKey): Drawable {
+        val (preset, pinned, unread, isDark, _, groupPosition) = key
         val card = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             if (preset == ConversationListPreset.PINNED_GROUPED_CARD) {
@@ -296,6 +302,10 @@ object BeautifyConversationList : ClickableFeature() {
             }
             setColor(
                 when {
+                    pinned && unread && isDark -> 0xFF304653.toInt()
+                    pinned && unread -> 0xFFDCECF4.toInt()
+                    pinned && isDark -> 0xFF303A47.toInt()
+                    pinned -> 0xFFE8EDF4.toInt()
                     unread && isDark -> 0xFF253E37.toInt()
                     unread -> 0xFFEAF8F2.toInt()
                     isDark -> preset.darkBackgroundColor
@@ -322,9 +332,7 @@ object BeautifyConversationList : ClickableFeature() {
         } else {
             verticalInset
         }
-        val inset = InsetDrawable(card, horizontalInset, topInset, horizontalInset, bottomInset)
-        val rippleColor = if (isDark) 0x2AFFFFFF else 0x18006A62
-        return RippleDrawable(ColorStateList.valueOf(rippleColor), inset, null)
+        return InsetDrawable(card, horizontalInset, topInset, horizontalInset, bottomInset)
     }
 
     private fun cornerRadii(context: Context, radiusDp: Int, position: GroupPosition): FloatArray {
@@ -339,12 +347,10 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     private fun groupPosition(
-        conversation: Any,
-        context: WeConversationListViewApi.BindContext,
+        pinned: Boolean,
+        previousPinned: Boolean?,
+        nextPinned: Boolean?,
     ): GroupPosition {
-        val pinned = isPinnedConversation(conversation)
-        val previousPinned = context.previousConversation?.let(::isPinnedConversation)
-        val nextPinned = context.nextConversation?.let(::isPinnedConversation)
         return when {
             previousPinned != pinned && nextPinned != pinned -> GroupPosition.SINGLE
             previousPinned != pinned -> GroupPosition.FIRST
@@ -355,10 +361,15 @@ object BeautifyConversationList : ClickableFeature() {
 
     private fun isPinnedConversation(conversation: Any): Boolean {
         val modelClass = conversation.javaClass
-        val accessor = usernameAccessorCache.computeIfAbsent(modelClass, ::findUsernameAccessor)
-        if (accessor === UnreadAccessor.Missing) return false
+        val flag = runCatching {
+            val accessor = flagAccessorCache.computeIfAbsent(modelClass) { findRowAccessor(it, "field_flag") }
+            (accessor as? RowFieldAccessor.Field)?.get?.invoke(conversation) as? Number
+        }.getOrNull()
+        if (flag != null) return flag.toLong() and WeConversationApi.PLACED_TOP_BIT != 0L
+
         return try {
-            val talker = (accessor as UnreadAccessor.Field).get(conversation) as? String ?: return false
+            val accessor = usernameAccessorCache.computeIfAbsent(modelClass, ::findUsernameAccessor)
+            val talker = (accessor as? RowFieldAccessor.Field)?.get?.invoke(conversation) as? String ?: return false
             WeConversationApi.isPinned(talker)
         } catch (error: Exception) {
             logUsernameFailureOnce(modelClass, "could not read field_username", error)
@@ -366,20 +377,23 @@ object BeautifyConversationList : ClickableFeature() {
         }
     }
 
-    private fun findUsernameAccessor(modelClass: Class<*>): UnreadAccessor = try {
+    private fun findRowAccessor(modelClass: Class<*>, fieldName: String): RowFieldAccessor {
         val field = modelClass.reflekt().firstFieldOrNull {
-            name = "field_username"
+            name = fieldName
             superclass()
-        } ?: run {
-            logUsernameFailureOnce(modelClass, "field_username is absent", null)
-            return UnreadAccessor.Missing
-        }
+        } ?: return RowFieldAccessor.Missing
         @Suppress("UNCHECKED_CAST")
         val accessor = field as ReflectedField<Any>
-        UnreadAccessor.Field { conversation -> accessor.get(conversation) }
+        return RowFieldAccessor.Field { conversation -> accessor.get(conversation) }
+    }
+
+    private fun findUsernameAccessor(modelClass: Class<*>): RowFieldAccessor = try {
+        findRowAccessor(modelClass, "field_username").also {
+            if (it === RowFieldAccessor.Missing) logUsernameFailureOnce(modelClass, "field_username is absent", null)
+        }
     } catch (error: Exception) {
         logUsernameFailureOnce(modelClass, "could not resolve field_username", error)
-        UnreadAccessor.Missing
+        RowFieldAccessor.Missing
     }
 
     private fun logUsernameFailureOnce(modelClass: Class<*>, message: String, error: Exception?) {
@@ -390,10 +404,10 @@ object BeautifyConversationList : ClickableFeature() {
 
     private fun isUnread(conversation: Any): Boolean {
         val modelClass = conversation.javaClass
-        val accessor = unreadAccessorCache.computeIfAbsent(modelClass, ::findUnreadAccessor)
-        if (accessor === UnreadAccessor.Missing) return false
+        val accessor = unreadAccessorCache.computeIfAbsent(modelClass, ::findRowFieldAccessor)
+        if (accessor === RowFieldAccessor.Missing) return false
         return try {
-            val unreadCount = ((accessor as UnreadAccessor.Field).get(conversation) as? Number)
+            val unreadCount = ((accessor as RowFieldAccessor.Field).get(conversation) as? Number)
                 ?.toInt() ?: return false
             unreadCount > 0
         } catch (error: Exception) {
@@ -402,20 +416,13 @@ object BeautifyConversationList : ClickableFeature() {
         }
     }
 
-    private fun findUnreadAccessor(modelClass: Class<*>): UnreadAccessor = try {
-        val field = modelClass.reflekt().firstFieldOrNull {
-            name = "field_unReadCount"
-            superclass()
-        } ?: run {
-            logUnreadFailureOnce(modelClass, "field_unReadCount is absent", null)
-            return UnreadAccessor.Missing
+    private fun findRowFieldAccessor(modelClass: Class<*>): RowFieldAccessor = try {
+        findRowAccessor(modelClass, "field_unReadCount").also {
+            if (it === RowFieldAccessor.Missing) logUnreadFailureOnce(modelClass, "field_unReadCount is absent", null)
         }
-        @Suppress("UNCHECKED_CAST")
-        val accessor = field as ReflectedField<Any>
-        UnreadAccessor.Field { conversation -> accessor.get(conversation) }
     } catch (error: Exception) {
         logUnreadFailureOnce(modelClass, "could not resolve field_unReadCount", error)
-        UnreadAccessor.Missing
+        RowFieldAccessor.Missing
     }
 
     private fun logUnreadFailureOnce(modelClass: Class<*>, message: String, error: Exception?) {

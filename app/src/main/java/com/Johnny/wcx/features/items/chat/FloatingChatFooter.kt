@@ -26,17 +26,12 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import com.tencent.mm.pluginsdk.ui.chat.ChatFooter
 import com.tencent.mm.pluginsdk.ui.chat.ChattingScrollLayout
 import com.tencent.mm.ui.chatting.ChattingUI
@@ -48,8 +43,11 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.ILateAttach
 import com.Johnny.wcx.preferences.WePrefs.Companion.prefOption
 import com.Johnny.wcx.ui.content.AlertDialogContent
+import com.Johnny.wcx.ui.content.AppearanceSettingsColumn
+import com.Johnny.wcx.ui.content.AppearanceSettingsSection
+import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
+import com.Johnny.wcx.ui.content.AppearanceSettingsSlider
 import com.Johnny.wcx.ui.content.Button
-import com.Johnny.wcx.ui.content.DefaultColumn
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -859,117 +857,78 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
 
     override fun onClick(context: ComponentActivity) {
         showComposeDialog(context) {
-            var cornerInput by remember { mutableFloatStateOf(cornerRadiusDp.toFloat()) }
-            var sideInput by remember { mutableFloatStateOf(sideMarginDp.toFloat()) }
-            var gapInput by remember { mutableFloatStateOf(bottomGapDp.toFloat()) }
-            var elevInput by remember { mutableFloatStateOf(elevationDp.toFloat()) }
+            var cornerInput by remember { mutableIntStateOf(cornerRadiusDp) }
+            var sideInput by remember { mutableIntStateOf(sideMarginDp) }
+            var gapInput by remember { mutableIntStateOf(bottomGapDp) }
+            var elevInput by remember { mutableIntStateOf(elevationDp) }
             var useGlassInput by remember { mutableStateOf(glassEnabled) }
             var styleInput by remember { mutableIntStateOf(styleIndex.coerceIn(STYLE_CUSTOM, STYLE_TG_DARK)) }
             var transparentInput by remember {
-                mutableFloatStateOf(backgroundTransparency.coerceIn(0, 100).toFloat())
+                mutableIntStateOf(backgroundTransparency.coerceIn(0, 100))
             }
             var glassTransparencyInput by remember {
-                mutableFloatStateOf(glassTransparency.coerceIn(0, 100).toFloat())
+                mutableIntStateOf(glassTransparency.coerceIn(0, 100))
             }
             val transparencyInput = if (useGlassInput) glassTransparencyInput else transparentInput
 
             AlertDialogContent(
                 title = { Text("悬浮输入框") },
                 text = {
-                    DefaultColumn(scrollable = true) {
-                        FloatingChatAppearanceChoice(
-                            title = "背景效果",
-                            first = "透明",
-                            second = if (Build.VERSION.SDK_INT >= 33) "液态玻璃" else "磨砂玻璃",
-                            secondSelected = useGlassInput,
-                            secondEnabled = Build.VERSION.SDK_INT >= 31,
-                            onSelect = { useGlassInput = it },
-                        )
-                        if (!useGlassInput) {
-                            val styleName = when (styleInput) {
-                                STYLE_TG_LIGHT -> "Telegram 浅色"
-                                STYLE_TG_DARK -> "Telegram 深色"
-                                else -> "自定义透明度"
+                    AppearanceSettingsColumn {
+                        AppearanceSettingsSection("背景") {
+                            AppearanceSettingsSegments(
+                                options = listOf("透明", floatingChatGlassLabel()),
+                                selectedIndex = if (useGlassInput) 1 else 0,
+                                enabled = { it == 0 || Build.VERSION.SDK_INT >= 31 },
+                                onSelect = { useGlassInput = it == 1 },
+                            )
+                            if (!useGlassInput) {
+                                AppearanceSettingsSegments(
+                                    options = listOf("自定义", "TG 浅色", "TG 深色"),
+                                    selectedIndex = styleInput,
+                                    onSelect = { styleInput = it },
+                                )
                             }
-                            ListItem(
-                                modifier = Modifier.clickable {
-                                    styleInput = (styleInput + 1) % (STYLE_TG_DARK + 1)
+                            AppearanceSettingsSlider(
+                                title = "背景透明度",
+                                value = transparencyInput,
+                                range = 0..100,
+                                suffix = "%",
+                                enabled = useGlassInput || styleInput == STYLE_CUSTOM,
+                                onValueChange = {
+                                    if (useGlassInput) glassTransparencyInput = it else transparentInput = it
                                 },
-                                headlineContent = { Text("背景样式 · $styleName") },
-                                supportingContent = { Text("点击切换背景预设") },
                             )
                         }
-                        ListItem(
-                            headlineContent = { Text("背景透明度 · ${transparencyInput.roundToInt()}%") },
-                            supportingContent = {
-                                Slider(
-                                    value = transparencyInput,
-                                    onValueChange = {
-                                        if (useGlassInput) glassTransparencyInput = it else transparentInput = it
-                                    },
-                                    valueRange = 0f..100f,
-                                    steps = 99,
-                                    enabled = useGlassInput || styleInput == STYLE_CUSTOM,
-                                )
+                        AppearanceSettingsSection("布局") {
+                            AppearanceSettingsSlider("侧边距", sideInput, MIN_SIDE_MARGIN..MAX_SIDE_MARGIN) {
+                                sideInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("圆角半径: ${cornerInput.roundToInt()} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = cornerInput,
-                                    onValueChange = { cornerInput = it },
-                                    valueRange = MIN_CORNER_RADIUS.toFloat()..MAX_CORNER_RADIUS.toFloat(),
-                                    steps = MAX_CORNER_RADIUS - MIN_CORNER_RADIUS - 1
-                                )
+                            AppearanceSettingsSlider("底部间距", gapInput, MIN_BOTTOM_GAP..MAX_BOTTOM_GAP) {
+                                gapInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("侧边距: ${sideInput.roundToInt()} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = sideInput,
-                                    onValueChange = { sideInput = it },
-                                    valueRange = MIN_SIDE_MARGIN.toFloat()..MAX_SIDE_MARGIN.toFloat(),
-                                    steps = MAX_SIDE_MARGIN - MIN_SIDE_MARGIN - 1
-                                )
+                        }
+                        AppearanceSettingsSection("轮廓") {
+                            AppearanceSettingsSlider("圆角半径", cornerInput, MIN_CORNER_RADIUS..MAX_CORNER_RADIUS) {
+                                cornerInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("底部间距: ${gapInput.roundToInt()} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = gapInput,
-                                    onValueChange = { gapInput = it },
-                                    valueRange = MIN_BOTTOM_GAP.toFloat()..MAX_BOTTOM_GAP.toFloat(),
-                                    steps = MAX_BOTTOM_GAP - MIN_BOTTOM_GAP - 1
-                                )
+                            AppearanceSettingsSlider("阴影强度", elevInput, MIN_ELEVATION..MAX_ELEVATION) {
+                                elevInput = it
                             }
-                        )
-                        ListItem(
-                            headlineContent = { Text("阴影强度: ${elevInput.roundToInt()} dp") },
-                            supportingContent = {
-                                Slider(
-                                    value = elevInput,
-                                    onValueChange = { elevInput = it },
-                                    valueRange = MIN_ELEVATION.toFloat()..MAX_ELEVATION.toFloat(),
-                                    steps = MAX_ELEVATION - MIN_ELEVATION - 1
-                                )
-                            }
-                        )
+                        }
                     }
                 },
                 dismissButton = { TextButton(onDismiss) { Text("取消") } },
                 confirmButton = {
                     Button(onClick = {
-                        cornerRadiusDp = cornerInput.roundToInt()
-                        sideMarginDp = sideInput.roundToInt()
-                        bottomGapDp = gapInput.roundToInt()
-                        elevationDp = elevInput.roundToInt()
+                        cornerRadiusDp = cornerInput
+                        sideMarginDp = sideInput
+                        bottomGapDp = gapInput
+                        elevationDp = elevInput
                         liquidGlass = useGlassInput
                         styleIndex = styleInput
-                        backgroundTransparency = transparentInput.roundToInt()
-                        glassTransparency = glassTransparencyInput.roundToInt()
+                        backgroundTransparency = transparentInput
+                        glassTransparency = glassTransparencyInput
                         reapplyToLiveFooters()
                         onDismiss()
                     }) { Text("确定") }

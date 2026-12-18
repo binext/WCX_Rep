@@ -19,6 +19,7 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.data
 import com.Johnny.wcx.dexkit.dsl.dexClass
 import com.Johnny.wcx.features.api.core.WeConversationApi
+import com.Johnny.wcx.features.api.core.WeConversationApi.PLACED_TOP_BIT
 import com.Johnny.wcx.features.api.core.WeDatabaseListenerApi
 import com.Johnny.wcx.features.api.ui.WeConversationContextMenuApi
 import com.Johnny.wcx.features.core.Feature
@@ -47,7 +48,6 @@ object SuperConversationPinning : SwitchFeature(),
     private const val TAG = "SuperConversationPinning"
     private const val PRIORITIES_KEY = "super_conversation_pinning_priorities"
     private const val MENU_ITEM_ID = 777021
-    private const val PLACED_TOP_BIT = 4611686018427387904L
 
     private var storedPriorities by prefOption(PRIORITIES_KEY, "{}")
 
