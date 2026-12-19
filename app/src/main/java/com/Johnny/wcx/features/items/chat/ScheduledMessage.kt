@@ -1038,27 +1038,20 @@ object ScheduledMessage : ClickableFeature() {
         val file = File(segment.filePath)
         if (!file.isFile) { showToast("附件已缺失，无法打开"); return }
         val mime = if (segment.type == MessageType.VIDEO) "video/*" else "*/*"
-        var lastError: Throwable? = null
-        // 微信对外有两个文件授权方，各自声明的目录不同；附件在 Android/data 下，
-        // 逐个试过去比赌某一个的路径配置稳，失败原因一律落到日志里。
-        for (authority in listOf(
-            "${HostInfo.packageName}.external.fileprovider",
-            "${HostInfo.packageName}.fileprovider",
-        )) {
-            val uri = runCatching {
-                androidx.core.content.FileProvider.getUriForFile(context, authority, file)
-            }.onFailure { lastError = it }.getOrNull() ?: continue
-            val intent = Intent(Intent.ACTION_VIEW).apply {
+        // 附件在 Android/data 下的模块目录，只有 external 授权方声明了这个范围（其路径覆盖外部存储
+        // 与根目录）；普通 fileprovider 取 uri 会直接抛异常，不再尝试它。
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "${HostInfo.packageName}.external.fileprovider", file
+            )
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val error = runCatching { context.startActivity(intent) }.exceptionOrNull()
-            if (error == null) return
-            lastError = error
+            })
+        }.onFailure {
+            WeLogger.e(TAG, "打开定时任务附件失败 type=${segment.type} name=${segment.displayLabel()}", it)
+            showToast("无法打开该附件：${it.message ?: it.javaClass.simpleName}")
         }
-        val reason = lastError ?: IllegalStateException("没有可用的文件授权方")
-        WeLogger.e(TAG, "打开定时任务附件失败 type=${segment.type} name=${segment.displayLabel()}", reason)
-        showToast("无法打开该附件：${reason.message ?: reason.javaClass.simpleName}")
     }
 
     private fun changeOrder(list: List<MessageSegment>, from: Int, to: Int): List<MessageSegment>? =
