@@ -168,7 +168,6 @@ object ImmersiveStatusBar : SwitchFeature() {
             if (state.launcherWasCovered && !state.launcherChromeActive) {
                 state.launcherChromeActive = true
                 restoreStatusBar(activity, state)
-                WeLogger.i(TAG, "内嵌聊天返回：首页列表首帧恢复状态栏")
             }
         } else {
             state.launcherWasCovered = true
@@ -373,7 +372,6 @@ object ImmersiveStatusBar : SwitchFeature() {
         if (!state.launcherChromeActive) {
             state.launcherChromeActive = true
             restoreStatusBar(activity, state)
-            WeLogger.i(TAG, "内嵌聊天返回：原生关闭回调恢复首页状态栏")
         }
     }
 
@@ -404,7 +402,6 @@ object ImmersiveStatusBar : SwitchFeature() {
         if (state.layout.isAttachedToWindow && state.layout.isShown && FloatingChatHeader.isActive) {
             FloatingChatHeader.onImmersiveLayoutReady(state.layout)
         }
-        WeLogger.i(TAG, "已恢复聊天页状态栏: ${activity.javaClass.simpleName}")
     }
 
     private fun restoreWindowLayout(activity: Activity, flags: Int) {

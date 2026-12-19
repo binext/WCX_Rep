@@ -512,9 +512,6 @@ object AddMainScreenFab : ClickableFeature() {
                 if (decorView != null) {
                     decorView.viewTreeObserver.addOnGlobalLayoutListener {
                         val visible = checkConvListVisible(activity)
-                        if (visible != convListVisibleState.value) {
-                            WeLogger.i(TAG, "会话列表可见性变化 → FAB ${if (visible) "显示" else "隐藏"}")
-                        }
                         visibleInMain = visible
                         convListVisibleState.value = visible
                     }

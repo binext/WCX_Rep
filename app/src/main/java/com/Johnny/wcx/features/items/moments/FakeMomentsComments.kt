@@ -409,10 +409,6 @@ object FakeMomentsComments : ClickableFeature(), WeMomentsContextMenuApi.IMenuIt
                                             return@Button
                                         }
                                         val picked = pool.shuffled().take(count).map { it.wxId }.toSet()
-                                        WeLogger.i(
-                                            TAG,
-                                            "伪评论随机选人：请求 $count 人，池 ${pool.size} 人，实际 ${picked.size} 人",
-                                        )
                                         onDismiss()
                                         showComposeDialog(activity) {
                                             CommentContentDialog(
@@ -681,10 +677,6 @@ object FakeMomentsComments : ClickableFeature(), WeMomentsContextMenuApi.IMenuIt
             if (item.createTime != 0) return@forEachIndexed
             result[index] = times[seq++].toInt()
         }
-        WeLogger.i(
-            TAG,
-            "本批评论时间：动态 CreateTime=$snsCreateTime，${times.first()}~${times.last()}（$pending 条）",
-        )
         return result.toList()
     }
 
@@ -805,7 +797,6 @@ object FakeMomentsComments : ClickableFeature(), WeMomentsContextMenuApi.IMenuIt
             val sec = if (v > 10_000_000_000L) v / 1000 else v
             sec in 1_500_000_000L..1_900_000_000L
         }?.apply { runCatching { makeAccessible() } }
-        WeLogger.i(TAG, "按值探测时间字段=${timeField?.name ?: "<未找到>"}")
         timeField?.let { WePrefs.putString(TIME_FIELD_KEY, it.name) }
     }
 

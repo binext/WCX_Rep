@@ -186,7 +186,6 @@ object ScheduledMessage : ClickableFeature() {
     private fun loadSchedules(): List<ScheduleConfig> = try {
         val decoded = json.decodeFromString<List<ScheduleConfig>>(storage.readFully().decodeToString())
         storageLoadFailed = false
-        WeLogger.i(TAG, "定时任务存储读取 count=${decoded.size}")
         decoded
     } catch (e: java.io.FileNotFoundException) {
         if (storage.baseFile.exists() || File(storage.baseFile.path + ".bak").exists()) {
@@ -261,6 +260,7 @@ object ScheduledMessage : ClickableFeature() {
             synchronized(scheduleLock) {
                 scheduleState.value = loadSchedules()
                 if (storageLoadFailed) return@synchronized
+                WeLogger.i(TAG, "定时任务存储读取 count=${schedules.size}")
                 if (schedules.any { it.lastResult == "执行中" }) {
                     if (!storeSchedules(schedules.map {
                         if (it.lastResult == "执行中") it.copy(lastResult = "上次执行中断，未自动重发") else it
@@ -364,7 +364,10 @@ object ScheduledMessage : ClickableFeature() {
         val claimed = synchronized(scheduleLock) {
             val current = schedules.find { it.id == scheduleId }
             if (current == null || !isActive || !current.enabled || current.nextSendTime != slot || slot <= current.lastRun) {
-                WeLogger.i(TAG, "定时任务 $scheduleId ignored active=$isActive enabled=${current?.enabled} expected=${current?.nextSendTime} lastRun=${current?.lastRun}")
+                // 同一自然时刻已领取是双源调度的正常去重，不必输出重复日志。
+                if (current == null || (isActive && current.enabled && slot > current.lastRun)) {
+                    WeLogger.i(TAG, "定时任务 $scheduleId ignored active=$isActive enabled=${current?.enabled} expected=${current?.nextSendTime} lastRun=${current?.lastRun}")
+                }
                 return
             }
             val now = System.currentTimeMillis()
@@ -571,13 +574,12 @@ object ScheduledMessage : ClickableFeature() {
             resolver.openInputStream(uri)?.use { input ->
                 Files.copy(input, destFile, StandardCopyOption.REPLACE_EXISTING)
             } ?: run {
-                WeLogger.e(TAG, "copyUriToCache: openInputStream returned null for $uri")
+                WeLogger.e(TAG, "copyUriToCache: openInputStream returned null for type=$type")
                 return null
             }
-            WeLogger.i(TAG, "picked media file cached: ${destFile.absolutePathString()}")
             destFile.absolutePathString()
         } catch (e: Exception) {
-            WeLogger.e(TAG, "copyUriToCache failed for type=$type uri=$uri", e)
+            WeLogger.e(TAG, "copyUriToCache failed for type=$type", e)
             null
         }
     }

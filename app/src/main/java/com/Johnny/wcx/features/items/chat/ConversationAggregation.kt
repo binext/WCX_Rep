@@ -334,8 +334,6 @@ object ConversationAggregation : ClickableFeature(),
     private var refreshHandler: Handler? = null
 
     override fun onEnable() {
-        WeLogger.i(TAG, "onEnable: begin")
-        diagFile("onEnable: begin")
         WeDatabaseListenerApi.addListener(this)
         WeStartActivityApi.addListener(this)
         WeConversationContextMenuApi.addProvider(this)
@@ -347,40 +345,18 @@ object ConversationAggregation : ClickableFeature(),
 
         runCatching { hookMainUiRefresh() }
             .onFailure { WeLogger.e(TAG, "hookMainUiRefresh failed（不中断其余 hook 注册）", it) }
-        WeLogger.i(TAG, "onEnable: after hookMainUiRefresh")
-        diagFile("onEnable: after hookMainUiRefresh")
         hookOpenFolder()
-        WeLogger.i(TAG, "onEnable: after hookOpenFolder")
-        diagFile("onEnable: after hookOpenFolder")
         hookConversationPages()
-        WeLogger.i(TAG, "onEnable: after hookConversationPages")
-        diagFile("onEnable: after hookConversationPages")
         hookFolderContextMenu()
-        WeLogger.i(TAG, "onEnable: after hookFolderContextMenu")
-        diagFile("onEnable: after hookFolderContextMenu")
         hookSelectConversationUi()
-        WeLogger.i(TAG, "onEnable: after hookSelectConversationUi")
-        diagFile("onEnable: after hookSelectConversationUi")
         hookMvvmContactListItemClick()
-        WeLogger.i(TAG, "onEnable: after hookMvvmContactListItemClick")
-        diagFile("onEnable: after hookMvvmContactListItemClick")
         hookSqliteWrapperQuery()
-        hookSqliteExec()
-        WeLogger.i(TAG, "onEnable: after hookSqliteWrapperQuery")
-        diagFile("onEnable: after hookSqliteWrapperQuery")
         hookConversationStorageParentQuery()
-        WeLogger.i(TAG, "onEnable: after hookConversationStorageParentQuery")
-        diagFile("onEnable: after hookConversationStorageParentQuery")
         hookConversationStorageUpdateUnread()
-        WeLogger.i(TAG, "onEnable: after hookConversationStorageUpdateUnread")
-        diagFile("onEnable: after hookConversationStorageUpdateUnread")
         hookMentionTint()
-        WeLogger.i(TAG, "onEnable: after hookMentionTint")
-        diagFile("onEnable: after hookMentionTint")
         hookTextViewSetText()
         hookAllTextViewDraw()
         WeLogger.i(TAG, "onEnable: done")
-        diagFile("onEnable: done")
 
         CustomLocalFriendAvatars.fallbackUsernameProvider = { folderId ->
             if (isFolderId(folderId) && !CustomLocalFriendAvatars.avatarMap.containsKey(folderId)) {
@@ -923,7 +899,6 @@ object ConversationAggregation : ClickableFeature(),
             val backgroundId = row.resources.getIdentifier("q2", "drawable", HostInfo.packageName)
             if (backgroundId == 0) return@hookAfter
             target.setBackgroundResource(backgroundId)
-            WeLogger.d(TAG, "归拢会话行绑定时补齐背景 view=${System.identityHashCode(target).toString(16)}")
         }
     }
 
@@ -1116,9 +1091,6 @@ object ConversationAggregation : ClickableFeature(),
         methodSqliteWrapperRawQuery.hookBefore {
             if (suppressQueryRewrite.get()!!) return@hookBefore
             val sql = args.firstOrNull() as? String ?: return@hookBefore
-            if (sql.contains("rconversation") && (sql.contains("update", true) || sql.contains("unread", true))) {
-                WeLogger.d(TAG, "rawQuery: $sql")
-            }
             onQuery(sql)?.let { args[0] = it }
         }
     }
@@ -1162,7 +1134,6 @@ object ConversationAggregation : ClickableFeature(),
     /** tint the injected "someone @ me" prefix blue (matches FunBox) on both conversation adapters */
     private fun hookMentionTint() {
         WeLogger.i(TAG, "tint hooks: mvvmGetView placeholder=${methodMvvmConversationAdapterGetView.isPlaceholder}, cacheGetView placeholder=${methodConversationWithCacheAdapterGetView.isPlaceholder}, textViewSetText placeholder=${methodTextViewSetText.isPlaceholder}")
-        diagFile("tint hooks: mvvm=${methodMvvmConversationAdapterGetView.isPlaceholder} cache=${methodConversationWithCacheAdapterGetView.isPlaceholder} setText=${methodTextViewSetText.isPlaceholder}")
         if (!methodMvvmConversationAdapterGetView.isPlaceholder) {
             methodMvvmConversationAdapterGetView.hookAfter {
                 val root = result as? ViewGroup ?: return@hookAfter
@@ -1233,7 +1204,7 @@ object ConversationAggregation : ClickableFeature(),
                 val tinted = tintMention(s, tv.context)
                 if (tinted != null) setTextSpanDirect(tv, tinted)
             }
-        }.onFailure { diagFile("clsSetText FAILED ${cls.name}: $it") }
+        }.onFailure { WeLogger.w(TAG, "clsSetText failed: ${cls.name}", it) }
         runCatching {
             val bufType = Class.forName("android.widget.TextView\$BufferType", false, ClassLoaders.HOST)
             cls.getMethod("setText", java.lang.CharSequence::class.java, bufType).hookAfterDirectly {
@@ -1244,8 +1215,7 @@ object ConversationAggregation : ClickableFeature(),
                     setTextSpanDirect(tv, tinted)
                 }
             }
-            diagFile("clsSetText(CS,BT) hooked: ${cls.name}")
-        }.onFailure { diagFile("clsSetText(CS,BT) FAILED ${cls.name}: $it") }
+        }.onFailure { WeLogger.w(TAG, "clsSetText(CS,BT) failed: ${cls.name}", it) }
     }
 
     /** 反射直写 TextView 私有 mText/mTransformedText，绕过所有 setText 重载（方案 B） */
@@ -1303,10 +1273,8 @@ object ConversationAggregation : ClickableFeature(),
                     }
                 }
             }
-            diagFile("NMTV tint hook installed")
             WeLogger.i(TAG, "NoMeasuredTextView.setText tint hook installed")
         }.onFailure {
-            diagFile("NMTV tint hook FAILED: $it")
             WeLogger.e(TAG, "NoMeasuredTextView.setText tint hook failed", it)
         }
     }
@@ -1333,7 +1301,6 @@ object ConversationAggregation : ClickableFeature(),
                 if (v is ViewGroup) for (i in 0 until v.childCount) queue.addLast(v.getChildAt(i))
             }
         }.onFailure {
-            diagFile("ConversationList dispatchDraw FAILED: $it")
             WeLogger.w(TAG, "ConversationList dispatchDraw hook fail", it)
         }
     }
@@ -1350,10 +1317,8 @@ object ConversationAggregation : ClickableFeature(),
                     }
                 }
             }
-            diagFile("ConversationList dispatchDraw hooked")
             WeLogger.i(TAG, "ConversationList dispatchDraw hooked")
         }.onFailure {
-            diagFile("ConversationList dispatchDraw FAILED: $it")
             WeLogger.w(TAG, "ConversationList dispatchDraw hook fail", it)
         }
     }
@@ -1378,26 +1343,22 @@ object ConversationAggregation : ClickableFeature(),
 
     /** Fallback for cache-adapter rows: tint the row title with folder-title color */
     private fun tintFolderTitle(summaryView: View?, text: String) {
-        if (summaryView == null) { diagFile("tintFolderTitle: summaryView null"); return }
+        if (summaryView == null) return
         if (!CHAT_COUNT_REGEX.containsMatchIn(text)) return
-        diagFile("tintFolderTitle: start sv=" + summaryView.javaClass.simpleName)
         runCatching {
             var v: View? = summaryView
             var guard = 0
             var firstGroup: ViewGroup? = null
             while (v != null && guard++ < 8) {
                 v = v.parent as? View ?: break
-                diagFile("tintFolderTitle: parent#" + guard + " " + v.javaClass.simpleName + " vg=" + (v is ViewGroup))
                 if (v is ViewGroup) {
                     if (firstGroup == null) firstGroup = v
                     val title = findTitleTextView(v)
-                    diagFile("tintFolderTitle: title=" + (title?.text?.toString()?.take(15) ?: "NULL"))
                     if (title == null) continue
                     val t = title.text?.toString() ?: continue
-                    if (!folderTitleNames().contains(t)) { diagFile("tintFolderTitle: skip not-whitelist: " + t.take(15)); continue }
+                    if (!folderTitleNames().contains(t)) continue
                     title.setTextColor(MENTION_TITLE_BLUE)
                     if (folderTitleEnabled) title.setTextColor(adaptNight(summaryView.context, MENTION_TITLE_BLUE))
-                    diagFile("tintFolderTitle: tinted " + t.take(20) + " color=" + Integer.toHexString(MENTION_TITLE_BLUE))
                     return@runCatching
                 }
             }
@@ -1414,7 +1375,6 @@ object ConversationAggregation : ClickableFeature(),
         val cached = folderNameCache
         if (cached != null && now - lastFolderNameLoad < 5000) return cached
         val names = runCatching { loadFolders().map { it.name }.toSet() }.getOrDefault(emptySet())
-        diagFile("folderNames: " + names.sorted().joinToString(","))
         folderNameCache = names
         lastFolderNameLoad = now
         return names
@@ -1439,28 +1399,6 @@ object ConversationAggregation : ClickableFeature(),
         if (member != null && mentionMemberEnabled) sp.setSpan(ForegroundColorSpan(adaptNight(ctx, MENTION_MEMBER)), member.range.first, member.range.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         return sp
     }
-
-    /** 反射 dump 实例字段（含父类 4 层），定位 paint/baseline 字段 */
-    private fun dumpFields(obj: Any) {
-        runCatching {
-            val sb = StringBuilder()
-            var cls: Class<*>? = obj.javaClass
-            var guard = 0
-            while (cls != null && guard++ < 4) {
-                cls.declaredFields.forEach { f ->
-                    runCatching {
-                        f.isAccessible = true
-                        val v = f.get(obj)
-                        val vs = v?.toString()?.take(40) ?: "null"
-                        sb.append(f.name).append(':').append(f.type.simpleName).append('=').append(vs).append("; ")
-                    }
-                }
-                cls = cls.superclass
-            }
-            diagFile("NMTV_FIELDS[${obj.javaClass.simpleName}] $sb")
-        }
-    }
-
 
     /** 归拢摘要分段着色：[@] 蓝、[N个聊天] 黄、其余恢复微信原生颜色，尾部超宽省略 */
     private fun drawTintedSummary(tv: TextView, canvas: Canvas, text: String) {
@@ -1519,16 +1457,6 @@ object ConversationAggregation : ClickableFeature(),
         }
     }
 
-    private fun diagFile(msg: String) {
-        // 仅调试构建落盘：release 下这是纯 IO 开销（会话列表每绑定一项都会走到这里）。
-        if (!com.Johnny.wcx.BuildConfig.DEBUG) return
-        runCatching {
-            val f = java.io.File("/sdcard/Android/data/com.tencent.mm/WCX/diag.log")
-            f.parentFile?.mkdirs()
-            f.appendText(System.currentTimeMillis().toString() + " " + msg + "\n")
-        }
-    }
-
     // ==================== FunBox 同款：归拢摘要叠加染色（Item 根 View dispatchDraw after） ====================
     // 方案：不拦截 NoMeasuredTextView 原生绘制（灰色原文照常输出），
     // 在 Item 根 View dispatchDraw 之后用 Canvas 叠加彩色标签（蓝 [有人@我]/[全体]、黄 [N个聊天]），
@@ -1576,7 +1504,6 @@ object ConversationAggregation : ClickableFeature(),
                     // 标题：非摘要、含文字（排除未读数角标等纯数字/时间控件）、字号最大的 TextView
                     if (!isAggSummary(t) && t.any { it.isLetter() } && (titleTv == null || v.textSize > titleTv.textSize)) {
                         titleTv = v
-                        WeLogger.d(TAG, "titleTv candidate: class=${v.javaClass.simpleName} textSize=${v.textSize} text=${t.take(20)}")
                     }
                     // 归拢摘要标记命中即识别（摘要控件不限于 NoMeasuredTextView）
                     if (isAggSummary(t) && summaryTv == null) {
@@ -1621,10 +1548,8 @@ object ConversationAggregation : ClickableFeature(),
                     }
                 }
             }
-            diagFile("ItemDispatchDraw hook: ${cls.name}")
             WeLogger.i(TAG, "ItemDispatchDraw hook: ${cls.name}")
         }.onFailure {
-            diagFile("ItemDispatchDraw hook FAIL ${cls.name}: $it")
             WeLogger.w(TAG, "ItemDispatchDraw hook fail", it)
         }
     }
@@ -1702,21 +1627,6 @@ object ConversationAggregation : ClickableFeature(),
         if (hit > 0) WeLogger.d(TAG, "tint[$tag] done tv=$tvCount hit=$hit")
     }
 
-    private fun hookSqliteExec() {
-        runCatching {
-            android.database.sqlite.SQLiteDatabase::class.java
-                .getMethod("execSQL", String::class.java)
-                .hookBeforeDirectly {
-                    val sql = args?.getOrNull(0) as? String ?: return@hookBeforeDirectly
-                    val low = sql.lowercase()
-                    if (low.contains("rconversation") && (low.contains("update") || low.contains("unread"))) {
-                        WeLogger.d(TAG, "execSQL: $sql")
-                    }
-                }
-            WeLogger.i(TAG, "execSQL hook registered")
-            diagFile("execSQL hook registered")
-        }.onFailure { WeLogger.w(TAG, "hook execSQL failed", it) }
-    }
 
     // 早期版本留下的两个 onBindViewHolder 委托已删除：
     // 它们在任何微信版本上都没有调用点，却会因为「缓存缺 key」把整个「对话归拢」判成
@@ -1791,8 +1701,6 @@ object ConversationAggregation : ClickableFeature(),
         if (methodConversationStorageUpdateUnreadByTalker.isPlaceholder) return
         methodConversationStorageUpdateUnreadByTalker.hookBefore {
             val username = args.firstOrNull() as? String ?: return@hookBefore
-            WeLogger.d(TAG, "updateUnreadByTalker: $username folder=${isFolderId(username)}")
-            diagFile("updateUnreadByTalker: $username folder=${isFolderId(username)}")
             if (isFolderId(username)) result = true
         }
     }
@@ -1955,7 +1863,7 @@ object ConversationAggregation : ClickableFeature(),
                     folderMembersCache[folderId] = members
                 }
 
-                WeLogger.i(
+                if (databaseChanged) WeLogger.i(
                     TAG,
                     "reconciled ${folders.size} folders: bindings=${changedBindings.size}, " +
                     "unbound=${removedMembers.size}, removed=${removedFolderIds.size}, " +
@@ -2500,7 +2408,6 @@ object ConversationAggregation : ClickableFeature(),
         folderSchemaReady?.let { return it }
         val result = runCatching {
             val conversationColumns = tableColumns(ConversationTable.NAME)
-            WeLogger.i(TAG, "rconversation columns: $conversationColumns")
             val contactColumns = tableColumns(ContactTable.NAME)
             // 空列集说明 PRAGMA 没真正执行（启动早期 / 切库瞬间）。此时 REQUIRED - empty
             // 会误判成 schema mismatch 并被 latch 成永久 false，归拢从此静默跳过直到重启。

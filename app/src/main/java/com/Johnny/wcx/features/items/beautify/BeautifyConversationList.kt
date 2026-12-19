@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.MotionEvent
@@ -136,6 +137,7 @@ object BeautifyConversationList : ClickableFeature() {
     private var clickedList: WeakReference<ListView>? = null
     private var clickedKey: Any? = null
     private var releaseGeneration = 0L
+    private var protectingReturn = false
     private var blockedBackgrounds = 0
     private var downRow: WeakReference<View>? = null
     private var downList: WeakReference<ListView>? = null
@@ -147,7 +149,6 @@ object BeautifyConversationList : ClickableFeature() {
     )
     private val watches = WeakHashMap<ListView, ListWatch>()
     private val attachListeners = WeakHashMap<ListView, View.OnAttachStateChangeListener>()
-    private val bindLogged = WeakHashMap<ListView, Boolean>()
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
@@ -163,9 +164,6 @@ object BeautifyConversationList : ClickableFeature() {
             updateListSelector(list, preset)
             if (preset != ConversationListPreset.NO_LAYOUT) {
                 observeList(list)
-                if (bindLogged.put(list, true) == null) {
-                    WeLogger.i(TAG, "会话点击态 bind list=${list.javaClass.name} row=${row.javaClass.name}")
-                }
             }
         }
         applyRowVisuals(row, conversation, context, preset)
@@ -175,7 +173,6 @@ object BeautifyConversationList : ClickableFeature() {
         WeConversationListViewApi.addListener(bindListener)
         installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
-        WeLogger.i(TAG, "会话点击态 init preset=${selectedPreset.name}")
         updateDividerRequest()
     }
 
@@ -188,9 +185,8 @@ object BeautifyConversationList : ClickableFeature() {
                     val list = thisObject as? ListView ?: return@hookBefore
                     if (!isActive || list !in selectors) return@hookBefore
                     val row = args[0] as? View ?: return@hookBefore
-                    rememberClick(list, row, "performItemClick")
+                    rememberClick(list, row)
                 }
-                WeLogger.i(TAG, "会话点击态 hook ${type.simpleName}.performItemClick")
             }.onFailure { WeLogger.w(TAG, "会话点击态 hook ${type.simpleName} unavailable: ${it.message}") }
         }
         runCatching {
@@ -218,77 +214,79 @@ object BeautifyConversationList : ClickableFeature() {
                         val row = rowAt()
                         if (downList?.get() === list && row != null && row === downRow?.get() &&
                             event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
-                            rememberClick(list, row, "touch-up")
+                            rememberClick(list, row)
                         }
                         downRow = null; downList = null
                     }
                     MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> { downRow = null; downList = null }
                 }
             }
-            WeLogger.i(TAG, "会话点击态 hook dispatchTouchEvent")
         }.onFailure { WeLogger.w(TAG, "会话点击态 touch hook unavailable", it) }
-        // 阻止宿主将已点击会话的卡片背景替换为纯色，而不是每帧重新绘制所有行。
+        // 正常点击/长按仍交给微信。仅在已进入会话、即将返回时阻止旧点击色覆盖卡片。
         View::class.java.getDeclaredMethod("setBackgroundColor", Int::class.javaPrimitiveType!!).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
             if (shouldProtectBackground(row)) {
-                logBlockedBackground(args[0] as Int, "setBackgroundColor")
+                logBlockedBackground()
                 result = null
             }
         }
         View::class.java.getDeclaredMethod("setBackgroundDrawable", Drawable::class.java).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
-            val color = args[0] as? ColorDrawable ?: return@hookBefore
+            if (args[0] !is ColorDrawable) return@hookBefore
             if (shouldProtectBackground(row)) {
-                logBlockedBackground(color.color, "setBackgroundDrawable")
+                logBlockedBackground()
                 result = null
             }
         }
-        WeLogger.i(TAG, "会话点击态 source background hooks installed")
     }
 
     private fun shouldProtectBackground(row: View): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper() || !isActive ||
             selectedPreset == ConversationListPreset.NO_LAYOUT) return false
+        if (!protectingReturn) return false
         val list = clickedList?.get() ?: return false
         val key = clickedKey ?: return false
         val state = rowStates[row] ?: return false
         return row.parent === list && state.conversationKey == key && state.moduleBackground != null
     }
 
-    private fun logBlockedBackground(color: Int, method: String) {
-        if (++blockedBackgrounds > 3) return
-        val caller = Throwable().stackTrace.filter { it.className.startsWith("com.tencent.mm.") }
-            .take(4).joinToString(" <- ")
-        WeLogger.i(TAG, "会话点击态 blocked=$method color=%08x caller=$caller".format(color))
+    private fun logBlockedBackground() {
+        // 暂留一次命中统计，便于最终真机验证；不再采集调用栈或逐帧刷屏。
+        blockedBackgrounds++
     }
 
     private fun releaseAfter(list: ListView, delay: Long) {
         val generation = ++releaseGeneration
         list.postDelayed({
             if (generation == releaseGeneration && clickedList?.get() === list) {
-                cleanClickedRow("release")
+                if (protectingReturn) cleanClickedRow()
                 clearClick()
             }
         }, delay)
     }
 
-    private fun rememberClick(list: ListView, row: View, source: String): Boolean {
-        val state = rowStates[row]
-        if (state?.conversationKey == null) {
-            WeLogger.i(TAG, "会话点击态 $source skip=unbound")
-            return false
-        }
-        if (clickedList?.get() !== list || clickedKey != state.conversationKey) {
-            clearClick()
-        }
+    private fun rememberClick(list: ListView, row: View) {
+        val state = rowStates[row] ?: return
+        val key = state.conversationKey ?: return
+        if (clickedList?.get() === list && clickedKey == key) return
+        clearClick()
         clickedRow = WeakReference(row)
         clickedList = WeakReference(list)
-        clickedKey = state.conversationKey
-        if (state.moduleBackground != null && row.background !== state.moduleBackground) {
-            setRowBackground(row, state, state.moduleBackground)
+        clickedKey = key
+        // 仅记录目标，不提前清除微信正常按压或长按样式。
+        // 若点击未进入会话（例如弹出菜单），及时释放标记而不清理正常反馈。
+        releaseAfter(list, 1800L)
+    }
+
+    private fun beginReturnProtection() {
+        val list = clickedList?.get() ?: return
+        if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT || clickedKey == null) return
+        if (!protectingReturn) {
+            protectingReturn = true
+            releaseGeneration++
+            updateListSelector(list, selectedPreset)
         }
-        WeLogger.i(TAG, "会话点击态 $source captured ${describeClickedRow(row)}")
-        return true
+        cleanClickedRow()
     }
 
     private fun observeList(list: ListView) {
@@ -313,11 +311,10 @@ object BeautifyConversationList : ClickableFeature() {
             val now = shown(target)
             if (now != visible) {
                 visible = now
-                WeLogger.i(TAG, "会话点击态 visibility shown=$now captured=${clickedKey != null}")
                 if (clickedList?.get() === target) {
-                    if (!now) cleanClickedRow("covered")
+                    if (!now) beginReturnProtection()
                     else {
-                        cleanClickedRow("visible")
+                        beginReturnProtection()
                         releaseAfter(target, 1800L)
                     }
                 }
@@ -326,7 +323,6 @@ object BeautifyConversationList : ClickableFeature() {
         }
         observed.addOnPreDrawListener(listener)
         watches[list] = ListWatch(observed, listener)
-        WeLogger.i(TAG, "会话点击态 observer attached visible=$visible probe=${probeRef.get()?.javaClass?.simpleName}")
     }
 
     private fun removeWatch(list: ListView) {
@@ -336,32 +332,27 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     private fun clearClick() {
-        if (clickedKey != null) WeLogger.i(TAG, "会话点击态 release blocked=$blockedBackgrounds")
+        val list = clickedList?.get()
+        if (blockedBackgrounds > 0) WeLogger.i(TAG, "会话返回背景保护：拦截 $blockedBackgrounds 次")
         releaseGeneration++
         blockedBackgrounds = 0
+        protectingReturn = false
         clickedRow = null; clickedList = null; clickedKey = null
+        // 返回结束或新触摸开始时恢复原生选择层，不能影响下一次点击或长按。
+        if (list != null) selectors[list]?.let { restoreListSelector(list, it) }
     }
 
     /** 不改变选中、激活、置顶或未读状态，只结束按压及 Drawable 的退出动画。 */
-    private fun clearPressedTree(view: View): Int {
-        var count = 0
-        if (view.isPressed) {
-            view.isPressed = false
-            count++
-        }
+    private fun clearPressedTree(view: View) {
+        if (view.isPressed) view.isPressed = false
         view.jumpDrawablesToCurrentState()
         if (view is ViewGroup) {
-            for (i in 0 until view.childCount) count += clearPressedTree(view.getChildAt(i))
+            for (i in 0 until view.childCount) clearPressedTree(view.getChildAt(i))
         }
-        return count
     }
 
-    private fun describeClickedRow(row: View): String =
-        "pressed=${row.isPressed} selected=${row.isSelected} activated=${row.isActivated}" +
-            " bg=${row.background?.javaClass?.simpleName} fg=${row.foreground?.javaClass?.simpleName}"
-
-    private fun cleanClickedRow(stage: String) {
-        if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return
+    private fun cleanClickedRow() {
+        if (!protectingReturn || !isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return
         val key = clickedKey
         val list = clickedList?.get()
         if (key == null || list == null) {
@@ -371,18 +362,13 @@ object BeautifyConversationList : ClickableFeature() {
             ?: (0 until list.childCount).asSequence().map { list.getChildAt(it) }
                 .firstOrNull { rowStates[it]?.conversationKey == key }
         val state = row?.let { rowStates[it] }
-        if (row == null || state == null || !row.isAttachedToWindow) {
-            WeLogger.i(TAG, "会话点击态 $stage skip=target-not-bound")
-            return
-        }
-        val before = describeClickedRow(row)
+        if (row == null || state == null || !row.isAttachedToWindow) return
         if (list.isPressed) list.isPressed = false
         list.jumpDrawablesToCurrentState()
-        val count = clearPressedTree(row)
+        clearPressedTree(row)
         val replaced = state.moduleBackground != null && row.background !== state.moduleBackground
         if (replaced) setRowBackground(row, state, state.moduleBackground)
         updateListSelector(list, selectedPreset)
-        WeLogger.i(TAG, "会话点击态 $stage clear=$count replace=$replaced $before -> ${describeClickedRow(row)}")
     }
 
     private fun installLiveConversationReturn() {
@@ -398,33 +384,33 @@ object BeautifyConversationList : ClickableFeature() {
             return
         }
         settle.hookBefore {
-            if (args[0] == true) cleanClickedRow("settle")
+            if (args[0] == true) beginReturnProtection()
         }
-        close.hookBefore { cleanClickedRow("close-before") }
+        close.hookBefore { beginReturnProtection() }
         close.hookAfter {
             if (result == false) return@hookAfter
-            cleanClickedRow("close-after")
+            beginReturnProtection()
             clickedList?.get()?.let { releaseAfter(it, 700L) }
             val activity = activityField.get(thisObject) as? Activity ?: return@hookAfter
             if (activity.javaClass.name != LAUNCHER_CLASS) return@hookAfter
             val decor = activity.window.decorView
             if (!decor.isAttachedToWindow) return@hookAfter
+            val generation = releaseGeneration
             decor.doOnPreDraw {
-                cleanClickedRow("return-first-draw")
+                if (generation == releaseGeneration) cleanClickedRow()
             }
         }
     }
 
     override fun onDisable() {
         WeConversationListViewApi.removeListener(bindListener)
-        clearClick()
         downRow = null; downList = null
         runOnUiThread {
             if (isActive) return@runOnUiThread
+            clearClick()
             watches.keys.toList().forEach(::removeWatch)
             attachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
             attachListeners.clear()
-            bindLogged.clear()
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
             restoreListSelectors()
@@ -511,18 +497,26 @@ object BeautifyConversationList : ClickableFeature() {
             return
         }
         val previous = selectors[list]
-        if (previous != null && list.selector === previous.transparent) return
-
-        // ListView 的选择层和行背景分开绘制，返回时仍可能叠加原生的灰色按压层。
-        val original = list.selector
-        original?.jumpToCurrentState()
+        val shouldSuppress = protectingReturn && clickedList?.get() === list
+        val current = list.selector
+        if (previous != null && (current === previous.transparent || current === previous.original)) {
+            if (shouldSuppress && current !== previous.transparent) {
+                previous.original?.jumpToCurrentState()
+                list.selector = previous.transparent
+            } else if (!shouldSuppress) restoreListSelector(list, previous)
+            return
+        }
+        // 原生选择层常驻，仅在这一条会话的返回保护窗口暂时透明。
         val padding = Rect()
-        original?.getPadding(padding)
+        current?.getPadding(padding)
         val transparent = InsetDrawable(
             ColorDrawable(Color.TRANSPARENT), padding.left, padding.top, padding.right, padding.bottom,
         )
-        selectors[list] = SelectorState(original, transparent)
-        list.selector = transparent
+        selectors[list] = SelectorState(current, transparent)
+        if (shouldSuppress) {
+            current?.jumpToCurrentState()
+            list.selector = transparent
+        }
     }
 
     private fun restoreListSelectors() {
@@ -573,19 +567,32 @@ object BeautifyConversationList : ClickableFeature() {
             (accessor as? RowFieldAccessor.Field)?.get?.invoke(conversation) as? String
         }.getOrNull() ?: conversation
         if (state.moduleBackground != null && row.background !== state.moduleBackground) {
-            state.baselineBackground = row.background
+            // 短暂的点击纯色不是正常原生底图，避免把高亮保存成基础外观。
+            if (row.background !is ColorDrawable || state.baselineBackground == null) {
+                state.baselineBackground = row.background
+            }
             state.baselinePaddingLeft = row.paddingLeft
             state.baselinePaddingTop = row.paddingTop
             state.baselinePaddingRight = row.paddingRight
             state.baselinePaddingBottom = row.paddingBottom
         }
         val background = state.moduleBackground?.takeIf { state.backgroundKey == backgroundKey }
-            ?: buildRowBackground(row.context, backgroundKey).also {
+            ?: withNativePressedBackground(row, state, buildRowBackground(row.context, backgroundKey)).also {
                 state.backgroundKey = backgroundKey
                 state.moduleBackground = it
             }
         // 重绑同一外观时保留当前背景，避免先切回微信底色再切回卡片。
         if (row.background !== background) setRowBackground(row, state, background)
+    }
+
+    private fun withNativePressedBackground(row: View, state: RowVisualState, card: Drawable): Drawable {
+        // 不改变微信选择器的层级；卡片不透明时，正常按压用原生行的状态型背景。
+        val native = state.baselineBackground?.takeIf { it.isStateful }
+            ?.constantState?.newDrawable(row.resources, row.context.theme)?.mutate() ?: return card
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), native)
+            addState(intArrayOf(), card)
+        }
     }
 
     private fun restoreRowBaseline(row: View, state: RowVisualState) {
