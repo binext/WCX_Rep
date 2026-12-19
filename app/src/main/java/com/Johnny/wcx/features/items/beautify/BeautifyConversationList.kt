@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
@@ -608,13 +609,28 @@ object BeautifyConversationList : ClickableFeature() {
                 return super.onStateChange(state)
             }
         }.apply {
-            // 菜单弹出后按下态已撤掉，微信靠行的 selected 维持这一行高亮；卡片垫在原生图层下面，
-            // 原生图在该状态下不着色时也不会退化成空白行。
-            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_activated), LayerDrawable(arrayOf(cardCopy(), it))) }
-            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_selected), LayerDrawable(arrayOf(cardCopy(), it))) }
+            // 菜单弹出后按下态已撤掉，微信靠行的 selected 维持高亮。这里不让原生 selector 走它自己的
+            // 选中项：置顶行那套资源画出来只是行内的一个方框，与按下时的整行高亮不一致；
+            // 固定成按下态再垫上卡片，菜单期间的高亮就和按下时逐像素相同。
+            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_activated), LayerDrawable(arrayOf(cardCopy(), PressedReplica(it)))) }
+            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_selected), LayerDrawable(arrayOf(cardCopy(), PressedReplica(it)))) }
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), card)
         }
+    }
+
+    /**
+     * 固定按下态的原生背景副本。外部状态不再传给它，免得 selector 切到选中项，
+     * 于是同一个原生图无论处于按下还是菜单选中，画出来的都是按下时那一版。
+     */
+    private class PressedReplica(private val native: Drawable) : DrawableWrapper(native) {
+        init {
+            native.state = intArrayOf(android.R.attr.state_pressed)
+        }
+
+        override fun isStateful(): Boolean = false
+
+        override fun onStateChange(state: IntArray): Boolean = false
     }
 
     private fun restoreRowBaseline(row: View, state: RowVisualState) {
