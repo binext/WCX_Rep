@@ -272,10 +272,9 @@ object WeMessageApi : ApiFeature(), IResolveDex {
                     return ctor
                 }
             }
-            WeLogger.w(
+            WeLogger.i(
                 TAG,
-                "ImportMultiVideo 全部候选校验不通过 → 该微信版本标记为不支持多视频发送" +
-                    "（功能跳过，其它 Dex 解析与功能加载不受影响）"
+                "ImportMultiVideo 未定位到 → 视频改由 SendVideoTask 发送（该版本能力不受影响）"
             )
             null
         } catch (t: Throwable) {
