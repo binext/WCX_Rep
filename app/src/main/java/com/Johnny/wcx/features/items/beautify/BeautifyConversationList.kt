@@ -12,6 +12,8 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.InsetDrawable
 import android.view.View
@@ -690,8 +692,8 @@ object BeautifyConversationList : ClickableFeature() {
             groupPosition in listOf(GroupPosition.FIRST, GroupPosition.MIDDLE)) 0 else verticalInset
         return ConversationCardDrawable(
             fill, if (isDark) 0x22FFFFFF else 0x16161D1C,
-            if (unread) (if (isDark) 0xFF80ADE7.toInt() else 0xFF648FC8.toInt()) else null,
-            if (isDark) 0x20FFFFFF else 0x16000000,
+            if (unread) (if (isDark) 0xFF5E9DFA.toInt() else 0xFF4785EE.toInt()) else null,
+            if (isDark) 0xFF41454B.toInt() else 0xFFD5D9DE.toInt(),
             Rect(horizontalInset, topInset, horizontalInset, bottomInset),
             cardRadii(context, key), 1.dpToPx(context).coerceAtLeast(1).toFloat(),
             6.dpToPx(context).toFloat(), 3.dpToPx(context).coerceAtLeast(1).toFloat(),
@@ -814,7 +816,7 @@ private class ConversationCardDrawable(
     private val fill: Int,
     private val border: Int,
     private val accent: Int?,
-    private val pressedTint: Int,
+    private val highlightFill: Int,
     private val insets: Rect,
     private val radii: FloatArray,
     private val stroke: Float,
@@ -825,13 +827,15 @@ private class ConversationCardDrawable(
     private val card = RectF()
     private val outline = Path()
     private val accentRect = RectF()
-    private var interactionColor: Int? = null
+    private var interactionHighlighted = false
     private var highlighted = false
     private var drawableAlpha = 255
 
     fun setInteractionColor(color: Int?) {
-        if (interactionColor == color) return
-        interactionColor = color
+        // 宿主颜色只用于判断高亮是否存在，不再参与最终颜色计算。
+        val active = color != null
+        if (interactionHighlighted == active) return
+        interactionHighlighted = active
         invalidateSelf()
     }
 
@@ -846,7 +850,7 @@ private class ConversationCardDrawable(
             return
         }
         outline.addRoundRect(card, radii, Path.Direction.CW)
-        val height = card.height() * 0.5f
+        val height = card.height() * 0.65f
         accentRect.set(card.left + accentOffset, card.centerY() - height / 2,
             card.left + accentOffset + accentWidth, card.centerY() + height / 2)
     }
@@ -872,17 +876,9 @@ private class ConversationCardDrawable(
         val save = canvas.save()
         canvas.clipPath(outline)
         paint.style = Paint.Style.FILL
-        color(fill)
+        // 四种会话高亮直接使用同一个不透明填充；不与基础底色或宿主颜色混合。
+        color(if (isHighlightVisible) highlightFill else fill)
         canvas.drawPath(outline, paint)
-        val tint = interactionColor?.let {
-            // 实心原生高亮适当混合底色，保留置顶和未读的色相。
-            val alpha = if (Color.alpha(it) == 255) 150 else Color.alpha(it)
-            (it and 0x00FFFFFF) or (alpha shl 24)
-        } ?: if (highlighted) pressedTint else null
-        if (tint != null) {
-            color(tint)
-            canvas.drawPath(outline, paint)
-        }
         color(border)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = stroke * 2 // 外半边被圆角裁去，留下 1dp 内描边。
@@ -895,14 +891,18 @@ private class ConversationCardDrawable(
         canvas.restoreToCount(save)
     }
 
-    /** 选择层可能在行上方也可能在下方；都只允许画在卡片内描边内，并避开未读条。 */
-    fun selectorClip(x: Int, y: Int): Pair<Path, RectF?> {
+    private val isHighlightVisible: Boolean
+        get() = highlighted || interactionHighlighted
+
+    /** 行已经高亮时不再叠加 selector；只在原生 selector 独立反馈时保留其状态及透明度。 */
+    fun selectorClip(x: Int, y: Int): CardSelectorClip {
         val interior = RectF(card).apply { inset(stroke, stroke); offset(x.toFloat(), y.toFloat()) }
         val path = Path()
         if (!interior.isEmpty) {
             path.addRoundRect(interior, FloatArray(8) { (radii[it] - stroke).coerceAtLeast(0f) }, Path.Direction.CW)
         }
-        return path to accent?.let { RectF(accentRect).apply { offset(x.toFloat(), y.toFloat()) } }
+        return CardSelectorClip(path, accent?.let { RectF(accentRect).apply { offset(x.toFloat(), y.toFloat()) } },
+            highlightFill, isHighlightVisible)
     }
 
     override fun setAlpha(alpha: Int) { drawableAlpha = alpha; invalidateSelf() }
@@ -912,21 +912,41 @@ private class ConversationCardDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** 原生 selector 的状态、padding 和动画仍由 DrawableWrapper 传递，仅约束绘制范围。 */
+private data class CardSelectorClip(
+    val interior: Path,
+    val accent: RectF?,
+    val color: Int,
+    val alreadyHighlighted: Boolean,
+)
+
+/** 保留原生 selector 的状态、padding 和动画；仅美化行的回退选择层统一颜色。 */
 private class CardSelectorDrawable(
     original: Drawable,
-    private val clipForBounds: (Rect) -> Pair<Path, RectF?>?,
+    private val clipForBounds: (Rect) -> CardSelectorClip?,
 ) : DrawableWrapper(original) {
+    private val tintPaint = Paint()
+    private var lastTint: Int? = null
+
     override fun draw(canvas: Canvas) {
         val clip = clipForBounds(bounds)
         if (clip == null) {
             super.draw(canvas)
             return
         }
+        // 行自己的不透明填充已经画出高亮，禁止原生选择层再次压暗它。
+        if (clip.alreadyHighlighted) return
+        if (lastTint != clip.color) {
+            lastTint = clip.color
+            tintPaint.colorFilter = PorterDuffColorFilter(clip.color, PorterDuff.Mode.SRC_IN)
+        }
         val save = canvas.save()
-        canvas.clipPath(clip.first)
-        clip.second?.let { canvas.clipOutRect(it) }
+        canvas.clipPath(clip.interior)
+        clip.accent?.let { canvas.clipOutRect(it) }
+        // 在独立图层统一 selector 的色调，保留原生透明度及出现/消失时机，
+        // 不修改宿主 Drawable，关闭美化时可以原样还原。
+        val layer = canvas.saveLayer(RectF(bounds), tintPaint)
         super.draw(canvas)
+        canvas.restoreToCount(layer)
         canvas.restoreToCount(save)
     }
 }
