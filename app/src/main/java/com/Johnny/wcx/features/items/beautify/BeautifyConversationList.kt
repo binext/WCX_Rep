@@ -14,7 +14,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.widget.AbsListView
-import android.graphics.Canvas
+import android.os.Looper
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.tencent.mm.view.recyclerview.WxRecyclerView
 import androidx.core.view.doOnPreDraw
@@ -135,6 +135,8 @@ object BeautifyConversationList : ClickableFeature() {
     private var clickedRow: WeakReference<View>? = null
     private var clickedList: WeakReference<ListView>? = null
     private var clickedKey: Any? = null
+    private var releaseGeneration = 0L
+    private var blockedBackgrounds = 0
     private var downRow: WeakReference<View>? = null
     private var downList: WeakReference<ListView>? = null
     private var downX = 0f
@@ -186,7 +188,7 @@ object BeautifyConversationList : ClickableFeature() {
                     val list = thisObject as? ListView ?: return@hookBefore
                     if (!isActive || list !in selectors) return@hookBefore
                     val row = args[0] as? View ?: return@hookBefore
-                    if (rememberClick(list, row, "performItemClick")) cleanClickedRow("click")
+                    rememberClick(list, row, "performItemClick")
                 }
                 WeLogger.i(TAG, "会话点击态 hook ${type.simpleName}.performItemClick")
             }.onFailure { WeLogger.w(TAG, "会话点击态 hook ${type.simpleName} unavailable: ${it.message}") }
@@ -203,6 +205,7 @@ object BeautifyConversationList : ClickableFeature() {
                 }
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        clearClick()
                         downList = WeakReference(list)
                         downRow = rowAt()?.let { WeakReference(it) }
                         downX = event.x; downY = event.y
@@ -224,26 +227,49 @@ object BeautifyConversationList : ClickableFeature() {
             }
             WeLogger.i(TAG, "会话点击态 hook dispatchTouchEvent")
         }.onFailure { WeLogger.w(TAG, "会话点击态 touch hook unavailable", it) }
-        runCatching {
-            // 只保护已美化行的实际绘制背景。宿主重设按压背景时，避免把原色绘到屏幕。
-            HostInfo.application.classLoader.loadClass("com.tencent.mm.ui.conversation.ConversationListView")
-                .getMethod("dispatchDraw", Canvas::class.java).hookBefore {
-                    val list = thisObject as? ListView ?: return@hookBefore
-                    if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT || list !in selectors) return@hookBefore
-                    var changed = 0
-                    for (i in 0 until list.childCount) {
-                        val row = list.getChildAt(i)
-                        val state = rowStates[row] ?: continue
-                        val background = state.moduleBackground ?: continue
-                        if (row.background !== background) {
-                            setRowBackground(row, state, background)
-                            changed++
-                        }
-                    }
-                    if (changed > 0) WeLogger.i(TAG, "会话点击态 draw-before backgroundRestore=$changed")
-                }
-            WeLogger.i(TAG, "会话点击态 hook dispatchDraw")
-        }.onFailure { WeLogger.w(TAG, "会话点击态 draw hook unavailable", it) }
+        // 阻止宿主将已点击会话的卡片背景替换为纯色，而不是每帧重新绘制所有行。
+        View::class.java.getDeclaredMethod("setBackgroundColor", Int::class.javaPrimitiveType!!).hookBefore {
+            val row = thisObject as? View ?: return@hookBefore
+            if (shouldProtectBackground(row)) {
+                logBlockedBackground(args[0] as Int, "setBackgroundColor")
+                result = null
+            }
+        }
+        View::class.java.getDeclaredMethod("setBackgroundDrawable", Drawable::class.java).hookBefore {
+            val row = thisObject as? View ?: return@hookBefore
+            val color = args[0] as? ColorDrawable ?: return@hookBefore
+            if (shouldProtectBackground(row)) {
+                logBlockedBackground(color.color, "setBackgroundDrawable")
+                result = null
+            }
+        }
+        WeLogger.i(TAG, "会话点击态 source background hooks installed")
+    }
+
+    private fun shouldProtectBackground(row: View): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || !isActive ||
+            selectedPreset == ConversationListPreset.NO_LAYOUT) return false
+        val list = clickedList?.get() ?: return false
+        val key = clickedKey ?: return false
+        val state = rowStates[row] ?: return false
+        return row.parent === list && state.conversationKey == key && state.moduleBackground != null
+    }
+
+    private fun logBlockedBackground(color: Int, method: String) {
+        if (++blockedBackgrounds > 3) return
+        val caller = Throwable().stackTrace.filter { it.className.startsWith("com.tencent.mm.") }
+            .take(4).joinToString(" <- ")
+        WeLogger.i(TAG, "会话点击态 blocked=$method color=%08x caller=$caller".format(color))
+    }
+
+    private fun releaseAfter(list: ListView, delay: Long) {
+        val generation = ++releaseGeneration
+        list.postDelayed({
+            if (generation == releaseGeneration && clickedList?.get() === list) {
+                cleanClickedRow("release")
+                clearClick()
+            }
+        }, delay)
     }
 
     private fun rememberClick(list: ListView, row: View, source: String): Boolean {
@@ -252,9 +278,15 @@ object BeautifyConversationList : ClickableFeature() {
             WeLogger.i(TAG, "会话点击态 $source skip=unbound")
             return false
         }
+        if (clickedList?.get() !== list || clickedKey != state.conversationKey) {
+            clearClick()
+        }
         clickedRow = WeakReference(row)
         clickedList = WeakReference(list)
         clickedKey = state.conversationKey
+        if (state.moduleBackground != null && row.background !== state.moduleBackground) {
+            setRowBackground(row, state, state.moduleBackground)
+        }
         WeLogger.i(TAG, "会话点击态 $source captured ${describeClickedRow(row)}")
         return true
     }
@@ -275,7 +307,6 @@ object BeautifyConversationList : ClickableFeature() {
         val probeRef = WeakReference(list.rootView.findViewWhich<View> { it is WxRecyclerView })
         fun shown(target: ListView): Boolean = target.isShown && (probeRef.get()?.isShown ?: true)
         var visible = shown(list)
-        var returnFrames = 0
         val listener = ViewTreeObserver.OnPreDrawListener {
             val target = listRef.get() ?: return@OnPreDrawListener true
             if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return@OnPreDrawListener true
@@ -285,12 +316,11 @@ object BeautifyConversationList : ClickableFeature() {
                 WeLogger.i(TAG, "会话点击态 visibility shown=$now captured=${clickedKey != null}")
                 if (clickedList?.get() === target) {
                     if (!now) cleanClickedRow("covered")
-                    else returnFrames = 3
+                    else {
+                        cleanClickedRow("visible")
+                        releaseAfter(target, 1800L)
+                    }
                 }
-            }
-            if (returnFrames > 0 && now) {
-                cleanClickedRow("visible-frame-${4 - returnFrames}")
-                if (--returnFrames == 0) clearClick()
             }
             true
         }
@@ -306,6 +336,9 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     private fun clearClick() {
+        if (clickedKey != null) WeLogger.i(TAG, "会话点击态 release blocked=$blockedBackgrounds")
+        releaseGeneration++
+        blockedBackgrounds = 0
         clickedRow = null; clickedList = null; clickedKey = null
     }
 
@@ -332,7 +365,6 @@ object BeautifyConversationList : ClickableFeature() {
         val key = clickedKey
         val list = clickedList?.get()
         if (key == null || list == null) {
-            WeLogger.i(TAG, "会话点击态 $stage skip=no-target")
             return
         }
         val row = clickedRow?.get()?.takeIf { it.parent === list && rowStates[it]?.conversationKey == key }
@@ -372,6 +404,7 @@ object BeautifyConversationList : ClickableFeature() {
         close.hookAfter {
             if (result == false) return@hookAfter
             cleanClickedRow("close-after")
+            clickedList?.get()?.let { releaseAfter(it, 700L) }
             val activity = activityField.get(thisObject) as? Activity ?: return@hookAfter
             if (activity.javaClass.name != LAUNCHER_CLASS) return@hookAfter
             val decor = activity.window.decorView
