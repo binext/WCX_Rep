@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.View
 import android.view.ViewGroup
@@ -577,7 +578,7 @@ object BeautifyConversationList : ClickableFeature() {
             state.baselinePaddingBottom = row.paddingBottom
         }
         val background = state.moduleBackground?.takeIf { state.backgroundKey == backgroundKey }
-            ?: withNativePressedBackground(row, state, buildRowBackground(row.context, backgroundKey)).also {
+            ?: withNativePressedBackground(row, state, backgroundKey).also {
                 state.backgroundKey = backgroundKey
                 state.moduleBackground = it
             }
@@ -585,12 +586,33 @@ object BeautifyConversationList : ClickableFeature() {
         if (row.background !== background) setRowBackground(row, state, background)
     }
 
-    private fun withNativePressedBackground(row: View, state: RowVisualState, card: Drawable): Drawable {
-        // 不改变微信选择器的层级；卡片不透明时，正常按压用原生行的状态型背景。
-        val native = state.baselineBackground?.takeIf { it.isStateful }
-            ?.constantState?.newDrawable(row.resources, row.context.theme)?.mutate() ?: return card
-        return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), native)
+    private fun withNativePressedBackground(row: View, state: RowVisualState, key: RowBackgroundKey): Drawable {
+        fun cardCopy() = buildRowBackground(row.context, key)
+        val card = cardCopy()
+        // 不改变微信选择器的层级；卡片不透明时，正常按压和菜单选中都交给原生行的状态型背景。
+        val baseline = state.baselineBackground?.takeIf { it.isStateful } ?: return card
+        fun nativeCopy() = runCatching {
+            baseline.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
+        }.getOrNull()
+        val pressed = nativeCopy() ?: return card
+        return object : StateListDrawable() {
+            private var loggedFlags = -1
+            override fun onStateChange(state: IntArray): Boolean {
+                val flags = (if (state.contains(android.R.attr.state_pressed)) 1 else 0) or
+                    (if (state.contains(android.R.attr.state_selected)) 2 else 0) or
+                    (if (state.contains(android.R.attr.state_activated)) 4 else 0)
+                if (flags != loggedFlags) {
+                    loggedFlags = flags
+                    WeLogger.d(TAG, "会话行状态位=$flags（1按下 2选中 4激活）")
+                }
+                return super.onStateChange(state)
+            }
+        }.apply {
+            // 菜单弹出后按下态已撤掉，微信靠行的 selected 维持这一行高亮；卡片垫在原生图层下面，
+            // 原生图在该状态下不着色时也不会退化成空白行。
+            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_activated), LayerDrawable(arrayOf(cardCopy(), it))) }
+            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_selected), LayerDrawable(arrayOf(cardCopy(), it))) }
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), card)
         }
     }
