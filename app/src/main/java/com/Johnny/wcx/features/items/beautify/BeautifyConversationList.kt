@@ -11,10 +11,9 @@ import android.graphics.RectF
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Paint
+import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.StateListDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.MotionEvent
@@ -83,10 +82,10 @@ private enum class ConversationListPreset(
     val darkBackgroundColor: Int,
 ) {
     NO_LAYOUT("跟随微信", 0, 0, 0, 0, 0),
-    COMFORT_CARD("舒适卡片", 14, 10, 4, 0xFFF7FAF9.toInt(), 0xFF252827.toInt()),
-    PINNED_GROUPED_CARD("置顶分组卡片", 14, 10, 4, 0xFFF7FAF9.toInt(), 0xFF252827.toInt()),
-    COMPACT_ROUNDED("紧凑圆角", 10, 6, 2, 0xFFF9FBFA.toInt(), 0xFF272928.toInt()),
-    MINIMAL_LIST("简洁列表", 6, 0, 0, 0xFFFCFCFC.toInt(), 0xFF232323.toInt()),
+    COMFORT_CARD("舒适卡片", 14, 10, 4, 0xFFF8F9FA.toInt(), 0xFF252628.toInt()),
+    PINNED_GROUPED_CARD("置顶分组卡片", 14, 10, 4, 0xFFF8F9FA.toInt(), 0xFF252628.toInt()),
+    COMPACT_ROUNDED("紧凑圆角", 10, 6, 2, 0xFFF8F9FA.toInt(), 0xFF252628.toInt()),
+    MINIMAL_LIST("简洁列表", 6, 0, 0, 0xFFF8F9FA.toInt(), 0xFF252628.toInt()),
 }
 
 @Feature(
@@ -127,7 +126,7 @@ object BeautifyConversationList : ClickableFeature() {
         var baselinePaddingTop: Int,
         var baselinePaddingRight: Int,
         var baselinePaddingBottom: Int,
-        var moduleBackground: Drawable? = null,
+        var moduleBackground: ConversationCardDrawable? = null,
         var backgroundKey: RowBackgroundKey? = null,
         var conversationKey: Any? = null,
     )
@@ -137,7 +136,7 @@ object BeautifyConversationList : ClickableFeature() {
         data object Missing : RowFieldAccessor
     }
 
-    private data class SelectorState(val original: Drawable?, val transparent: Drawable)
+    private data class SelectorState(val original: Drawable?, val clipped: Drawable?, val transparent: Drawable)
 
     private var clickedRow: WeakReference<View>? = null
     private var clickedList: WeakReference<ListView>? = null
@@ -145,6 +144,8 @@ object BeautifyConversationList : ClickableFeature() {
     private var releaseGeneration = 0L
     private var protectingReturn = false
     private var blockedBackgrounds = 0
+    private var interactionRow: WeakReference<View>? = null
+    private var interactionKey: Any? = null
     private var downRow: WeakReference<View>? = null
     private var downList: WeakReference<ListView>? = null
     private var downX = 0f
@@ -208,13 +209,19 @@ object BeautifyConversationList : ClickableFeature() {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         clearClick()
+                        clearInteraction()
                         downList = WeakReference(list)
                         downRow = rowAt()?.let { WeakReference(it) }
+                        interactionRow = downRow
+                        interactionKey = downRow?.get()?.let { rowStates[it]?.conversationKey }
                         downX = event.x; downY = event.y
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val slop = ViewConfiguration.get(list.context).scaledTouchSlop
-                        if (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop) downRow = null
+                        if (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop) {
+                            downRow = null
+                            clearInteraction()
+                        }
                     }
                     MotionEvent.ACTION_UP -> {
                         val row = rowAt()
@@ -224,26 +231,58 @@ object BeautifyConversationList : ClickableFeature() {
                         }
                         downRow = null; downList = null
                     }
-                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> { downRow = null; downList = null }
+                    MotionEvent.ACTION_CANCEL -> { downRow = null; downList = null }
+                    MotionEvent.ACTION_POINTER_DOWN -> { downRow = null; downList = null; clearInteraction() }
                 }
             }
         }.onFailure { WeLogger.w(TAG, "会话点击态 touch hook unavailable", it) }
-        // 正常点击/长按仍交给微信。仅在已进入会话、即将返回时阻止旧点击色覆盖卡片。
+        // 正常点击/长按仍交给微信；纯色写入转为卡片内着色。返回保护优先，阻止旧点击色覆盖。
         View::class.java.getDeclaredMethod("setBackgroundColor", Int::class.javaPrimitiveType!!).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
             if (shouldProtectBackground(row)) {
                 logBlockedBackground()
                 result = null
+            } else if (routeInteractionColor(row, args[0] as Int)) {
+                result = null
             }
         }
         View::class.java.getDeclaredMethod("setBackgroundDrawable", Drawable::class.java).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
-            if (args[0] !is ColorDrawable) return@hookBefore
+            val drawable = args[0]
+            val color = (drawable as? ColorDrawable)?.color
+                ?: if (drawable == null) Color.TRANSPARENT else return@hookBefore
             if (shouldProtectBackground(row)) {
                 logBlockedBackground()
                 result = null
+            } else if (routeInteractionColor(row, color)) {
+                result = null
             }
         }
+    }
+
+    private fun clearInteraction() {
+        interactionRow?.get()?.let { rowStates[it]?.moduleBackground?.setInteractionColor(null) }
+        interactionRow = null
+        interactionKey = null
+    }
+
+    /** 微信普通行可能直接 setBackgroundColor，而不是使用 stateful 背景。
+     * 只处理刚触摸且仍绑定同一会话的美化行；原生设置/还原颜色仍决定反馈时机。 */
+    private fun routeInteractionColor(row: View, color: Int): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || !isActive ||
+            selectedPreset == ConversationListPreset.NO_LAYOUT || protectingReturn) return false
+        if (interactionRow?.get() !== row || interactionKey == null) return false
+        val list = row.parent as? ListView ?: return false
+        if (list !in selectors) return false
+        val state = rowStates[row] ?: return false
+        if (state.conversationKey != interactionKey) return false
+        val card = state.moduleBackground ?: return false
+        if (row.background !== card) return false
+        val baselineColor = (state.baselineBackground as? ColorDrawable)?.color
+        val reset = Color.alpha(color) == 0 || color == baselineColor ||
+            color == Color.WHITE || color == Color.BLACK
+        card.setInteractionColor(if (reset) null else color)
+        return true
     }
 
     private fun shouldProtectBackground(row: View): Boolean {
@@ -315,6 +354,10 @@ object BeautifyConversationList : ClickableFeature() {
             val target = listRef.get() ?: return@OnPreDrawListener true
             if (!isActive || selectedPreset == ConversationListPreset.NO_LAYOUT) return@OnPreDrawListener true
             val now = shown(target)
+            // 微信可能在菜单前后重新设置 selector；仅在实例变化时重新包装。
+            val selection = selectors[target]
+            if (selection != null && target.selector !== selection.clipped &&
+                target.selector !== selection.transparent) updateListSelector(target, selectedPreset)
             if (now != visible) {
                 visible = now
                 if (clickedList?.get() === target) {
@@ -344,7 +387,7 @@ object BeautifyConversationList : ClickableFeature() {
         protectingReturn = false
         clickedRow = null; clickedList = null; clickedKey = null
         // 返回结束或新触摸开始时恢复原生选择层，不能影响下一次点击或长按。
-        if (list != null) selectors[list]?.let { restoreListSelector(list, it) }
+        if (list != null) updateListSelector(list, selectedPreset)
     }
 
     /** 不改变选中、激活、置顶或未读状态，只结束按压及 Drawable 的退出动画。 */
@@ -371,6 +414,7 @@ object BeautifyConversationList : ClickableFeature() {
         if (list.isPressed) list.isPressed = false
         list.jumpDrawablesToCurrentState()
         clearPressedTree(row)
+        state.moduleBackground?.setInteractionColor(null)
         val replaced = state.moduleBackground != null && row.background !== state.moduleBackground
         if (replaced) setRowBackground(row, state, state.moduleBackground)
         updateListSelector(list, selectedPreset)
@@ -413,6 +457,7 @@ object BeautifyConversationList : ClickableFeature() {
         runOnUiThread {
             if (isActive) return@runOnUiThread
             clearClick()
+            clearInteraction()
             watches.keys.toList().forEach(::removeWatch)
             attachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
             attachListeners.clear()
@@ -504,24 +549,38 @@ object BeautifyConversationList : ClickableFeature() {
         val previous = selectors[list]
         val shouldSuppress = protectingReturn && clickedList?.get() === list
         val current = list.selector
-        if (previous != null && (current === previous.transparent || current === previous.original)) {
-            if (shouldSuppress && current !== previous.transparent) {
-                previous.original?.jumpToCurrentState()
-                list.selector = previous.transparent
-            } else if (!shouldSuppress) restoreListSelector(list, previous)
+        if (previous != null && (current === previous.transparent || current === previous.clipped ||
+                    current === previous.original)) {
+            val next = if (shouldSuppress) previous.transparent else previous.clipped
+            if (current !== next) {
+                current?.jumpToCurrentState()
+                list.selector = next
+                if (next === previous.clipped) previous.original?.callback = previous.clipped as? Drawable.Callback
+            }
             return
         }
-        // 原生选择层常驻，仅在这一条会话的返回保护窗口暂时透明。
         val padding = Rect()
         current?.getPadding(padding)
         val transparent = InsetDrawable(
             ColorDrawable(Color.TRANSPARENT), padding.left, padding.top, padding.right, padding.bottom,
         )
-        selectors[list] = SelectorState(current, transparent)
-        if (shouldSuppress) {
-            current?.jumpToCurrentState()
-            list.selector = transparent
+        val listRef = WeakReference(list)
+        // 裁剪真实选择层而不是猜测 mSelectorRect；未美化的行保持原样。
+        val clipped = current?.let { original ->
+            CardSelectorDrawable(original) { selectorBounds ->
+                val target = listRef.get() ?: return@CardSelectorDrawable null
+                val row = (0 until target.childCount).asSequence().map { target.getChildAt(it) }
+                    .firstOrNull { selectorBounds.centerY() >= it.top && selectorBounds.centerY() < it.bottom }
+                    ?: return@CardSelectorDrawable null
+                val card = rowStates[row]?.moduleBackground ?: return@CardSelectorDrawable null
+                if (row.background !== card) return@CardSelectorDrawable null
+                card.selectorClip(row.left, row.top)
+            }
         }
+        selectors[list] = SelectorState(current, clipped, transparent)
+        list.selector = if (shouldSuppress) transparent else clipped
+        // AbsListView.setSelector 会清除旧 selector callback，重新接回 wrapper 的转发。
+        if (!shouldSuppress && clipped is Drawable.Callback) current?.callback = clipped
     }
 
     private fun restoreListSelectors() {
@@ -530,7 +589,7 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     private fun restoreListSelector(list: ListView, state: SelectorState) {
-        if (list.selector === state.transparent) list.selector = state.original
+        if (list.selector === state.transparent || list.selector === state.clipped) list.selector = state.original
     }
 
     private fun applyRowVisuals(
@@ -567,10 +626,15 @@ object BeautifyConversationList : ClickableFeature() {
         val state = rowStates[row]
             ?: RowVisualState(row.background, row.paddingLeft, row.paddingTop, row.paddingRight, row.paddingBottom)
                 .also { rowStates[row] = it }
+        val previousKey = state.conversationKey
         state.conversationKey = runCatching {
             val accessor = usernameAccessorCache.computeIfAbsent(conversation.javaClass, ::findUsernameAccessor)
             (accessor as? RowFieldAccessor.Field)?.get?.invoke(conversation) as? String
         }.getOrNull() ?: conversation
+        if (previousKey != state.conversationKey) {
+            state.moduleBackground?.setInteractionColor(null)
+            if (interactionRow?.get() === row) clearInteraction()
+        }
         if (state.moduleBackground != null && row.background !== state.moduleBackground) {
             // 短暂的点击纯色不是正常原生底图，避免把高亮保存成基础外观。
             if (row.background !is ColorDrawable || state.baselineBackground == null) {
@@ -582,34 +646,12 @@ object BeautifyConversationList : ClickableFeature() {
             state.baselinePaddingBottom = row.paddingBottom
         }
         val background = state.moduleBackground?.takeIf { state.backgroundKey == backgroundKey }
-            ?: withNativePressedBackground(row, state, backgroundKey).also {
+            ?: buildRowBackground(row.context, backgroundKey).also {
                 state.backgroundKey = backgroundKey
                 state.moduleBackground = it
             }
         // 重绑同一外观时保留当前背景，避免先切回微信底色再切回卡片。
         if (row.background !== background) setRowBackground(row, state, background)
-    }
-
-    private fun withNativePressedBackground(row: View, state: RowVisualState, key: RowBackgroundKey): Drawable {
-        fun cardCopy() = buildRowBackground(row.context, key)
-        val card = cardCopy()
-        // 不改变微信选择器的层级；卡片不透明时，正常按压和菜单选中都交给原生行的状态型背景。
-        val baseline = state.baselineBackground?.takeIf { it.isStateful } ?: return card
-        fun nativeCopy() = runCatching {
-            baseline.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
-        }.getOrNull()
-        // 原生状态底图是铺满整行的，直接叠在卡片上会把圆角、内缩整个盖掉，长按就退回一条灰带。
-        // 高亮仍然用微信自己那张状态底图，只把它裁进卡片形状里再叠上去。
-        val radii = cardRadii(row.context, key)
-        fun overlay() = nativeCopy()?.let { CardClipDrawable(it, radii) { row.drawableState } }
-        val pressed = overlay()?.let { LayerDrawable(arrayOf(cardCopy(), it)) } ?: return card
-        return StateListDrawable().apply {
-            // 菜单弹出后按下态已撤掉，微信靠行的 selected 维持这一行高亮。
-            overlay()?.let { addState(intArrayOf(android.R.attr.state_activated), LayerDrawable(arrayOf(cardCopy(), it))) }
-            overlay()?.let { addState(intArrayOf(android.R.attr.state_selected), LayerDrawable(arrayOf(cardCopy(), it))) }
-            addState(intArrayOf(android.R.attr.state_pressed), pressed)
-            addState(intArrayOf(), card)
-        }
     }
 
     private fun restoreRowBaseline(row: View, state: RowVisualState) {
@@ -628,64 +670,32 @@ object BeautifyConversationList : ClickableFeature() {
         )
     }
 
-    private fun buildRowBackground(context: Context, key: RowBackgroundKey): Drawable {
+    private fun buildRowBackground(context: Context, key: RowBackgroundKey): ConversationCardDrawable {
         val (preset, pinned, unread, isDark, _, groupPosition) = key
-        val card = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            if (preset == ConversationListPreset.PINNED_GROUPED_CARD) {
-                setCornerRadii(cornerRadii(context, preset.rowRadiusDp, groupPosition))
-            } else {
-                cornerRadius = preset.rowRadiusDp.dpToPx(context).toFloat()
-            }
-            setColor(
-                when {
-                    pinned && unread && isDark -> 0xFF324357.toInt()
-                    pinned && unread -> 0xFFD3E3F6.toInt()
-                    pinned && isDark -> 0xFF303A47.toInt()
-                    pinned -> 0xFFE8EDF4.toInt()
-                    unread && isDark -> 0xFF2A3644.toInt()
-                    unread -> 0xFFE1EEFC.toInt()
-                    isDark -> preset.darkBackgroundColor
-                    else -> preset.lightBackgroundColor
-                },
-            )
-            setStroke(1.dpToPx(context).coerceAtLeast(1), if (isDark) 0x22FFFFFF else 0x16161D1C)
+        val fill = when {
+            pinned && unread && isDark -> 0xFF303F55.toInt()
+            pinned && unread -> 0xFFDCE8F7.toInt()
+            pinned && isDark -> 0xFF343538.toInt()
+            pinned -> 0xFFE8E9EC.toInt()
+            unread && isDark -> 0xFF233345.toInt()
+            unread -> 0xFFE7F1FC.toInt()
+            isDark -> preset.darkBackgroundColor
+            else -> preset.lightBackgroundColor
         }
         val horizontalInset = preset.horizontalInsetDp.dpToPx(context)
         val verticalInset = preset.verticalInsetDp.dpToPx(context)
-        val topInset = if (preset == ConversationListPreset.PINNED_GROUPED_CARD) {
-            when (groupPosition) {
-                GroupPosition.SINGLE, GroupPosition.FIRST -> verticalInset
-                GroupPosition.MIDDLE, GroupPosition.LAST -> 0
-            }
-        } else {
-            verticalInset
-        }
-        val bottomInset = if (preset == ConversationListPreset.PINNED_GROUPED_CARD) {
-            when (groupPosition) {
-                GroupPosition.SINGLE, GroupPosition.LAST -> verticalInset
-                GroupPosition.FIRST, GroupPosition.MIDDLE -> 0
-            }
-        } else {
-            verticalInset
-        }
-        // 未读行再加一条左侧强调条：只靠底色深浅，不跟置顶行并排时几乎看不出来。
-        val content: Drawable = if (unread) {
-            val bar = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 2.dpToPx(context).toFloat()
-                setColor(if (isDark) 0xFF5B9BFF.toInt() else 0xFF3B82F6.toInt())
-            }
-            LayerDrawable(
-                arrayOf(
-                    card,
-                    LeftAccentBar(bar, 5.dpToPx(context), 3.dpToPx(context), 12.dpToPx(context)),
-                ),
-            )
-        } else {
-            card
-        }
-        return InsetDrawable(content, horizontalInset, topInset, horizontalInset, bottomInset)
+        val topInset = if (preset == ConversationListPreset.PINNED_GROUPED_CARD &&
+            groupPosition in listOf(GroupPosition.MIDDLE, GroupPosition.LAST)) 0 else verticalInset
+        val bottomInset = if (preset == ConversationListPreset.PINNED_GROUPED_CARD &&
+            groupPosition in listOf(GroupPosition.FIRST, GroupPosition.MIDDLE)) 0 else verticalInset
+        return ConversationCardDrawable(
+            fill, if (isDark) 0x22FFFFFF else 0x16161D1C,
+            if (unread) (if (isDark) 0xFF80ADE7.toInt() else 0xFF648FC8.toInt()) else null,
+            if (isDark) 0x20FFFFFF else 0x16000000,
+            Rect(horizontalInset, topInset, horizontalInset, bottomInset),
+            cardRadii(context, key), 1.dpToPx(context).coerceAtLeast(1).toFloat(),
+            6.dpToPx(context).toFloat(), 3.dpToPx(context).coerceAtLeast(1).toFloat(),
+        )
     }
 
     /** 与卡片自身一致的圆角，用来把原生高亮裁进卡片形状。 */
@@ -799,72 +809,124 @@ object BeautifyConversationList : ClickableFeature() {
     }
 }
 
-/** 未读行左侧的强调条：宽度固定，跟着卡片上下留白，不参与状态变化。 */
-private class LeftAccentBar(
-    private val bar: Drawable,
-    private val leftPx: Int,
-    private val widthPx: Int,
-    private val verticalPx: Int,
+/** 统一绘制卡片、反馈、边框和未读标记；不依赖原生背景是否有 ConstantState。 */
+private class ConversationCardDrawable(
+    private val fill: Int,
+    private val border: Int,
+    private val accent: Int?,
+    private val pressedTint: Int,
+    private val insets: Rect,
+    private val radii: FloatArray,
+    private val stroke: Float,
+    private val accentOffset: Float,
+    private val accentWidth: Float,
 ) : Drawable() {
-    override fun draw(canvas: Canvas) = bar.draw(canvas)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val card = RectF()
+    private val outline = Path()
+    private val accentRect = RectF()
+    private var interactionColor: Int? = null
+    private var highlighted = false
+    private var drawableAlpha = 255
 
-    override fun setAlpha(alpha: Int) {
-        bar.alpha = alpha
+    fun setInteractionColor(color: Int?) {
+        if (interactionColor == color) return
+        interactionColor = color
+        invalidateSelf()
     }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        bar.colorFilter = colorFilter
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun onBoundsChange(bounds: Rect) {
-        bar.bounds = Rect(
-            bounds.left + leftPx,
-            bounds.top + verticalPx,
-            bounds.left + leftPx + widthPx,
-            bounds.bottom - verticalPx,
+        card.set(
+            (bounds.left + insets.left).toFloat(), (bounds.top + insets.top).toFloat(),
+            (bounds.right - insets.right).toFloat(), (bounds.bottom - insets.bottom).toFloat(),
         )
+        outline.reset()
+        if (card.isEmpty) {
+            accentRect.setEmpty()
+            return
+        }
+        outline.addRoundRect(card, radii, Path.Direction.CW)
+        val height = card.height() * 0.5f
+        accentRect.set(card.left + accentOffset, card.centerY() - height / 2,
+            card.left + accentOffset + accentWidth, card.centerY() + height / 2)
     }
-}
-
-/** 把原生状态底图裁进卡片的圆角矩形里，外圈不再被整行刷灰。 */
-private class CardClipDrawable(
-    private val child: Drawable,
-    private val radii: FloatArray,
-    private val stateProvider: () -> IntArray,
-) : Drawable() {
-    private val path = Path()
-    private val rect = RectF()
-
-    override fun draw(canvas: Canvas) {
-        if (bounds.isEmpty) return
-        // 拷贝出来的原生底图不跟着视图走，得把行当前的状态喂给它，否则画出来的永远是常态那一支。
-        runCatching { child.state = stateProvider() }
-        rect.set(bounds)
-        path.reset()
-        path.addRoundRect(rect, radii, Path.Direction.CW)
-        val save = canvas.save()
-        canvas.clipPath(path)
-        child.draw(canvas)
-        canvas.restoreToCount(save)
-    }
-
-    override fun setAlpha(alpha: Int) {
-        child.alpha = alpha
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        child.colorFilter = colorFilter
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun isStateful(): Boolean = true
 
-    override fun onBoundsChange(bounds: Rect) {
-        child.bounds = bounds
+    override fun onStateChange(state: IntArray): Boolean {
+        val next = state.any { it == android.R.attr.state_pressed ||
+            it == android.R.attr.state_selected || it == android.R.attr.state_activated }
+        if (next == highlighted) return false
+        highlighted = next
+        invalidateSelf()
+        return true
+    }
+
+    private fun color(value: Int) {
+        paint.color = value
+        paint.alpha = Color.alpha(value) * drawableAlpha / 255
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (card.isEmpty) return
+        val save = canvas.save()
+        canvas.clipPath(outline)
+        paint.style = Paint.Style.FILL
+        color(fill)
+        canvas.drawPath(outline, paint)
+        val tint = interactionColor?.let {
+            // 实心原生高亮适当混合底色，保留置顶和未读的色相。
+            val alpha = if (Color.alpha(it) == 255) 150 else Color.alpha(it)
+            (it and 0x00FFFFFF) or (alpha shl 24)
+        } ?: if (highlighted) pressedTint else null
+        if (tint != null) {
+            color(tint)
+            canvas.drawPath(outline, paint)
+        }
+        color(border)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = stroke * 2 // 外半边被圆角裁去，留下 1dp 内描边。
+        canvas.drawPath(outline, paint)
+        paint.style = Paint.Style.FILL
+        if (accent != null && !accentRect.isEmpty) {
+            color(accent)
+            canvas.drawRoundRect(accentRect, accentWidth / 2, accentWidth / 2, paint)
+        }
+        canvas.restoreToCount(save)
+    }
+
+    /** 选择层可能在行上方也可能在下方；都只允许画在卡片内描边内，并避开未读条。 */
+    fun selectorClip(x: Int, y: Int): Pair<Path, RectF?> {
+        val interior = RectF(card).apply { inset(stroke, stroke); offset(x.toFloat(), y.toFloat()) }
+        val path = Path()
+        if (!interior.isEmpty) {
+            path.addRoundRect(interior, FloatArray(8) { (radii[it] - stroke).coerceAtLeast(0f) }, Path.Direction.CW)
+        }
+        return path to accent?.let { RectF(accentRect).apply { offset(x.toFloat(), y.toFloat()) } }
+    }
+
+    override fun setAlpha(alpha: Int) { drawableAlpha = alpha; invalidateSelf() }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/** 原生 selector 的状态、padding 和动画仍由 DrawableWrapper 传递，仅约束绘制范围。 */
+private class CardSelectorDrawable(
+    original: Drawable,
+    private val clipForBounds: (Rect) -> Pair<Path, RectF?>?,
+) : DrawableWrapper(original) {
+    override fun draw(canvas: Canvas) {
+        val clip = clipForBounds(bounds)
+        if (clip == null) {
+            super.draw(canvas)
+            return
+        }
+        val save = canvas.save()
+        canvas.clipPath(clip.first)
+        clip.second?.let { canvas.clipOutRect(it) }
+        super.draw(canvas)
+        canvas.restoreToCount(save)
     }
 }
