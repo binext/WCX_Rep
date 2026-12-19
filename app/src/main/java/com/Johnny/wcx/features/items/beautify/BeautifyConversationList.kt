@@ -625,7 +625,10 @@ object BeautifyConversationList : ClickableFeature() {
         fun nativeCopy() = runCatching {
             baseline.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
         }.getOrNull()
-        val pressed = nativeCopy() ?: return card
+        // 按下态也要保住卡片：置顶行的原生底图是带内边距的方形色层，单独画出来会把卡片形状整个顶掉，
+        // 长按就成了一条没有圆角的灰带。这里把卡片垫回去，只让原生图在上面压色。
+        val pressedFill = nativeCopy() ?: return card
+        val pressed = LayerDrawable(arrayOf(cardCopy(), PressedReplica(pressedFill)))
         // 菜单期间按下态已撤掉，只剩这一行。按压时看到的整行高亮是两层叠出来的：
         // 卡片区域由行背景的按下态着色，卡片之外的整行由列表选择层着色。这里照原样把两层都补上，
         // 高亮的形状和宽度就跟按下时一致，不再只有置顶行的那块方框。
