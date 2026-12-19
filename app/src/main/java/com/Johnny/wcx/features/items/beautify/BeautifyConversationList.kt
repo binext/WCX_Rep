@@ -679,7 +679,7 @@ object BeautifyConversationList : ClickableFeature() {
             LayerDrawable(
                 arrayOf(
                     card,
-                    LeftAccentBar(bar, 4.dpToPx(context), 3.dpToPx(context), 10.dpToPx(context)),
+                    LeftAccentBar(bar, 5.dpToPx(context), 3.dpToPx(context), 12.dpToPx(context)),
                 ),
             )
         } else {
