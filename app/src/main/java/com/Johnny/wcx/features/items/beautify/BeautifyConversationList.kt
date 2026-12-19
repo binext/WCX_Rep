@@ -590,33 +590,37 @@ object BeautifyConversationList : ClickableFeature() {
     private fun withNativePressedBackground(row: View, state: RowVisualState, key: RowBackgroundKey): Drawable {
         fun cardCopy() = buildRowBackground(row.context, key)
         val card = cardCopy()
-        // 不改变微信选择器的层级；卡片不透明时，正常按压和菜单选中都交给原生行的状态型背景。
+        // 不改变微信选择器的层级；卡片不透明时，正常按压用原生行的状态型背景。
         val baseline = state.baselineBackground?.takeIf { it.isStateful } ?: return card
         fun nativeCopy() = runCatching {
             baseline.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
         }.getOrNull()
         val pressed = nativeCopy() ?: return card
-        return object : StateListDrawable() {
-            private var loggedFlags = -1
-            override fun onStateChange(state: IntArray): Boolean {
-                val flags = (if (state.contains(android.R.attr.state_pressed)) 1 else 0) or
-                    (if (state.contains(android.R.attr.state_selected)) 2 else 0) or
-                    (if (state.contains(android.R.attr.state_activated)) 4 else 0)
-                if (flags != loggedFlags) {
-                    loggedFlags = flags
-                    WeLogger.d(TAG, "会话行状态位=$flags（1按下 2选中 4激活）")
-                }
-                return super.onStateChange(state)
-            }
-        }.apply {
-            // 菜单弹出后按下态已撤掉，微信靠行的 selected 维持高亮。这里不让原生 selector 走它自己的
-            // 选中项：置顶行那套资源画出来只是行内的一个方框，与按下时的整行高亮不一致；
-            // 固定成按下态再垫上卡片，菜单期间的高亮就和按下时逐像素相同。
-            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_activated), LayerDrawable(arrayOf(cardCopy(), PressedReplica(it)))) }
-            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_selected), LayerDrawable(arrayOf(cardCopy(), PressedReplica(it)))) }
+        // 菜单期间按下态已撤掉，只剩这一行。按压时看到的整行高亮是两层叠出来的：
+        // 卡片区域由行背景的按下态着色，卡片之外的整行由列表选择层着色。这里照原样把两层都补上，
+        // 高亮的形状和宽度就跟按下时一致，不再只有置顶行的那块方框。
+        fun highlightEntry(): Drawable? {
+            val layers = mutableListOf<Drawable>(cardCopy())
+            nativeCopy()?.let { layers += PressedReplica(it) }
+            listSelectorCopy(row)?.let { layers += PressedReplica(it) }
+            return if (layers.size == 1) null else LayerDrawable(layers.toTypedArray())
+        }
+        return StateListDrawable().apply {
+            highlightEntry()?.let { addState(intArrayOf(android.R.attr.state_activated), it) }
+            highlightEntry()?.let { addState(intArrayOf(android.R.attr.state_selected), it) }
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), card)
         }
+    }
+
+    /** 列表当前真正在用的选择层；返回保护窗口里它被临时换成透明层，这时取原始那份。 */
+    private fun listSelectorCopy(row: View): Drawable? {
+        val list = row.parent as? ListView ?: return null
+        val active = list.selector
+        val original = selectors[list]?.takeIf { it.transparent === active }?.original
+        return runCatching {
+            (original ?: active)?.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
+        }.getOrNull()
     }
 
     /**
