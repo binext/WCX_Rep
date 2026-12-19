@@ -163,8 +163,10 @@ object BeautifyConversationList : ClickableFeature() {
             AbsListView::class.java.getDeclaredField("mSelectorRect").apply { isAccessible = true }
         }.getOrNull()
     }
-    /** 正在被我们补色的那一行，用来判断是否需要重算。 */
-    private var highlightedRow: View? = null
+    /** 长按判定命中的那一行；列表自身的选择矩形读不到时用它兜底，下一次触摸清掉。 */
+    private var longPressRow: WeakReference<View>? = null
+    /** 上一次打印的判定签名，只在变化时打一行，避免刷屏。 */
+    private var lastHighlightLog = ""
     /** 菜单期被临时着色的行，值里存原始背景与包出来的那一层，用于精确还原。 */
     private class MenuHighlight(val base: Drawable, val wrapper: Drawable)
     private val menuHighlights = WeakHashMap<View, MenuHighlight>()
@@ -218,9 +220,19 @@ object BeautifyConversationList : ClickableFeature() {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         clearClick()
+                        longPressRow = null
                         downList = WeakReference(list)
                         downRow = rowAt()?.let { WeakReference(it) }
                         downX = event.x; downY = event.y
+                        val candidate = downRow?.get()
+                        if (candidate != null) {
+                            // 长按判定发生在微信那边，这里只是到点记下"按的就是这一行"。
+                            list.postDelayed({
+                                if (downList?.get() === list && downRow?.get() === candidate) {
+                                    longPressRow = WeakReference(candidate)
+                                }
+                            }, ViewConfiguration.getLongPressTimeout() + 60L)
+                        }
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val slop = ViewConfiguration.get(list.context).scaledTouchSlop
@@ -559,6 +571,7 @@ object BeautifyConversationList : ClickableFeature() {
         }
         // 重新绑定时旧的高亮包装已经作废，避免还原时把过期图设回去。
         menuHighlights.remove(row)
+        if (longPressRow?.get() === row) longPressRow = null
 
         val pinned = isPinnedConversation(conversation)
         val grouped = preset == ConversationListPreset.PINNED_GROUPED_CARD
@@ -651,15 +664,23 @@ object BeautifyConversationList : ClickableFeature() {
      */
     private fun syncMenuHighlight(list: ListView) {
         val field = selectorRectField
-        val target = if (field != null) {
-            val painted = runCatching { field.get(list) as? Rect }.getOrNull()
-            painted?.takeUnless { it.isEmpty }?.let { rect ->
-                (0 until list.childCount).mapNotNull { list.getChildAt(it) }
-                    .firstOrNull { it.top == rect.top && it.bottom == rect.bottom }
-            }
-        } else if (list.isPressed) downRow?.get() else null
-        if (target === highlightedRow) return
-        highlightedRow = target
+        val painted = if (field != null) runCatching { field.get(list) as? Rect }.getOrNull() else null
+        val rectRow = painted?.takeUnless { it.isEmpty }?.let { rect ->
+            (0 until list.childCount).mapNotNull { list.getChildAt(it) }
+                .firstOrNull { rect.centerY() >= it.top && rect.centerY() < it.bottom }
+        }
+        // 列表自己画在哪个矩形读不到时，退回我们按下的那一行（长按判定后置位，下一次触摸清掉）。
+        val pressedRow = longPressRow?.get()?.takeIf { it.parent === list }
+        val target = rectRow ?: pressedRow
+        val visual = target?.let { rowStates[it] }
+        val signature = "rect=${painted?.toShortString()} rectRow=${rectRow != null} " +
+            "长按行=${pressedRow != null} target=${target != null} pressed=${target?.isPressed} " +
+            "有状态=${visual != null} 已美化=${visual?.moduleBackground != null} " +
+            "已着色=${target?.let { menuHighlights.containsKey(it) }} 选择层=${runCatching { list.selector?.javaClass?.simpleName }.getOrNull()}"
+        if (signature != lastHighlightLog) {
+            lastHighlightLog = signature
+            WeLogger.i(TAG, "菜单高亮：$signature")
+        }
         for (index in 0 until list.childCount) {
             val row = list.getChildAt(index) ?: continue
             val applied = menuHighlights[row] ?: continue
@@ -668,16 +689,16 @@ object BeautifyConversationList : ClickableFeature() {
             rowStates[row]?.let { if (row.background === applied.wrapper) setRowBackground(row, it, applied.base) }
         }
         if (target == null) return
+        if (menuHighlights.containsKey(target)) return
         // 手指还按在行上时由原生按下态副本负责，这里只补"菜单已弹出、行却不再处于按下态"的那一段。
         if (target.isPressed) return
-        if (menuHighlights.containsKey(target)) return
-        val visual = rowStates[target] ?: return
-        if (visual.moduleBackground == null) return
+        val state = visual ?: return
+        if (state.moduleBackground == null) return
         val base = target.background ?: return
         val layer = selectorPainting(list, target) ?: return
         val wrapper = LayerDrawable(arrayOf(base, layer))
         menuHighlights[target] = MenuHighlight(base, wrapper)
-        setRowBackground(target, visual, wrapper)
+        setRowBackground(target, state, wrapper)
     }
 
     /** 选择层自己的一份副本，按按下态定住，画出来的颜色/形状与列表原生那次完全一样。 */
