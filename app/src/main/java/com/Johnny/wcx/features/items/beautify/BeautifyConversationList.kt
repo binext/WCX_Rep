@@ -2,11 +2,13 @@ package com.Johnny.wcx.features.items.beautify
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
@@ -154,22 +156,6 @@ object BeautifyConversationList : ClickableFeature() {
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
-    /**
-     * 列表当前用选择层着色的那个矩形。AbsListView 每帧就是照它画的，读它比读任何状态位都准。
-     * 万一某个版本没有这个字段，退回用"手指正在按下 + 当时按下的那一行"。
-     */
-    private val selectorRectField by lazy {
-        runCatching {
-            AbsListView::class.java.getDeclaredField("mSelectorRect").apply { isAccessible = true }
-        }.getOrNull()
-    }
-    /** 长按判定命中的那一行；列表自身的选择矩形读不到时用它兜底，下一次触摸清掉。 */
-    private var longPressRow: WeakReference<View>? = null
-    /** 上一次打印的判定签名，只在变化时打一行，避免刷屏。 */
-    private var lastHighlightLog = ""
-    /** 菜单期被临时着色的行，值里存原始背景与包出来的那一层，用于精确还原。 */
-    private class MenuHighlight(val base: Drawable, val wrapper: Drawable)
-    private val menuHighlights = WeakHashMap<View, MenuHighlight>()
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val unreadFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
     private val flagAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
@@ -220,19 +206,9 @@ object BeautifyConversationList : ClickableFeature() {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         clearClick()
-                        longPressRow = null
                         downList = WeakReference(list)
                         downRow = rowAt()?.let { WeakReference(it) }
                         downX = event.x; downY = event.y
-                        val candidate = downRow?.get()
-                        if (candidate != null) {
-                            // 长按判定发生在微信那边，这里只是到点记下"按的就是这一行"。
-                            list.postDelayed({
-                                if (downList?.get() === list && downRow?.get() === candidate) {
-                                    longPressRow = WeakReference(candidate)
-                                }
-                            }, ViewConfiguration.getLongPressTimeout() + 60L)
-                        }
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val slop = ViewConfiguration.get(list.context).scaledTouchSlop
@@ -347,7 +323,6 @@ object BeautifyConversationList : ClickableFeature() {
                     }
                 }
             }
-            syncMenuHighlight(target)
             true
         }
         observed.addOnPreDrawListener(listener)
@@ -564,13 +539,9 @@ object BeautifyConversationList : ClickableFeature() {
     ) {
         if (preset == ConversationListPreset.NO_LAYOUT) {
             rowStates.remove(row)?.let { restoreRowBaseline(row, it) }
-            menuHighlights.remove(row)
             WeConversationListViewApi.setRowDividerHidden(this, row, false)
             return
         }
-        // 重新绑定时旧的高亮包装已经作废，避免还原时把过期图设回去。
-        menuHighlights.remove(row)
-        if (longPressRow?.get() === row) longPressRow = null
 
         val pinned = isPinnedConversation(conversation)
         val grouped = preset == ConversationListPreset.PINNED_GROUPED_CARD
@@ -620,112 +591,21 @@ object BeautifyConversationList : ClickableFeature() {
     private fun withNativePressedBackground(row: View, state: RowVisualState, key: RowBackgroundKey): Drawable {
         fun cardCopy() = buildRowBackground(row.context, key)
         val card = cardCopy()
-        // 不改变微信选择器的层级；卡片不透明时，正常按压用原生行的状态型背景。
+        // 不改变微信选择器的层级；卡片不透明时，正常按压和菜单选中都交给原生行的状态型背景。
         val baseline = state.baselineBackground?.takeIf { it.isStateful } ?: return card
         fun nativeCopy() = runCatching {
             baseline.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
         }.getOrNull()
-        // 按下态也要保住卡片：置顶行的原生底图是带内边距的方形色层，单独画出来会把卡片形状整个顶掉，
-        // 长按就成了一条没有圆角的灰带。这里把卡片垫回去，只让原生图在上面压色。
-        val pressedFill = nativeCopy() ?: return card
-        val pressed = LayerDrawable(arrayOf(cardCopy(), PressedReplica(pressedFill)))
-        // 菜单期间按下态已撤掉，只剩这一行。按压时看到的整行高亮是两层叠出来的：
-        // 卡片区域由行背景的按下态着色，卡片之外的整行由列表选择层着色。这里照原样把两层都补上，
-        // 高亮的形状和宽度就跟按下时一致，不再只有置顶行的那块方框。
-        fun highlightEntry(): Drawable? {
-            val layers = mutableListOf<Drawable>(cardCopy())
-            nativeCopy()?.let { layers += PressedReplica(it) }
-            listSelectorCopy(row)?.let { layers += PressedReplica(it) }
-            return if (layers.size == 1) null else LayerDrawable(layers.toTypedArray())
-        }
+        // 按下态也要保住卡片：原生底图单独画出来会把圆角、内缩整个顶掉，长按就成了一条灰带。
+        val pressed = nativeCopy()?.let { LayerDrawable(arrayOf(cardCopy(), it)) } ?: return card
         return StateListDrawable().apply {
-            highlightEntry()?.let { addState(intArrayOf(android.R.attr.state_activated), it) }
-            highlightEntry()?.let { addState(intArrayOf(android.R.attr.state_selected), it) }
+            // 菜单弹出后按下态已撤掉，微信靠行的 selected 维持这一行高亮；卡片垫在原生图层下面，
+            // 原生图在该状态下不着色时也不会退化成空白行。
+            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_activated), LayerDrawable(arrayOf(cardCopy(), it))) }
+            nativeCopy()?.let { addState(intArrayOf(android.R.attr.state_selected), LayerDrawable(arrayOf(cardCopy(), it))) }
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), card)
         }
-    }
-
-    /** 列表当前真正在用的选择层；返回保护窗口里它被临时换成透明层，这时取原始那份。 */
-    private fun listSelectorCopy(row: View): Drawable? {
-        val list = row.parent as? ListView ?: return null
-        val active = list.selector
-        val original = selectors[list]?.takeIf { it.transparent === active }?.original
-        return runCatching {
-            (original ?: active)?.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
-        }.getOrNull()
-    }
-
-    /**
-     * 菜单期间的高亮对齐。列表的选择层画在哪一行，由 AbsListView 自己的 mSelectorRect 决定：
-     * 普通行背景透明，选择层整行透出来；置顶行换成不透明卡片后，选择层被压在下面，只剩卡片
-     * 横向内缩留出的外圈，看着就是"只亮一个框"。
-     *
-     * 这里不去猜状态位，直接读列表正在用的那个矩形，把选择层自己复制一份叠到卡片之上、
-     * 文字之下，交集之外一律还原，画出来的范围和原生完全一致。
-     */
-    private fun syncMenuHighlight(list: ListView) {
-        val field = selectorRectField
-        val painted = if (field != null) runCatching { field.get(list) as? Rect }.getOrNull() else null
-        val rectRow = painted?.takeUnless { it.isEmpty }?.let { rect ->
-            (0 until list.childCount).mapNotNull { list.getChildAt(it) }
-                .firstOrNull { rect.centerY() >= it.top && rect.centerY() < it.bottom }
-        }
-        // 列表自己画在哪个矩形读不到时，退回我们按下的那一行（长按判定后置位，下一次触摸清掉）。
-        val pressedRow = longPressRow?.get()?.takeIf { it.parent === list }
-        val target = rectRow ?: pressedRow
-        val visual = target?.let { rowStates[it] }
-        val signature = "rect=${painted?.toShortString()} rectRow=${rectRow != null} " +
-            "长按行=${pressedRow != null} target=${target != null} pressed=${target?.isPressed} " +
-            "有状态=${visual != null} 已美化=${visual?.moduleBackground != null} " +
-            "已着色=${target?.let { menuHighlights.containsKey(it) }} 选择层=${runCatching { list.selector?.javaClass?.simpleName }.getOrNull()}"
-        if (signature != lastHighlightLog) {
-            lastHighlightLog = signature
-            WeLogger.i(TAG, "菜单高亮：$signature")
-        }
-        for (index in 0 until list.childCount) {
-            val row = list.getChildAt(index) ?: continue
-            val applied = menuHighlights[row] ?: continue
-            if (row === target) continue
-            menuHighlights.remove(row)
-            rowStates[row]?.let { if (row.background === applied.wrapper) setRowBackground(row, it, applied.base) }
-        }
-        if (target == null) return
-        if (menuHighlights.containsKey(target)) return
-        // 手指还按在行上时由原生按下态副本负责，这里只补"菜单已弹出、行却不再处于按下态"的那一段。
-        if (target.isPressed) return
-        val state = visual ?: return
-        if (state.moduleBackground == null) return
-        val base = target.background ?: return
-        val layer = selectorPainting(list, target) ?: return
-        val wrapper = LayerDrawable(arrayOf(base, layer))
-        menuHighlights[target] = MenuHighlight(base, wrapper)
-        setRowBackground(target, state, wrapper)
-    }
-
-    /** 选择层自己的一份副本，按按下态定住，画出来的颜色/形状与列表原生那次完全一样。 */
-    private fun selectorPainting(list: ListView, row: View): Drawable? {
-        val active = runCatching { list.selector }.getOrNull() ?: return null
-        if (selectors[list]?.transparent === active) return null
-        val copy = runCatching {
-            active.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
-        }.getOrNull() ?: return null
-        copy.setBounds(0, 0, row.width, row.height)
-        return PressedReplica(copy)
-    }
-
-    /**
-     * 固定按下态的原生背景副本。外部状态不再传给它，免得 selector 切到选中项，
-     * 于是同一个原生图无论处于按下还是菜单选中，画出来的都是按下时那一版。
-     */
-    private class PressedReplica(private val native: Drawable) : DrawableWrapper(native) {
-        init {
-            native.state = intArrayOf(android.R.attr.state_pressed)
-        }
-
-        override fun isStateful(): Boolean = false
-
-        override fun onStateChange(state: IntArray): Boolean = false
     }
 
     private fun restoreRowBaseline(row: View, state: RowVisualState) {
@@ -755,12 +635,12 @@ object BeautifyConversationList : ClickableFeature() {
             }
             setColor(
                 when {
-                    pinned && unread && isDark -> 0xFF2E3A48.toInt()
-                    pinned && unread -> 0xFFDCE9F8.toInt()
+                    pinned && unread && isDark -> 0xFF324357.toInt()
+                    pinned && unread -> 0xFFD3E3F6.toInt()
                     pinned && isDark -> 0xFF303A47.toInt()
                     pinned -> 0xFFE8EDF4.toInt()
-                    unread && isDark -> 0xFF28323E.toInt()
-                    unread -> 0xFFE8F1FC.toInt()
+                    unread && isDark -> 0xFF2A3644.toInt()
+                    unread -> 0xFFE1EEFC.toInt()
                     isDark -> preset.darkBackgroundColor
                     else -> preset.lightBackgroundColor
                 },
@@ -785,7 +665,23 @@ object BeautifyConversationList : ClickableFeature() {
         } else {
             verticalInset
         }
-        return InsetDrawable(card, horizontalInset, topInset, horizontalInset, bottomInset)
+        // 未读行再加一条左侧强调条：只靠底色深浅，不跟置顶行并排时几乎看不出来。
+        val content: Drawable = if (unread) {
+            val bar = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 2.dpToPx(context).toFloat()
+                setColor(if (isDark) 0xFF5B9BFF.toInt() else 0xFF3B82F6.toInt())
+            }
+            LayerDrawable(
+                arrayOf(
+                    card,
+                    LeftAccentBar(bar, 6.dpToPx(context), 3.dpToPx(context), 8.dpToPx(context)),
+                ),
+            )
+        } else {
+            card
+        }
+        return InsetDrawable(content, horizontalInset, topInset, horizontalInset, bottomInset)
     }
 
     private fun cornerRadii(context: Context, radiusDp: Int, position: GroupPosition): FloatArray {
@@ -886,5 +782,35 @@ object BeautifyConversationList : ClickableFeature() {
 
     private fun updateDividerRequest() {
         WeConversationListViewApi.setDividerHidden(owner = this, hidden = isEnabled && hideDividersEnabled)
+    }
+}
+
+/** 未读行左侧的强调条：宽度固定，跟着卡片上下留白，不参与状态变化。 */
+private class LeftAccentBar(
+    private val bar: Drawable,
+    private val leftPx: Int,
+    private val widthPx: Int,
+    private val verticalPx: Int,
+) : Drawable() {
+    override fun draw(canvas: Canvas) = bar.draw(canvas)
+
+    override fun setAlpha(alpha: Int) {
+        bar.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        bar.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    override fun onBoundsChange(bounds: Rect) {
+        bar.bounds = Rect(
+            bounds.left + leftPx,
+            bounds.top + verticalPx,
+            bounds.left + leftPx + widthPx,
+            bounds.bottom - verticalPx,
+        )
     }
 }
