@@ -518,13 +518,38 @@ object ScheduledMessage : ClickableFeature() {
         if (!updateSchedule(updated, expected = current)) return@synchronized false
         cancelAlarm(updated)
         if (updated.enabled) scheduleAlarm(updated, allowCatchUp = true)
+        // 编辑时被替换掉的附件已经没有任何任务引用，保存成功后立刻释放。
+        releaseMedia(current.segments.map { it.filePath } - updated.segments.map { it.filePath }.toSet())
         true
     }
 
     private fun deleteSchedule(schedule: ScheduleConfig) = synchronized(scheduleLock) {
         if (!storeSchedules(schedules.filter { it.id != schedule.id })) return@synchronized false
         cancelAlarm(schedule)
+        // 任务已删除，它独占的附件立刻释放，不必等兜底扫描的宽限期。
+        releaseMedia(schedule.segments.map { it.filePath })
         true
+    }
+
+    /**
+     * 释放明确不再需要的附件：只删没有任何任务引用的路径。删除任务、替换消息段这类
+     * 用户已经表达"不要了"的动作走这里，立即生效；面板打开时的兜底扫描另有宽限期。
+     */
+    private fun releaseMedia(paths: Collection<String>) {
+        val candidates = paths.filter { it.isNotBlank() }.toSet()
+        if (candidates.isEmpty()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            val referenced = schedules.asSequence()
+                .flatMap { it.segments.asSequence() }
+                .mapNotNull { it.filePath.takeIf(String::isNotBlank) }
+                .toSet()
+            for (path in candidates) {
+                if (path in referenced) continue
+                if (runCatching { File(path).delete() }.getOrDefault(false)) {
+                    WeLogger.i(TAG, "已释放附件 ${path.substringAfterLast('/')}")
+                }
+            }
+        }
     }
 
     private fun MessageSegment.requiresFile(): Boolean =
