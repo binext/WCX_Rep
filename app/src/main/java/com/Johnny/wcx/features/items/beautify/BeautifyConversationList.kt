@@ -154,8 +154,12 @@ object BeautifyConversationList : ClickableFeature() {
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
-    /** 一次性现场取证标记：置顶行长按现场只打一次日志，定案后连同函数一起撤掉。 */
-    private val pinnedMenuDumpDone = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** 每帧只做一次 selector 引用比对的缓存，用来发现微信在菜单期换上的高亮层。 */
+    private class SelectorWatchState(var selector: Drawable? = null, var initialized: Boolean = false)
+    private val selectorWatch = WeakHashMap<ListView, SelectorWatchState>()
+    /** 菜单期被临时着色的行，值里存原始背景与包出来的那一层，用于精确还原。 */
+    private class MenuHighlight(val base: Drawable, val wrapper: Drawable)
+    private val menuHighlights = WeakHashMap<View, MenuHighlight>()
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val unreadFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
     private val flagAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
@@ -209,7 +213,6 @@ object BeautifyConversationList : ClickableFeature() {
                         downList = WeakReference(list)
                         downRow = rowAt()?.let { WeakReference(it) }
                         downX = event.x; downY = event.y
-                        schedulePinnedMenuDump(list, downRow?.get())
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val slop = ViewConfiguration.get(list.context).scaledTouchSlop
@@ -324,6 +327,7 @@ object BeautifyConversationList : ClickableFeature() {
                     }
                 }
             }
+            syncMenuHighlight(target)
             true
         }
         observed.addOnPreDrawListener(listener)
@@ -541,9 +545,12 @@ object BeautifyConversationList : ClickableFeature() {
     ) {
         if (preset == ConversationListPreset.NO_LAYOUT) {
             rowStates.remove(row)?.let { restoreRowBaseline(row, it) }
+            menuHighlights.remove(row)
             WeConversationListViewApi.setRowDividerHidden(this, row, false)
             return
         }
+        // 重新绑定时旧的高亮包装已经作废，避免还原时把过期图设回去。
+        menuHighlights.remove(row)
 
         val pinned = isPinnedConversation(conversation)
         val grouped = preset == ConversationListPreset.PINNED_GROUPED_CARD
@@ -627,31 +634,34 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     /**
-     * 一次性现场取证：长按置顶行、菜单弹出之后，把这一行与列表的真实绘制状态打出来。
-     * 只为确认"菜单期间的高亮"由哪一层画，定案后连同本函数一起删掉。
+     * 菜单期间的高亮对齐。微信长按弹出菜单时把列表选择层换成实心色，整行都铺；置顶行被我们
+     * 换成不透明卡片后，选择层被压在卡片下面，只剩卡片横向内缩留出的外圈，看着就是"只亮一个框"。
+     * 这里把同一个颜色叠到卡片之上（文字之下），整行着色与原生按下态一致；选择层还原就撤回。
      */
-    private fun schedulePinnedMenuDump(list: ListView, row: View?) {
-        if (row == null || pinnedMenuDumpDone.get()) return
-        val state = rowStates[row] ?: return
-        if (state.moduleBackground == null) return
-        row.postDelayed({
-            if (!pinnedMenuDumpDone.compareAndSet(false, true)) return@postDelayed
-            runCatching {
-                val background = row.background
-                val current = (background as? StateListDrawable)?.current
-                val selector = list.selector
-                WeLogger.i(
-                    TAG,
-                    "置顶行长按现场：pressed=${row.isPressed} selected=${row.isSelected} " +
-                        "activated=${row.isActivated} bg=${background?.javaClass?.simpleName} " +
-                        "bgCurrent=${current?.javaClass?.simpleName} " +
-                        "baseline=${state.baselineBackground?.javaClass?.simpleName} " +
-                        "selector=${selector?.javaClass?.simpleName} " +
-                        "selectorTransparent=${selectors[list]?.transparent === selector} " +
-                        "row=${row.width}x${row.height} bgBounds=${background?.bounds?.toShortString()}"
-                )
-            }.onFailure { WeLogger.w(TAG, "置顶行长按现场取证失败", it) }
-        }, ViewConfiguration.getLongPressTimeout() + 260L)
+    private fun syncMenuHighlight(list: ListView) {
+        val state = selectorWatch.getOrPut(list) { SelectorWatchState() }
+        val active = runCatching { list.selector }.getOrNull()
+        if (state.initialized && active === state.selector) return
+        state.initialized = true
+        state.selector = active
+        val color = (active as? ColorDrawable)?.color ?: 0
+        val solid = (color ushr 24) != 0
+        for (index in 0 until list.childCount) {
+            val row = list.getChildAt(index) ?: continue
+            val visual = rowStates[row] ?: continue
+            if (visual.moduleBackground == null) continue
+            val applied = menuHighlights[row]
+            if (solid) {
+                if (applied != null) continue
+                val base = row.background ?: continue
+                val wrapper = LayerDrawable(arrayOf(base, ColorDrawable(color)))
+                menuHighlights[row] = MenuHighlight(base, wrapper)
+                setRowBackground(row, visual, wrapper)
+            } else if (applied != null) {
+                menuHighlights.remove(row)
+                if (row.background === applied.wrapper) setRowBackground(row, visual, applied.base)
+            }
+        }
     }
 
     /**
