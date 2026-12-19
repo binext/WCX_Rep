@@ -29,8 +29,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.semantics.Role
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -40,6 +42,10 @@ import com.composables.icons.materialsymbols.outlined.Arrow_upward
 import com.composables.icons.materialsymbols.outlined.Arrow_downward
 import com.composables.icons.materialsymbols.outlined.Chevron_right
 import com.composables.icons.materialsymbols.outlined.Chevron_left
+import com.composables.icons.materialsymbols.outlined.Broken_image
+import com.composables.icons.materialsymbols.outlined.Play_arrow
+import com.composables.icons.materialsymbols.outlined.Graphic_eq
+import com.composables.icons.materialsymbols.outlined.Description
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -61,6 +67,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -95,6 +102,7 @@ import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.fs.KnownPaths
+import com.Johnny.wcx.utils.fs.createDirsSafe
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +122,7 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CancellationException
 import kotlin.io.path.absolutePathString
+import kotlin.io.path.div
 
 @Feature(
     name = "定时发送消息",
@@ -128,13 +137,29 @@ object ScheduledMessage : ClickableFeature() {
     private const val EXTRA_SCHEDULE_ID = "schedule_id"
     private const val EXTRA_SLOT = "schedule_slot"
 
+    /** 无引用附件的回收宽限：删段、删任务后 24 小时内不立刻删文件。 */
+    private const val ORPHAN_MEDIA_GRACE_MS = 24L * 60 * 60 * 1000
+
+    /**
+     * 定时任务附件目录。放在 moduleData 而不是 moduleCache：系统"清除缓存"会整目录删掉
+     * cache/WCX，任务素材必须活到触发时刻。
+     */
+    private val mediaDir by lazy { (KnownPaths.moduleData / "scheduled_media").createDirsSafe() }
+
     @Serializable
     data class MessageSegment(
         val type: MessageType,
         val content: String = "",
         val filePath: String = "",
-        val duration: Int = 0
+        val duration: Int = 0,
+        /** 挑选时的原始文件名；落盘名带 uuid 前缀，展示和发送都该用它。 */
+        val displayName: String = "",
+        /** 落盘后实测字节数，用于任务界面的体积提示。 */
+        val sizeBytes: Long = 0L
     ) : java.io.Serializable
+
+    /** 挑选完成的附件：落盘路径、原始文件名与体积。 */
+    data class PickedFile(val path: String, val displayName: String, val sizeBytes: Long)
 
     @Serializable
     data class Recipient(val wxId: String, val name: String)
@@ -404,11 +429,18 @@ object ScheduledMessage : ClickableFeature() {
         var complete = 0
         var partial = 0
         var failed = 0
+        var missing = 0
         for (recipient in schedule.recipients.distinctBy { it.wxId }) {
             var delivered = 0
             for (segment in schedule.segments) {
                 // 停用、编辑、删除或关闭总开关后，不继续发送剩余消息段。
                 if (!isActive || schedules.find { it.id == scheduleId } != running) break
+                // 附件可能在等待期间被清理或手动删除，先判定再发送，别让异常吞掉具体原因。
+                if (segment.requiresFile() && !File(segment.filePath).isFile) {
+                    WeLogger.w(TAG, "定时任务附件缺失 name=${segment.displayLabel()}")
+                    missing++
+                    continue
+                }
                 val ok = try {
                     sendSegment(recipient.wxId, segment)
                 } catch (e: CancellationException) {
@@ -430,7 +462,11 @@ object ScheduledMessage : ClickableFeature() {
         }
         // 发送接口成功不等于服务端送达。记录实际接口结果，不自动重试失败消息。
         synchronized(scheduleLock) {
-            val finished = running.copy(lastResult = "成功 $complete · 部分成功 $partial · 失败 $failed", lastRecipientResults = results)
+            val resultText = buildString {
+                append("成功 $complete · 部分成功 $partial · 失败 $failed")
+                if (missing > 0) append(" · 附件缺失 $missing")
+            }
+            val finished = running.copy(lastResult = resultText, lastRecipientResults = results)
             if (updateSchedule(finished, expected = running)) {
                 if (finished.enabled) scheduleAlarm(finished, allowCatchUp = true)
                 else cancelAlarm(finished)
@@ -443,7 +479,8 @@ object ScheduledMessage : ClickableFeature() {
         MessageType.IMAGE -> WeMessageApi.sendImage(talker, segment.filePath)
         MessageType.VOICE -> WeMessageApi.sendVoice(talker, segment.filePath, segment.duration)
         MessageType.VIDEO -> WeMessageApi.sendVideo(talker, segment.filePath)
-        MessageType.FILE -> WeMessageApi.sendFile(talker, segment.filePath, segment.filePath.substringAfterLast('/'))
+        // 落盘名带 uuid 前缀，发送文件名必须用原始名，否则对方收到 sched_xxx_ 开头的文件。
+        MessageType.FILE -> WeMessageApi.sendFile(talker, segment.filePath, segment.displayLabel())
     }
 
     private fun cancelAlarm(schedule: ScheduleConfig) {
@@ -490,37 +527,53 @@ object ScheduledMessage : ClickableFeature() {
         true
     }
 
+    private fun MessageSegment.requiresFile(): Boolean =
+        type != MessageType.TEXT && type != MessageType.LINK && filePath.isNotBlank()
+
+    /** 段标题：文本取正文，其余取挑选时的原始文件名。 */
+    private fun MessageSegment.displayLabel(): String = when (type) {
+        MessageType.TEXT -> content.take(40).ifBlank { "空文本" }
+        MessageType.LINK -> content.take(40)
+        else -> displayName.ifBlank { filePath.substringAfterLast('/') }.ifBlank { type.description }
+    }
+
+    /** 段副标题：体积（语音追加时长），没有可显示的内容时返回空串。 */
+    private fun MessageSegment.metaLabel(): String {
+        val size = formatBytes(sizeBytes)
+        return when (type) {
+            MessageType.VOICE -> listOf(
+                if (duration > 0) "%.1f 秒".format(duration / 1000f) else "",
+                size,
+            )
+            MessageType.IMAGE, MessageType.VIDEO, MessageType.FILE -> listOf(size)
+            MessageType.TEXT, MessageType.LINK -> emptyList()
+        }.filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes <= 0 -> ""
+        bytes >= 1L shl 30 -> "%.2f GB".format(bytes / 1073741824f)
+        bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1048576f)
+        bytes >= 1L shl 10 -> "%d KB".format(bytes / 1024)
+        else -> "$bytes B"
+    }
+
     private fun segmentsSummary(segments: List<MessageSegment>): String {
         if (segments.isEmpty()) return ""
         val typesStr = segments.joinToString("+") { it.type.description }
         return "${segments.size}段消息: $typesStr"
     }
 
-    private fun MessageSegment.summary(): String {
-        return when (type) {
-            MessageType.TEXT -> "文本: ${content.take(20)}"
-            MessageType.LINK -> "链接: ${content.take(20)}"
-            MessageType.IMAGE -> "图片: ${filePath.substringAfterLast('/').take(20)}"
-            MessageType.VOICE -> "语音: ${duration}ms"
-            MessageType.VIDEO -> "视频: ${filePath.substringAfterLast('/').take(20)}"
-            MessageType.FILE -> "文件: ${filePath.substringAfterLast('/').take(20)}"
-        }
-    }
-
     /**
-     * 通过 TransparentActivity 拉起系统文件选择器，把选中的 Uri 内容拷贝到 moduleCache
-     * 并把本地路径回调给调用方。IMAGE/VIDEO 走 PickVisualMedia，VOICE/FILE 走 OpenDocument。
-     */
-    /**
-     * 通过 TransparentActivity 拉起系统文件选择器，把选中的 Uri 内容拷贝到 moduleCache
-     * 并把本地路径回调给调用方。
+     * 通过 TransparentActivity 拉起系统文件选择器，把选中的 Uri 内容拷贝到 moduleData 下的
+     * scheduled_media 并把落盘结果回调给调用方。IMAGE/VIDEO 走 PickVisualMedia，VOICE/FILE 走 OpenDocument。
      *
      * 图片 / 视频支持**一次多选**（上限取系统相册允许的最大值，通常 100）：巡检类任务常常要在同一时间
      * 往群里一口气发十几张图，逐个添加太费事。语音 / 普通文件仍为单选。
      */
     private fun pickMediaFiles(
         type: MessageType,
-        onPicked: (List<String>) -> Unit
+        onPicked: (List<PickedFile>) -> Unit
     ) {
         TransparentActivity.launch(HostInfo.application) {
             if (type == MessageType.IMAGE || type == MessageType.VIDEO) {
@@ -529,10 +582,10 @@ object ScheduledMessage : ClickableFeature() {
                 ) { uris ->
                     finish()
                     if (uris.isNullOrEmpty()) return@registerForActivityResult
-                    // 逐个拷进 moduleCache：系统给的 Uri 只是临时授权，任务要等定时触发后才发送，
+                    // 逐个拷进 scheduled_media：系统给的 Uri 只是临时授权，任务要等定时触发后才发送，
                     // 必须先把内容落到自己的目录里，否则到点时读不到。
-                    val paths = uris.mapNotNull { copyUriToCache(it, type) }
-                    if (paths.isNotEmpty()) onPicked(paths)
+                    val picked = uris.mapNotNull { copyUriToCache(it, type) }
+                    if (picked.isNotEmpty()) onPicked(picked)
                 }
                 val visualMediaType = if (type == MessageType.IMAGE) {
                     ActivityResultContracts.PickVisualMedia.ImageOnly
@@ -557,7 +610,7 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    private fun FragmentActivity.copyUriToCache(uri: Uri, type: MessageType): String? {
+    private fun FragmentActivity.copyUriToCache(uri: Uri, type: MessageType): PickedFile? {
         return try {
             val resolver = contentResolver
             val displayName = resolver.query(
@@ -570,18 +623,45 @@ object ScheduledMessage : ClickableFeature() {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             } ?: "picked_${System.currentTimeMillis()}"
             val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "picked_file" }
-            val destFile = KnownPaths.moduleCache.resolve("sched_${UUID.randomUUID()}_$safeName")
+            val destFile = mediaDir.resolve("sched_${UUID.randomUUID()}_$safeName")
             resolver.openInputStream(uri)?.use { input ->
                 Files.copy(input, destFile, StandardCopyOption.REPLACE_EXISTING)
             } ?: run {
                 WeLogger.e(TAG, "copyUriToCache: openInputStream returned null for type=$type")
                 return null
             }
-            destFile.absolutePathString()
+            val size = runCatching { Files.size(destFile) }.getOrDefault(0L)
+            WeLogger.i(TAG, "定时任务附件已落盘 name=$safeName size=$size")
+            PickedFile(destFile.absolutePathString(), safeName, size)
         } catch (e: Exception) {
             WeLogger.e(TAG, "copyUriToCache failed for type=$type", e)
             null
         }
+    }
+
+    /**
+     * 回收不再被任何任务引用的附件。只动自己写的 sched_ 文件，且给 24 小时宽限：
+     * 刚删掉的段可能只是被另一条任务重排引用，立刻删会误伤。
+     */
+    private fun cleanupOrphanMedia() {
+        runCatching {
+            val referenced = schedules.asSequence()
+                .flatMap { it.segments.asSequence() }
+                .mapNotNull { it.filePath.takeIf(String::isNotBlank) }
+                .toSet()
+            val cutoff = System.currentTimeMillis() - ORPHAN_MEDIA_GRACE_MS
+            Files.list(mediaDir).use { paths ->
+                paths.forEach { path ->
+                    val name = path.fileName.toString()
+                    if (!Files.isRegularFile(path) || !name.startsWith("sched_")) return@forEach
+                    if (path.absolutePathString() in referenced) return@forEach
+                    if (runCatching { Files.getLastModifiedTime(path).toMillis() }.getOrDefault(0L) >= cutoff) return@forEach
+                    if (runCatching { Files.deleteIfExists(path) }.getOrDefault(false)) {
+                        WeLogger.i(TAG, "回收无引用附件 name=$name")
+                    }
+                }
+            }
+        }.onFailure { WeLogger.w(TAG, "清理定时任务附件失败", it) }
     }
 
     private fun ScheduleConfig.timeLabel() = "%02d:%02d".format(hour, minute)
@@ -600,6 +680,8 @@ object ScheduledMessage : ClickableFeature() {
         .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
 
     override fun onClick(context: ComponentActivity) {
+        // 打开面板时顺手回收无引用附件，和贴纸/语音面板的清理时机一致，不另外起机制。
+        CoroutineScope(Dispatchers.IO).launch { cleanupOrphanMedia() }
         showComposeDialog(context) {
             var showAddDialog by remember { mutableStateOf(false) }
             var editingSchedule by remember { mutableStateOf<ScheduleConfig?>(null) }
@@ -617,6 +699,7 @@ object ScheduledMessage : ClickableFeature() {
                             editingSchedule = null
                             pendingDeletion = null
                             showToast("定时任务已删除")
+                            CoroutineScope(Dispatchers.IO).launch { cleanupOrphanMedia() }
                         }) { Text("删除") }
                     },
                 )
@@ -695,6 +778,7 @@ object ScheduledMessage : ClickableFeature() {
         }
         var recipients by remember { mutableStateOf(existing?.recipients.orEmpty()) }
         var segments by remember { mutableStateOf(existing?.segments.orEmpty()) }
+        var previewSegment by remember { mutableStateOf<MessageSegment?>(null) }
         var hour by remember { mutableStateOf(existing?.hour ?: 9) }
         var minute by remember { mutableStateOf(existing?.minute ?: 0) }
         var period by remember { mutableStateOf(existing?.period ?: SchedulePeriod.DAILY) }
@@ -834,12 +918,20 @@ object ScheduledMessage : ClickableFeature() {
                     }
                     AppearanceSettingsSection("消息内容（${segments.size} 段）") {
                         if (segments.isNotEmpty()) {
-                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 items(segments.size) { index ->
                                     val segment = segments[index]
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${index + 1}. ${segment.summary()}", Modifier.weight(1f),
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (segment.requiresFile()) SegmentThumb(segment, onOpen = { previewSegment = it })
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text("${index + 1}. ${segment.displayLabel()}", maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                            val meta = segment.metaLabel()
+                                            if (meta.isNotBlank()) Text(meta, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                         IconButton({ changeOrder(segments, index, index - 1)?.let { segments = it } },
                                             enabled = index > 0, modifier = Modifier.size(30.dp)) {
                                             Icon(MaterialSymbols.Outlined.Arrow_upward, "上移", Modifier.size(17.dp))
@@ -888,6 +980,70 @@ object ScheduledMessage : ClickableFeature() {
                 }) { Text("保存任务") }
             },
         )
+        previewSegment?.let { SegmentPreview(it) { previewSegment = null } }
+    }
+
+    /** 32dp 附件缩略图：与行内按钮同一高度带，不额外撑高消息段列表。 */
+    @Composable
+    private fun SegmentThumb(segment: MessageSegment, onOpen: (MessageSegment) -> Unit) {
+        val missing = !File(segment.filePath).isFile
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .then(if (missing) Modifier else Modifier.clickable(role = Role.Button) { onOpen(segment) }),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                missing -> Icon(MaterialSymbols.Outlined.Broken_image, "附件已缺失", Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                segment.type == MessageType.IMAGE -> AsyncImage(
+                    model = File(segment.filePath), contentDescription = segment.displayLabel(),
+                    imageLoader = GlobalImageLoader, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                segment.type == MessageType.VIDEO -> Box(Modifier.fillMaxSize().background(Color(0xFF2B2B2B)), Alignment.Center) {
+                    Icon(MaterialSymbols.Outlined.Play_arrow, "视频", Modifier.size(16.dp), tint = Color.White)
+                }
+                segment.type == MessageType.VOICE -> Icon(MaterialSymbols.Outlined.Graphic_eq, "语音", Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Icon(MaterialSymbols.Outlined.Description, "文件", Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    /** 图片段点开看大图；视频和文件交给系统播放器/查看器。 */
+    @Composable
+    private fun SegmentPreview(segment: MessageSegment, onDismiss: () -> Unit) {
+        if (segment.type == MessageType.IMAGE) {
+            Dialog(onDismissRequest = onDismiss) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black)
+                    .clickable { onDismiss() }) {
+                    AsyncImage(
+                        model = File(segment.filePath), contentDescription = segment.displayLabel(),
+                        imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            return
+        }
+        LaunchedEffect(segment) { openSegmentExternally(segment); onDismiss() }
+    }
+
+    private fun openSegmentExternally(segment: MessageSegment) {
+        runCatching {
+            val context = HostInfo.application
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "${HostInfo.packageName}.fileprovider", File(segment.filePath)
+            )
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, if (segment.type == MessageType.VIDEO) "video/*" else "*/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }.onFailure { showToast("无法打开该附件：${it.message}") }
     }
 
     private fun changeOrder(list: List<MessageSegment>, from: Int, to: Int): List<MessageSegment>? =
@@ -1013,7 +1169,13 @@ object ScheduledMessage : ClickableFeature() {
     private fun SegmentEditorDialog(existing: MessageSegment?, onDismiss: () -> Unit, onConfirm: (List<MessageSegment>) -> Unit) {
         var type by remember { mutableStateOf(existing?.type ?: MessageType.TEXT) }
         var content by remember { mutableStateOf(existing?.content.orEmpty()) }
-        var paths by remember { mutableStateOf(listOfNotNull(existing?.filePath?.takeIf { it.isNotBlank() })) }
+        var picked by remember {
+            mutableStateOf(
+                existing?.takeIf { it.filePath.isNotBlank() }?.let {
+                    listOf(PickedFile(it.filePath, it.displayName.ifBlank { it.filePath.substringAfterLast('/') }, it.sizeBytes))
+                }.orEmpty()
+            )
+        }
         var duration by remember { mutableStateOf(existing?.duration?.toString() ?: "0") }
         AlertDialogContent(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -1027,7 +1189,7 @@ object ScheduledMessage : ClickableFeature() {
                                 Surface(onClick = {
                                     if (type != candidate) {
                                         type = candidate
-                                        content = ""; paths = emptyList(); duration = "0"
+                                        content = ""; picked = emptyList(); duration = "0"
                                     }
                                 }, modifier = Modifier.weight(1f).height(36.dp), shape = RoundedCornerShape(8.dp),
                                     color = if (type == candidate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
@@ -1042,10 +1204,12 @@ object ScheduledMessage : ClickableFeature() {
                             minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
                     } else {
                         val multiple = type == MessageType.IMAGE || type == MessageType.VIDEO
-                        Button(onClick = { val picking = type; pickMediaFiles(picking) { picked -> if (type == picking) paths = picked } },
+                        Button(onClick = { val picking = type; pickMediaFiles(picking) { files -> if (type == picking) picked = files } },
                             modifier = Modifier.fillMaxWidth()) { Text("选择${type.description}" + if (multiple) "（可多选）" else "") }
-                        if (paths.isNotEmpty()) Text("已选 ${paths.size} 个文件\n${paths.take(2).joinToString("\n") { it.substringAfterLast('/') }}",
-                            maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        if (picked.isNotEmpty()) Text(
+                            "已选 ${picked.size} 个文件\n" + picked.take(2).joinToString("\n") { "${it.displayName}（${formatBytes(it.sizeBytes)}）" } +
+                                if (picked.size > 2) "\n…" else "",
+                            maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                         if (type == MessageType.VOICE) OutlinedTextField(duration, { duration = it.filter(Char::isDigit) },
                             label = { Text("语音时长（毫秒）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
@@ -1058,8 +1222,12 @@ object ScheduledMessage : ClickableFeature() {
                         if (content.isBlank()) { showToast("请输入消息内容"); return@Button }
                         onConfirm(listOf(MessageSegment(type, content = content)))
                     } else {
-                        if (paths.isEmpty()) { showToast("请选择文件"); return@Button }
-                        onConfirm(paths.map { MessageSegment(type, filePath = it, duration = duration.toIntOrNull() ?: 0) })
+                        if (picked.isEmpty()) { showToast("请选择文件"); return@Button }
+                        val voiceDuration = duration.toIntOrNull() ?: 0
+                        onConfirm(picked.map {
+                            MessageSegment(type, filePath = it.path, duration = voiceDuration,
+                                displayName = it.displayName, sizeBytes = it.sizeBytes)
+                        })
                     }
                 }) { Text("确定") }
             },
