@@ -154,6 +154,8 @@ object BeautifyConversationList : ClickableFeature() {
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
+    /** 一次性现场取证标记：置顶行长按现场只打一次日志，定案后连同函数一起撤掉。 */
+    private val pinnedMenuDumpDone = java.util.concurrent.atomic.AtomicBoolean(false)
     private val unreadAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val unreadFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
     private val flagAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
@@ -207,6 +209,7 @@ object BeautifyConversationList : ClickableFeature() {
                         downList = WeakReference(list)
                         downRow = rowAt()?.let { WeakReference(it) }
                         downX = event.x; downY = event.y
+                        schedulePinnedMenuDump(list, downRow?.get())
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val slop = ViewConfiguration.get(list.context).scaledTouchSlop
@@ -621,6 +624,34 @@ object BeautifyConversationList : ClickableFeature() {
         return runCatching {
             (original ?: active)?.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
         }.getOrNull()
+    }
+
+    /**
+     * 一次性现场取证：长按置顶行、菜单弹出之后，把这一行与列表的真实绘制状态打出来。
+     * 只为确认"菜单期间的高亮"由哪一层画，定案后连同本函数一起删掉。
+     */
+    private fun schedulePinnedMenuDump(list: ListView, row: View?) {
+        if (row == null || pinnedMenuDumpDone.get()) return
+        val state = rowStates[row] ?: return
+        if (state.moduleBackground == null) return
+        row.postDelayed({
+            if (!pinnedMenuDumpDone.compareAndSet(false, true)) return@postDelayed
+            runCatching {
+                val background = row.background
+                val current = (background as? StateListDrawable)?.current
+                val selector = list.selector
+                WeLogger.i(
+                    TAG,
+                    "置顶行长按现场：pressed=${row.isPressed} selected=${row.isSelected} " +
+                        "activated=${row.isActivated} bg=${background?.javaClass?.simpleName} " +
+                        "bgCurrent=${current?.javaClass?.simpleName} " +
+                        "baseline=${state.baselineBackground?.javaClass?.simpleName} " +
+                        "selector=${selector?.javaClass?.simpleName} " +
+                        "selectorTransparent=${selectors[list]?.transparent === selector} " +
+                        "row=${row.width}x${row.height} bgBounds=${background?.bounds?.toShortString()}"
+                )
+            }.onFailure { WeLogger.w(TAG, "置顶行长按现场取证失败", it) }
+        }, ViewConfiguration.getLongPressTimeout() + 260L)
     }
 
     /**
