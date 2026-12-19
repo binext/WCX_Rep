@@ -154,9 +154,17 @@ object BeautifyConversationList : ClickableFeature() {
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
-    /** 每帧只做一次 selector 引用比对的缓存，用来发现微信在菜单期换上的高亮层。 */
-    private class SelectorWatchState(var selector: Drawable? = null, var initialized: Boolean = false)
-    private val selectorWatch = WeakHashMap<ListView, SelectorWatchState>()
+    /**
+     * 列表当前用选择层着色的那个矩形。AbsListView 每帧就是照它画的，读它比读任何状态位都准。
+     * 万一某个版本没有这个字段，退回用"手指正在按下 + 当时按下的那一行"。
+     */
+    private val selectorRectField by lazy {
+        runCatching {
+            AbsListView::class.java.getDeclaredField("mSelectorRect").apply { isAccessible = true }
+        }.getOrNull()
+    }
+    /** 正在被我们补色的那一行，用来判断是否需要重算。 */
+    private var highlightedRow: View? = null
     /** 菜单期被临时着色的行，值里存原始背景与包出来的那一层，用于精确还原。 */
     private class MenuHighlight(val base: Drawable, val wrapper: Drawable)
     private val menuHighlights = WeakHashMap<View, MenuHighlight>()
@@ -634,34 +642,53 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     /**
-     * 菜单期间的高亮对齐。微信长按弹出菜单时把列表选择层换成实心色，整行都铺；置顶行被我们
-     * 换成不透明卡片后，选择层被压在卡片下面，只剩卡片横向内缩留出的外圈，看着就是"只亮一个框"。
-     * 这里把同一个颜色叠到卡片之上（文字之下），整行着色与原生按下态一致；选择层还原就撤回。
+     * 菜单期间的高亮对齐。列表的选择层画在哪一行，由 AbsListView 自己的 mSelectorRect 决定：
+     * 普通行背景透明，选择层整行透出来；置顶行换成不透明卡片后，选择层被压在下面，只剩卡片
+     * 横向内缩留出的外圈，看着就是"只亮一个框"。
+     *
+     * 这里不去猜状态位，直接读列表正在用的那个矩形，把选择层自己复制一份叠到卡片之上、
+     * 文字之下，交集之外一律还原，画出来的范围和原生完全一致。
      */
     private fun syncMenuHighlight(list: ListView) {
-        val state = selectorWatch.getOrPut(list) { SelectorWatchState() }
-        val active = runCatching { list.selector }.getOrNull()
-        if (state.initialized && active === state.selector) return
-        state.initialized = true
-        state.selector = active
-        val color = (active as? ColorDrawable)?.color ?: 0
-        val solid = (color ushr 24) != 0
+        val field = selectorRectField
+        val target = if (field != null) {
+            val painted = runCatching { field.get(list) as? Rect }.getOrNull()
+            painted?.takeUnless { it.isEmpty }?.let { rect ->
+                (0 until list.childCount).mapNotNull { list.getChildAt(it) }
+                    .firstOrNull { it.top == rect.top && it.bottom == rect.bottom }
+            }
+        } else if (list.isPressed) downRow?.get() else null
+        if (target === highlightedRow) return
+        highlightedRow = target
         for (index in 0 until list.childCount) {
             val row = list.getChildAt(index) ?: continue
-            val visual = rowStates[row] ?: continue
-            if (visual.moduleBackground == null) continue
-            val applied = menuHighlights[row]
-            if (solid) {
-                if (applied != null) continue
-                val base = row.background ?: continue
-                val wrapper = LayerDrawable(arrayOf(base, ColorDrawable(color)))
-                menuHighlights[row] = MenuHighlight(base, wrapper)
-                setRowBackground(row, visual, wrapper)
-            } else if (applied != null) {
-                menuHighlights.remove(row)
-                if (row.background === applied.wrapper) setRowBackground(row, visual, applied.base)
-            }
+            val applied = menuHighlights[row] ?: continue
+            if (row === target) continue
+            menuHighlights.remove(row)
+            rowStates[row]?.let { if (row.background === applied.wrapper) setRowBackground(row, it, applied.base) }
         }
+        if (target == null) return
+        // 手指还按在行上时由原生按下态副本负责，这里只补"菜单已弹出、行却不再处于按下态"的那一段。
+        if (target.isPressed) return
+        if (menuHighlights.containsKey(target)) return
+        val visual = rowStates[target] ?: return
+        if (visual.moduleBackground == null) return
+        val base = target.background ?: return
+        val layer = selectorPainting(list, target) ?: return
+        val wrapper = LayerDrawable(arrayOf(base, layer))
+        menuHighlights[target] = MenuHighlight(base, wrapper)
+        setRowBackground(target, visual, wrapper)
+    }
+
+    /** 选择层自己的一份副本，按按下态定住，画出来的颜色/形状与列表原生那次完全一样。 */
+    private fun selectorPainting(list: ListView, row: View): Drawable? {
+        val active = runCatching { list.selector }.getOrNull() ?: return null
+        if (selectors[list]?.transparent === active) return null
+        val copy = runCatching {
+            active.constantState?.newDrawable(row.resources, row.context.theme)?.mutate()
+        }.getOrNull() ?: return null
+        copy.setBounds(0, 0, row.width, row.height)
+        return PressedReplica(copy)
     }
 
     /**
