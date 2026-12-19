@@ -362,7 +362,6 @@ object BeautifyConversationList : ClickableFeature() {
 
     private fun clearClick() {
         val list = clickedList?.get()
-        if (blockedBackgrounds > 0) WeLogger.i(TAG, "会话返回背景保护：拦截 $blockedBackgrounds 次")
         releaseGeneration++
         blockedBackgrounds = 0
         protectingReturn = false
@@ -753,12 +752,12 @@ object BeautifyConversationList : ClickableFeature() {
             }
             setColor(
                 when {
-                    pinned && unread && isDark -> 0xFF304653.toInt()
-                    pinned && unread -> 0xFFDCECF4.toInt()
+                    pinned && unread && isDark -> 0xFF2E3A48.toInt()
+                    pinned && unread -> 0xFFDCE9F8.toInt()
                     pinned && isDark -> 0xFF303A47.toInt()
                     pinned -> 0xFFE8EDF4.toInt()
-                    unread && isDark -> 0xFF253E37.toInt()
-                    unread -> 0xFFEAF8F2.toInt()
+                    unread && isDark -> 0xFF28323E.toInt()
+                    unread -> 0xFFE8F1FC.toInt()
                     isDark -> preset.darkBackgroundColor
                     else -> preset.lightBackgroundColor
                 },
