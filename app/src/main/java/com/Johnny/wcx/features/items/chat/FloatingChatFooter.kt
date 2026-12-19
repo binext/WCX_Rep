@@ -513,13 +513,14 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                 view.backgroundTintList == null
             ) previous else {
                 val background = if (useGlass) StateListDrawable().apply {
+                    // 与输入框同一套材质：同样的填充、同样的 1dp 淡描边，看起来是同一块玻璃上的凹槽。
                     addState(
                         intArrayOf(android.R.attr.state_enabled, android.R.attr.state_pressed),
-                        fieldShape(view, if (dark) 0x36FFFFFF else 0x2B000000, Color.TRANSPARENT),
+                        fieldShape(view, if (dark) 0x5E242424 else 0x7EFFFFFF, if (dark) 0x48FFFFFF else 0x30000000),
                     )
                     addState(
                         intArrayOf(android.R.attr.state_enabled),
-                        fieldShape(view, if (dark) 0x1FFFFFFF else 0x14000000, Color.TRANSPARENT),
+                        fieldShape(view, if (dark) 0x52242424 else 0x6AFFFFFF, if (dark) 0x2AFFFFFF else 0x18000000),
                     )
                     addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
                 } else StateListDrawable().apply {
