@@ -40,6 +40,7 @@ internal object RecallXml {
         var id: Long? = null
         var invalid = false
         var malformed = false
+        var rootClosed = false
 
         try {
             val parser = Xml.newPullParser()
@@ -71,15 +72,16 @@ internal object RecallXml {
                         id = positiveId(value)
                         if (id == null) invalid = true
                     }
-                } else if (event == XmlPullParser.END_TAG &&
-                    parser.depth == revokeDepth && parser.name == "revokemsg") {
-                    revokeDepth = 0
+                } else if (event == XmlPullParser.END_TAG) {
+                    if (parser.depth == revokeDepth && parser.name == "revokemsg") revokeDepth = 0
+                    if (parser.depth == 1 && parser.name == rootName) rootClosed = true
                 }
                 event = parser.next()
             }
         } catch (_: Exception) {
             malformed = true
         }
+        if (!rootClosed || revokeDepth != 0) malformed = true
         if (!command) return null
         if (fieldCount > 1 || revokeCount > 1) return Result(null, "duplicate_nodes", fieldCount > 0)
         if (invalid) return Result(null, "invalid_id", true)
