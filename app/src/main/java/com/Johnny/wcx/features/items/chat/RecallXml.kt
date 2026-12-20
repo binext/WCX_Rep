@@ -30,7 +30,7 @@ internal object RecallXml {
      * invalid or ambiguous ID. Never use msgid/fromnewmsgid as substitutes.
      */
     fun parse(xml: String, hostFields: Map<String, Any?> = emptyMap()): Result? {
-        if (!xml.contains("revokemsg") || xml.length > 128 * 1024) return null
+        if (!xml.contains("revokemsg") || xml.length > 128 * 1024 || xml.contains("<!DOCTYPE", ignoreCase = true)) return null
         val prefix = rootPrefix.find(xml.removePrefix("\uFEFF")) ?: return null
         val rootName = prefix.groupValues[1]
         var command = rootName == "revokemsg"
@@ -43,7 +43,7 @@ internal object RecallXml {
 
         try {
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            // DTDs are rejected above; do not set unsupported optional parser features.
             parser.setInput(StringReader(xml.removePrefix("\uFEFF")))
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
