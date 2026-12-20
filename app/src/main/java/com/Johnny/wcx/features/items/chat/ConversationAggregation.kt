@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import de.robv.android.xposed.XC_MethodHook
 import com.tencent.mm.ui.LauncherUI
 import com.tencent.mm.ui.conversation.BaseConversationUI
@@ -478,11 +480,23 @@ object ConversationAggregation : ClickableFeature(),
     fun isAggregationFolderId(username: String): Boolean = isFolderId(username)
 
     /** A folder choice exposed to other features (e.g. the "add to folder" conversation menu). */
-    data class FolderChoice(val id: String, val name: String, val isAuto: Boolean)
+    data class FolderChoice(
+        val id: String,
+        val name: String,
+        val isAuto: Boolean,
+        val memberCount: Int?,
+        val avatarUri: String?,
+    )
+
+    private fun ChatFolder.toFolderChoice() = FolderChoice(
+        id, name, type != FolderType.MANUAL,
+        if (type == FolderType.MANUAL) members.distinct().size else folderMembersCache[id]?.distinct()?.size,
+        CustomLocalFriendAvatars.avatarMap[id],
+    )
 
     /** Public snapshot of the configured folders, for features that let the user pick one. */
     fun aggregationFolders(): List<FolderChoice> =
-        loadFolders().map { FolderChoice(it.id, it.name, it.type != FolderType.MANUAL) }
+        loadFolders().map { it.toFolderChoice() }
 
     /** Public member list of [folderId] (ContactSelectors' "add to folder" picker depends on it). */
     fun folderMembers(folderId: String): List<String> =
@@ -553,36 +567,23 @@ object ConversationAggregation : ClickableFeature(),
             showToast("没有其他手动文件夹可移入!")
             return
         }
-        showComposeDialog(context) {
-            val dismiss = this.onDismiss
-            AlertDialogContent(
-                title = { Text("移到文件夹") },
-                text = {
-                    LazyColumn {
-                        items(targets) { target ->
-                            Text(
-                                target.name,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        val current = loadFolders()
-                                        val srcRemoved = current.map {
-                                            if (it.id == source.id) it.copy(members = it.members.filterNot { m -> m == talker }) else it
-                                        }
-                                        val finalList = srcRemoved.map {
-                                            if (it.id == target.id) it.copy(members = (it.members + talker).distinct().sorted()) else it
-                                        }
-                                        saveFolders(finalList)
-                                        syncFoldersToDatabase()
-                                        showToast("已移到「${target.name}」")
-                                        dismiss()
-                                    }
-                                    .padding(12.dp)
-                            )
-                        }
-                    }
+        showAggregationFolderPicker(context, "移到文件夹", targets.map { it.toFolderChoice() }) { target ->
+            val current = loadFolders()
+            if (current.none { it.id == target.id && it.type == FolderType.MANUAL } ||
+                current.none { it.id == source.id && it.type == FolderType.MANUAL && talker in it.members }) {
+                showToast("文件夹已变化，请重新选择")
+                return@showAggregationFolderPicker
+            }
+            val finalList = current.map {
+                when (it.id) {
+                    source.id -> it.copy(members = it.members.filterNot { m -> m == talker })
+                    target.id -> it.copy(members = (it.members + talker).distinct().sorted())
+                    else -> it
                 }
-            )
+            }
+            saveFolders(finalList)
+            syncFoldersToDatabase()
+            showToast("已移到「${target.name}」")
         }
     }
 
@@ -2778,6 +2779,7 @@ object ConversationAggregation : ClickableFeature(),
                                     val context = LocalContext.current
                                     Button(
                                         modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                         onClick = {
                                             showComposeDialog(context) {
                                                 ContactsSelector(
@@ -2793,69 +2795,60 @@ object ConversationAggregation : ClickableFeature(),
                                             }
                                         }
                                     ) {
-                                        Text("选择对话")
+                                        Text("选择对话", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
-
-
-                                }
-                                if (folder != null) {
-                                    val context = LocalContext.current
-                                    Button(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            if (members.isEmpty()) {
-                                                showToast("文件夹暂无成员可移出")
-                                                return@Button
-                                            }
-                                            val others = loadFolders().filter { it.id != folderId && it.type == FolderType.MANUAL }
-                                            if (others.isEmpty()) {
-                                                showToast("没有其他手动文件夹可移出")
-                                                return@Button
-                                            }
-                                            showComposeDialog(context) {
-                                                val dismiss = this.onDismiss
-                                                ContactsSelector(
-                                                    title = "选择要移出的对话",
-                                                    contacts = remember { WeDatabaseApi.getContacts().filter { it.wxId in members } },
-
-                                                    initialSelectedWxIds = emptySet(),
-                                                    onDismiss = dismiss,
-                                                    onConfirm = { toMove ->
-                                                        dismiss()
-                                                        showComposeDialog(context) {
-                                                            val innerDismiss = this.onDismiss
-                                                            AlertDialogContent(
-                                                                title = { Text("移出到其他文件夹") },
-                                                                text = {
-                                                                    LazyColumn {
-                                                                        items(others) { target ->
-                                                                            Text(
-                                                                                target.name,
-                                                                                modifier = Modifier
-                                                                                    .fillMaxWidth()
-                                                                                    .clickable {
-                                                                                        val current = loadFolders()
-                                                                                        val curList = current.map { if (it.id == folderId) it.copy(members = it.members - toMove) else it }
-                                                                                        val finalList = curList.map { if (it.id == target.id) it.copy(members = (it.members + toMove).distinct().sorted()) else it }
-                                                                                        saveFolders(finalList)
-                                                                                        members = members - toMove
-                                                                                        innerDismiss()
-                                                                                        dismiss()
-                                                                                        onSave(folder.copy(members = (members - toMove).sorted()))
-                                                                                    }
-                                                                                    .padding(12.dp)
-                                                                            )
+                                    if (folder != null) {
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                                            onClick = {
+                                                if (members.isEmpty()) {
+                                                    showToast("文件夹暂无成员可移出")
+                                                    return@Button
+                                                }
+                                                val others = aggregationFolders().filter { it.id != folderId && !it.isAuto }
+                                                if (others.isEmpty()) {
+                                                    showToast("没有其他手动文件夹可移出")
+                                                    return@Button
+                                                }
+                                                showComposeDialog(context) {
+                                                    val dismiss = this.onDismiss
+                                                    ContactsSelector(
+                                                        title = "选择要移出的对话",
+                                                        contacts = remember { WeDatabaseApi.getContacts().filter { it.wxId in members } },
+                                                        initialSelectedWxIds = emptySet(),
+                                                        onDismiss = dismiss,
+                                                        onConfirm = { toMove ->
+                                                            if (toMove.isEmpty()) {
+                                                                showToast("请选择要移出的对话")
+                                                            } else {
+                                                                dismiss()
+                                                                showAggregationFolderPicker(context, "移到文件夹", others) { target ->
+                                                                    val current = loadFolders()
+                                                                    if (current.none { it.id == target.id && it.type == FolderType.MANUAL } ||
+                                                                        current.none { it.id == folderId && it.type == FolderType.MANUAL }) {
+                                                                        showToast("文件夹已变化，请重新选择")
+                                                                        return@showAggregationFolderPicker
+                                                                    }
+                                                                    val finalList = current.map {
+                                                                        when (it.id) {
+                                                                            folderId -> it.copy(members = it.members - toMove)
+                                                                            target.id -> it.copy(members = (it.members + toMove).distinct().sorted())
+                                                                            else -> it
                                                                         }
                                                                     }
+                                                                    saveFolders(finalList)
+                                                                    members = members - toMove
+                                                                    onSave(folder.copy(members = members.sorted()))
                                                                 }
-                                                            )
+                                                            }
                                                         }
-                                                    }
-                                                )
+                                                    )
+                                                }
                                             }
+                                        ) {
+                                            Text("移到文件夹", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                         }
-                                    ) {
-                                        Text("移出到其他文件夹")
                                     }
                                 }
                             }

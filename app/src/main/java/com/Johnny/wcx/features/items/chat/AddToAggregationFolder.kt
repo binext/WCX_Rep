@@ -3,24 +3,14 @@ package com.Johnny.wcx.features.items.chat
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.Johnny.wcx.features.api.ui.WeConversationContextMenuApi
 import com.Johnny.wcx.features.core.ClickableFeature
 import com.Johnny.wcx.features.core.Feature
@@ -108,38 +98,10 @@ object AddToAggregationFolder : ClickableFeature(), WeConversationContextMenuApi
     }
 
     private fun showFolderPicker(context: Context, folders: List<FolderChoice>, talker: String) {
-        showComposeDialog(context) {
-            AlertDialogContent(
-                modifier = Modifier.fillMaxWidth(),
-                title = { Text("加入文件夹") },
-                text = {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(folders, key = { it.id }) { folder ->
-                            FolderPickRow(folder) {
-                                if (folder.isAuto) {
-                                    showToast(context, "「${folder.name}」为自动归拢文件夹, 无法手动添加对话")
-                                    return@FolderPickRow
-                                }
-                                onDismiss()
-                                addToFolder(context, folder, talker)
-                            }
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(onDismiss) { Text("取消") }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        onDismiss()
-                        ConversationAggregation.showCreateFolderForConversation(context, talker)
-                    }) { Text("新建文件夹") }
-                },
-            )
-        }
+        showAggregationFolderPicker(
+            context, "加入文件夹", folders,
+            onCreate = { ConversationAggregation.showCreateFolderForConversation(context, talker) },
+        ) { folder -> addToFolder(context, folder, talker) }
     }
 
     private fun addToFolder(context: Context, folder: FolderChoice, talker: String) {
@@ -153,20 +115,4 @@ object AddToAggregationFolder : ClickableFeature(), WeConversationContextMenuApi
         }
     }
 
-    @Composable
-    private fun FolderPickRow(folder: FolderChoice, onClick: () -> Unit) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(vertical = 8.dp)
-        ) {
-            Text(folder.name)
-            Text(
-                text = if (folder.isAuto) "自动归拢, 不可手动添加" else "手动文件夹",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
 }
