@@ -11,6 +11,8 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.Johnny.wcx.BuildConfig
 import com.Johnny.wcx.constants.PackageNames
+import com.Johnny.wcx.constants.Preferences
+import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.utils.android.getSystemService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -60,28 +62,25 @@ sealed interface UpdateResult {
 // ─── GitHub Release API ────────────────────────────────────────────────────
 
 private const val GITHUB_API_LATEST =
-    "https://api.github.com/repos/Johnny520/wcx/releases/latest"
+    "https://api.github.com/repos/binext/WCX_Rep/releases/latest"
 private const val GITHUB_API_RELEASES =
-    "https://api.github.com/repos/Johnny520/wcx/releases?per_page=20"
-private const val RELEASES_PAGE = "https://github.com/Johnny520/wcx/releases"
+    "https://api.github.com/repos/binext/WCX_Rep/releases"
+const val RELEASES_PAGE = "https://github.com/binext/WCX_Rep/releases"
 
 // APKs are published per entry-point flavor: app-<flavor>-<abi>-release.apk.
 // Stay on the same flavor the installed build was compiled for.
 private val FLAVOR = BuildConfig.FLAVOR_SLUG
-private val ABI_LIST = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-private const val UNIVERSAL_APK_SUFFIX = "universal-release.apk"
 
 /**
  * 从 GitHub Release 的 asset 列表中选择最适合当前设备的 APK 下载地址
  */
-private fun selectApkUrl(assets: List<GitHubAsset>): String {
+private fun selectApkUrl(assets: List<GitHubAsset>): String? {
     val supportedAbis = Build.SUPPORTED_ABIS
     for (abi in supportedAbis) {
         val expected = "app-$FLAVOR-$abi-release.apk"
         assets.firstOrNull { it.name == expected }?.let { return it.browser_download_url }
     }
-    assets.firstOrNull { it.name.endsWith(UNIVERSAL_APK_SUFFIX) }?.let { return it.browser_download_url }
-    return RELEASES_PAGE
+    return assets.firstOrNull { it.name == "app-$FLAVOR-universal-release.apk" }?.browser_download_url
 }
 
 @Serializable
@@ -93,22 +92,28 @@ private data class GitHubAsset(
 @Serializable
 private data class GitHubRelease(
     val tag_name: String,
-    val name: String,
-    val body: String,
+    val name: String? = null,
+    val body: String? = null,
     val prerelease: Boolean,
+    val draft: Boolean = false,
     val html_url: String,
     val assets: List<GitHubAsset>,
     val published_at: String,
 )
 
+enum class UpdateChannel(val displayName: String, val key: String) {
+    STABLE("正式版", "stable"),
+    REPAIR("测试版", "repair"),
+}
+
 // ─── AppUpdater ───────────────────────────────────────────────────────────────
 
 /**
- * Self-contained in-app updater for WeKit.
+ * Self-contained in-app updater for WCX_Rep.
  *
  * Usage:
  * ```
- * when (val result = AppUpdater.checkForUpdate(context)) {
+ * when (val result = AppUpdater.checkForUpdate()) {
  *     is UpdateResult.UpdateAvailable -> AppUpdater.downloadAndInstall(context, result.info)
  *     is UpdateResult.UpToDate        -> { /* nothing to do */ }
  *     is UpdateResult.Error           -> { /* show error */ }
@@ -118,6 +123,16 @@ private data class GitHubRelease(
 object AppUpdater {
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun updateChannel(): UpdateChannel {
+        val value = WePrefs.getStringOrDef(Preferences.UPDATE_CHANNEL, BuildConfig.UPDATE_CHANNEL)
+        return UpdateChannel.entries.firstOrNull { it.key == value } ?: UpdateChannel.STABLE
+    }
+
+    fun setUpdateChannel(channel: UpdateChannel) {
+        WePrefs.putString(Preferences.UPDATE_CHANNEL, channel.key)
+    }
+
 
     private val httpClient by lazy {
         OkHttpClient.Builder()
@@ -133,15 +148,18 @@ object AppUpdater {
     /**
      * 从 GitHub API 获取最新 Release 信息，检测是否有新版本
      *
-     * 兼容 CI 构建版和正式发行版，自动适配不同的 tag 命名
+     * 仅识别所选渠道的完整版本标签（v351-1567 / repair-v351-1567），以末尾提交数比较版本。
      */
     suspend fun checkForUpdate(): UpdateResult = withContext(Dispatchers.IO) {
         runCatching {
-            val release = fetchLatestRelease()
-            val updateInfo = parseUpdateInfo(release)
-            val installedCode = BuildConfig.VERSION_CODE
-            if (updateInfo.versionCode > installedCode) {
-                UpdateResult.UpdateAvailable(updateInfo)
+            val channel = updateChannel()
+            val release = when (channel) {
+                UpdateChannel.STABLE -> fetchLatestRelease()?.takeIf { versionCode(it, channel) != null }
+                UpdateChannel.REPAIR -> fetchLatestRepairRelease()
+            }
+            val code = release?.let { versionCode(it, channel) }
+            if (release != null && code != null && code > BuildConfig.VERSION_CODE) {
+                UpdateResult.UpdateAvailable(parseUpdateInfo(release, code))
             } else {
                 UpdateResult.UpToDate
             }
@@ -161,8 +179,8 @@ object AppUpdater {
             releases.map { release ->
                 ReleaseItem(
                     tag = release.tag_name,
-                    name = release.name,
-                    body = release.body,
+                    name = release.name ?: release.tag_name,
+                    body = release.body.orEmpty(),
                     url = release.html_url,
                     publishedAt = release.published_at,
                     isPrerelease = release.prerelease,
@@ -182,8 +200,8 @@ object AppUpdater {
      * [BroadcastReceiver] on [Dispatchers.Main].
      */
     suspend fun downloadAndInstall(context: Context, info: UpdateInfo) {
-        val apkUrl = info.apkUrl.ifBlank { selectApkUrl(emptyList()) }
-        val fileName = "wcx-${info.versionName}.apk"
+        val apkUrl = info.apkUrl.ifBlank { error("此版本没有与当前设备及模块类型匹配的 APK") }
+        val fileName = "wcx-${info.releaseTag}.apk"
 
         val downloadId = enqueueDownload(context, apkUrl, fileName)
         val apkFile = waitForDownload(context, downloadId)
@@ -193,12 +211,13 @@ object AppUpdater {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    private fun fetchLatestRelease(): GitHubRelease {
+    private fun fetchLatestRelease(): GitHubRelease? {
         val request = Request.Builder()
             .url(GITHUB_API_LATEST)
             .header("Accept", "application/vnd.github.v3+json")
             .build()
         httpClient.newCall(request).execute().use { response ->
+            if (response.code == 404) return null
             if (!response.isSuccessful) {
                 error("HTTP ${response.code} fetching latest release")
             }
@@ -207,9 +226,9 @@ object AppUpdater {
         }
     }
 
-    private fun fetchAllReleases(): List<GitHubRelease> {
+    private fun fetchAllReleases(page: Int = 1, perPage: Int = 20): List<GitHubRelease> {
         val request = Request.Builder()
-            .url(GITHUB_API_RELEASES)
+            .url("$GITHUB_API_RELEASES?per_page=$perPage&page=$page")
             .header("Accept", "application/vnd.github.v3+json")
             .build()
         httpClient.newCall(request).execute().use { response ->
@@ -221,28 +240,36 @@ object AppUpdater {
         }
     }
 
-    private fun parseUpdateInfo(release: GitHubRelease): UpdateInfo {
-        val tagName = release.tag_name
-        val versionCode = extractVersionCode(tagName)
-        val apkUrl = selectApkUrl(release.assets)
-        return UpdateInfo(
-            versionCode = versionCode,
-            versionName = release.name,
-            releaseTag = tagName,
-            releaseUrl = release.html_url,
-            changelog = release.body,
-            apkUrl = apkUrl,
-        )
+    private fun fetchLatestRepairRelease(): GitHubRelease? {
+        // GitHub lists releases by creation time; compare numeric versions, not tag text.
+        // Search older pages if the first page contains only stable/legacy releases.
+        var page = 1
+        while (true) {
+            val releases = fetchAllReleases(page, 100)
+            val latest = releases.filter { versionCode(it, UpdateChannel.REPAIR) != null }
+                .maxByOrNull { versionCode(it, UpdateChannel.REPAIR) ?: 0 }
+            if (latest != null || releases.size < 100) return latest
+            page++
+        }
     }
 
-    private fun extractVersionCode(tagName: String): Int {
-        val vPrefix = tagName.removePrefix("v")
-        vPrefix.toIntOrNull()?.let { return it }
-        val ciMatch = Regex("""CI-?(\d+)?""", RegexOption.IGNORE_CASE).find(tagName)
-        ciMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
-        val hashMatch = Regex("""[0-9a-f]{7}""", RegexOption.IGNORE_CASE).find(tagName)
-        hashMatch?.let { return Int.MAX_VALUE - 1000 }
-        return Int.MAX_VALUE - 9999
+    private fun versionCode(release: GitHubRelease, channel: UpdateChannel): Int? {
+        if (release.draft || release.prerelease != (channel == UpdateChannel.REPAIR)) return null
+        val pattern = if (channel == UpdateChannel.REPAIR) Regex("repair-v[0-9]+-([0-9]+)") else Regex("v[0-9]+-([0-9]+)")
+        return pattern.matchEntire(release.tag_name)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    private fun parseUpdateInfo(release: GitHubRelease, code: Int): UpdateInfo {
+        val apkUrl = selectApkUrl(release.assets)
+            ?: error("此版本没有与当前设备及模块类型匹配的 APK")
+        return UpdateInfo(
+            versionCode = code,
+            versionName = release.name ?: release.tag_name,
+            releaseTag = release.tag_name,
+            releaseUrl = release.html_url,
+            changelog = release.body.orEmpty(),
+            apkUrl = apkUrl,
+        )
     }
 
     private fun enqueueDownload(context: Context, url: String, fileName: String): Long {

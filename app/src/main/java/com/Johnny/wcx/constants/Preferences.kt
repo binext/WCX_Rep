@@ -13,6 +13,8 @@ object Preferences {
     /** 「密友功能」分类总开关：关闭时该分类下所有功能都不加载（各功能自身开关状态保留）。 */
     const val HIDDEN_CONTACTS_MASTER_ENABLED = "hidden_contacts_master_enabled"
 
+    const val UPDATE_CHANNEL = "update_channel"
+
     // Settings UI theming
     const val THEME_MODE = "settings_theme_mode"
     const val THEME_CUSTOM_COLOR = "settings_theme_custom_color"

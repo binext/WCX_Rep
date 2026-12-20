@@ -106,6 +106,15 @@ WCX upstream/dev ──> dev ──> dev_repair ──> master
                                  └──┘ 独立 feat / fix / test 分支
 ```
 
+### 自动构建与模块内更新
+
+- `master` 有效代码推送后自动构建并发布正式 Release（`<versionName>-<versionCode>`，如 `v351-1567`，Latest）。
+- `dev_repair` 有效代码推送后自动构建并发布独立测试 Pre-release（`repair-<versionName>-<versionCode>`，如 `repair-v351-1567`），不会替换正式版。
+- `dev` 仅同步上游，不自动发布。两条发行分支均使用固定签名、独立渠道更新日志和提交数版本。
+- 模块内更新源为本仓库；设置 → 更新 → 更新渠道可选择正式版或测试版。测试版不会向正式版用户推送，切换渠道不会自动降级。
+
+详见 [版本与发布规则](VERSIONING.md)。
+
 上游同步采用保留历史的 Git 合并，优先保护已验证的定制功能；每轮修改核对源码差异、分支、提交数、签名和产物，不盲目覆盖上游或本项目代码。
 
 ---

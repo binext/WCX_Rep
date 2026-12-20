@@ -1,20 +1,16 @@
 name: CI
 
-# Trigger CI rebuild for v125 returnType fixes
 on:
   push:
     branches:
       - master
-      - dev
-    tags:
-      - 'v*'
+      - dev_repair
     paths-ignore:
       - '**/*.md'
       - '**/*.txt'
       - '.editorconfig'
       - '.gitignore'
       - '.idea/**'
-      - '**/*.js'
       - 'docs/**'
   pull_request:
     branches:
@@ -25,7 +21,6 @@ on:
       - '.editorconfig'
       - '.gitignore'
       - '.idea/**'
-      - '**/*.js'
       - 'docs/**'
   workflow_dispatch:
 
@@ -40,12 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' || 
-      startsWith(github.ref, 'refs/tags/') ||
       (
         !startsWith(github.event.head_commit.message, '[skip ci]') && 
         (
           github.ref == 'refs/heads/master' ||
-          github.ref == 'refs/heads/dev' ||
+          github.ref == 'refs/heads/dev_repair' ||
           github.event_name == 'pull_request'
         )
       )
@@ -208,6 +202,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WEKIT_KEYSTORE_FILE: ${{ runner.temp }}/wekit-keystore.jks
+          WCX_UPDATE_CHANNEL: ${{ github.ref == 'refs/heads/dev_repair' && 'repair' || 'stable' }}
         run: |
           source "$RUNNER_TEMP/keystore-creds.env"
           export WEKIT_KEYSTORE_PASSWORD="$KS_PASS"
@@ -228,6 +223,7 @@ jobs:
           find app/build/outputs/apk -type f -name '*.apk' ! -name '*armeabi-v7a*' -exec cp -v {} dist/apk/ \;
           echo "Collected APKs:"
           ls -1 dist/apk
+          compgen -G "dist/apk/*.apk" >/dev/null || { echo "::error::没有可发布 APK"; exit 1; }
 
       - name: Verify APK signatures (fixed keystore)
         if: github.event_name != 'pull_request'
@@ -287,42 +283,10 @@ jobs:
           name: wcx-mapping
           path: dist/mapping/*.txt
 
-  publish-dev:
-    needs: build
-    runs-on: ubuntu-latest
-    # dev 分支构建成功后自动把 4 个 APK 更新到 dev-test Release，
-    # 不再需要本地下载/上传搬运
-    if: ${{ success() && github.ref == 'refs/heads/dev' }}
-    permissions:
-      contents: write
-
-    steps:
-      - name: Download built APKs
-        uses: actions/download-artifact@v4
-        with:
-          name: wcx-apk
-          path: apks
-
-      - name: Update dev-test release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: dev-test
-          name: DEV 测试包（dev 分支自动构建）
-          body: |
-            对应 dev commit `${{ github.sha }}`（构建完成后自动发布）
-
-            ### 📦 下载
-            - 下方 Assets 中下载对应架构的 APK
-            - standard/legacy × arm64-v8a/armeabi-v7a
-          files: apks/*.apk
-          prerelease: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   release:
     needs: build
     runs-on: ubuntu-latest
-    if: ${{ success() && github.ref == 'refs/heads/master' }}
+    if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev_repair') }}
     permissions:
       contents: write
 
@@ -331,7 +295,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: recursive
 
       - name: Download APK artifact
         uses: actions/download-artifact@v8
@@ -339,119 +302,25 @@ jobs:
           name: wcx-apk
           path: artifacts
 
-      - name: Generate version info
+      - name: Generate release metadata and changelog
         id: version
-        run: |
-          GIT_HASH=$(git rev-parse --short HEAD)
-          # versionCode 与 app/build.gradle.kts 同源：按提交数派生（Gradle 里是 commitCount）；
-          # versionName 仍从 build.gradle.kts 读取（固定 "v348"），两者互不绑定。
-          VERSION_CODE=$(git rev-list --count HEAD)
-          VERSION_NAME=$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | grep -oE '"[^"]+"$' | tr -d '"')
-          VERSION_TAG="v${VERSION_CODE}"
-          echo "tag=${VERSION_TAG}" >> $GITHUB_OUTPUT
-          echo "name=${VERSION_NAME}" >> $GITHUB_OUTPUT
-          echo "hash=${GIT_HASH}" >> $GITHUB_OUTPUT
-          echo "count=${VERSION_CODE}" >> $GITHUB_OUTPUT
-
-          cat > artifacts/update.json <<EOF
-          {
-            "versionCode": ${VERSION_CODE},
-            "versionName": "${VERSION_NAME}",
-            "commit": "${GIT_HASH}"
-          }
-          EOF
-
-          echo "Generated update.json:"
-          cat artifacts/update.json
-
-      - name: Generate changelog
-        id: changelog
-        run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || echo "")
-          if [ -z "$PREV_TAG" ]; then
-            echo "prev_tag=" >> $GITHUB_OUTPUT
-            echo "changelog=首次发布" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          echo "prev_tag=${PREV_TAG}" >> $GITHUB_OUTPUT
-
-          COMMITS=$(git log ${PREV_TAG}..HEAD --pretty=format:"- %s" || echo "")
-
-          FEATURES=""
-          FIXES=""
-          REMOVED=""
-          OTHER=""
-
-          while IFS= read -r line; do
-            msg=$(echo "$line" | sed 's/^- //')
-            if echo "$msg" | grep -qiE "^(feat|新增|添加|增加|实现)"; then
-              FEATURES="${FEATURES}- ${msg}"$'\n'
-            elif echo "$msg" | grep -qiE "^(fix|修复|bug|解决|修)"; then
-              FIXES="${FIXES}- ${msg}"$'\n'
-            elif echo "$msg" | grep -qiE "^(remove|删除|移除|去掉)"; then
-              REMOVED="${REMOVED}- ${msg}"$'\n'
-            else
-              OTHER="${OTHER}- ${msg}"$'\n'
-            fi
-          done <<< "$COMMITS"
-
-          CHANGELOG=""
-
-          if [ -n "$FEATURES" ]; then
-            CHANGELOG="${CHANGELOG}### 🎉 新增功能"$'\n'
-            CHANGELOG="${CHANGELOG}${FEATURES}"$'\n'
-          fi
-
-          if [ -n "$FIXES" ]; then
-            CHANGELOG="${CHANGELOG}### 🐛 修复问题"$'\n'
-            CHANGELOG="${CHANGELOG}${FIXES}"$'\n'
-          fi
-
-          if [ -n "$REMOVED" ]; then
-            CHANGELOG="${CHANGELOG}### 🗑️ 移除功能"$'\n'
-            CHANGELOG="${CHANGELOG}${REMOVED}"$'\n'
-          fi
-
-          if [ -n "$OTHER" ]; then
-            CHANGELOG="${CHANGELOG}### 🔧 其他改进"$'\n'
-            CHANGELOG="${CHANGELOG}${OTHER}"$'\n'
-          fi
-
-          if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="暂无详细更新记录"
-          fi
-
-          echo "$CHANGELOG" > artifacts/CHANGELOG.md
-          echo "changelog<<EOF" >> $GITHUB_OUTPUT
-          echo "$CHANGELOG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-
-          echo "Generated changelog:"
-          cat artifacts/CHANGELOG.md
+        env:
+          RELEASE_CHANNEL: ${{ github.ref == 'refs/heads/dev_repair' && 'repair' || 'stable' }}
+        run: python3 .github/scripts/release_metadata.py
 
       - name: Create Release and upload APK
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: WCX ${{ steps.version.outputs.tag }}
-          body: |
-            ## WCX ${{ steps.version.outputs.tag }}
-
-            正式发行版本
-
-            提交 SHA: `${{ steps.version.outputs.hash }}`
-
-            ${{ steps.changelog.outputs.changelog }}
-
-            ### 📦 下载
-            - 下方 Assets 中下载对应架构的 APK
-            - update.json 供模块内置更新器使用
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.version.outputs.name }}
+          body_path: artifacts/RELEASE_NOTES.md
           files: |
             artifacts/*.apk
             artifacts/update.json
             artifacts/CHANGELOG.md
-          prerelease: false
-          make_latest: true
+          fail_on_unmatched_files: true
+          prerelease: ${{ github.ref == 'refs/heads/dev_repair' }}
+          make_latest: ${{ github.ref == 'refs/heads/master' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

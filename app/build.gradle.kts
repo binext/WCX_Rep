@@ -52,6 +52,9 @@ android {
         versionCode = maxOf(1, commitCount, localVersionCode ?: 0)
         versionName = "v351"
 
+        // CI explicitly sets the release channel; local builds default to stable.
+        val updateChannel = providers.environmentVariable("WCX_UPDATE_CHANNEL").orNull
+        buildConfigField("String", "UPDATE_CHANNEL", if (updateChannel == "repair") "\"repair\"" else "\"stable\"")
         buildConfigField("String", "COMMIT_HASH", "\"${gitHash}\"")
         buildConfigField("String", "TAG", "\"WCX\"")
         buildConfigField("long", "BUILD_TIMESTAMP", "${System.currentTimeMillis()}L")

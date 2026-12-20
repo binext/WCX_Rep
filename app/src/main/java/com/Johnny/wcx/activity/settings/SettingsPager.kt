@@ -115,6 +115,8 @@ import com.Johnny.wcx.ui.utils.theme.AppPaletteStyle
 import com.Johnny.wcx.ui.utils.theme.AppThemeMode
 import com.Johnny.wcx.ui.utils.theme.ThemeSettings
 import com.Johnny.wcx.utils.AppUpdater
+import com.Johnny.wcx.utils.UpdateChannel
+import com.Johnny.wcx.utils.RELEASES_PAGE
 import com.Johnny.wcx.utils.HostInfo
 import com.Johnny.wcx.utils.ReleaseItem
 import com.Johnny.wcx.utils.UpdateResult
@@ -334,9 +336,22 @@ fun SettingsPager(
                 contentPadding = 0,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                var updateChannel by remember { mutableStateOf(AppUpdater.updateChannel()) }
+                EnumDropdown(
+                    title = "更新渠道",
+                    entries = UpdateChannel.entries,
+                    selected = updateChannel,
+                    labelOf = { it.displayName },
+                    summary = "正式版仅接收稳定发行；测试版接收 dev_repair 预发行",
+                    onSelected = {
+                        AppUpdater.setUpdateChannel(it)
+                        updateChannel = it
+                    },
+                    icon = MaterialSymbols.Outlined.Update,
+                )
                 PrefArrow(
                     title = "检查更新",
-                    summary = "立即检查模块是否有新版本并自动下载",
+                    summary = "检查当前渠道是否有新版本",
                     icon = MaterialSymbols.Outlined.Update,
                     onClick = {
                         checkForUpdate(
@@ -955,7 +970,7 @@ private fun UpdateAvailableDialog(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "当前 ${BuildConfig.VERSION_NAME}",
+                    text = "当前 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(bottom = 5.dp),
@@ -1056,7 +1071,7 @@ private fun UpdateAvailableDialog(
                             context.startActivity(
                                 Intent(
                                     Intent.ACTION_VIEW,
-                                    "https://github.com/Johnny520/wcx/releases".toUri()
+                                    RELEASES_PAGE.toUri()
                                 )
                             )
                         }
