@@ -692,11 +692,11 @@ object BeautifyConversationList : ClickableFeature() {
             groupPosition in listOf(GroupPosition.FIRST, GroupPosition.MIDDLE)) 0 else verticalInset
         return ConversationCardDrawable(
             fill, if (isDark) 0x22FFFFFF else 0x16161D1C,
-            if (unread) (if (isDark) 0xFF5E9DFA.toInt() else 0xFF4785EE.toInt()) else null,
+            if (unread) (if (isDark) 0xFF689BE8.toInt() else 0xFF5186DA.toInt()) else null,
             if (isDark) 0xFF41454B.toInt() else 0xFFD5D9DE.toInt(),
             Rect(horizontalInset, topInset, horizontalInset, bottomInset),
             cardRadii(context, key), 1.dpToPx(context).coerceAtLeast(1).toFloat(),
-            6.dpToPx(context).toFloat(), 3.dpToPx(context).coerceAtLeast(1).toFloat(),
+            5.dpToPx(context).toFloat(), 3.dpToPx(context).coerceAtLeast(1).toFloat(),
         )
     }
 
@@ -850,7 +850,7 @@ private class ConversationCardDrawable(
             return
         }
         outline.addRoundRect(card, radii, Path.Direction.CW)
-        val height = card.height() * 0.65f
+        val height = card.height() * 0.60f
         accentRect.set(card.left + accentOffset, card.centerY() - height / 2,
             card.left + accentOffset + accentWidth, card.centerY() + height / 2)
     }
