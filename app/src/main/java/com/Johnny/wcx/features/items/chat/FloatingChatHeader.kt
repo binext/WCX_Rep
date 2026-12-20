@@ -474,7 +474,10 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             suspended = value
             if (value) {
                 stopSampling()
+                restoreTitleWidths()
                 shadow.clear()
+            } else if (segmentedHeader && host.background === this) {
+                updateTitleWidths()
             }
             host.invalidate()
         }
@@ -492,7 +495,6 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                 if (host.background !== this || !host.isAttachedToWindow || !source.isAttachedToWindow) {
                     stopSampling()
                 } else if (ownerVisible()) {
-                    updateTitleWidths()
                     if (!FloatingChatMediaVisibility.watch(host) && host.isShown && backdrop.needsUpdate()) host.invalidate()
                 }
                 true
@@ -582,8 +584,43 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         private val rightSegment = RectF()
         private data class TitleWidth(val original: Int, val applied: Int)
         private val titleWidths = WeakHashMap<TextView, TitleWidth>()
+        private var segmentRoles: SegmentRoles? = null
+        private var titleBudget: TitleBudget? = null
+        private var titleObserver: ViewTreeObserver? = null
+        private var titlePreDraw: ViewTreeObserver.OnPreDrawListener? = null
+
+        private fun stopTitleTracking() {
+            titlePreDraw?.let { listener ->
+                val tree = titleObserver?.takeIf { it.isAlive } ?: host.viewTreeObserver
+                if (tree.isAlive) tree.removeOnPreDrawListener(listener)
+            }
+            titleObserver = null
+            titlePreDraw = null
+        }
+
+        private fun ensureTitleTracking() {
+            if (!host.isAttachedToWindow) return
+            val tree = host.viewTreeObserver
+            if (!tree.isAlive) return
+            if (titlePreDraw != null && titleObserver === tree) return
+            stopTitleTracking()
+            val listener = ViewTreeObserver.OnPreDrawListener {
+                if (host.background !== this || !host.isAttachedToWindow) {
+                    stopTitleTracking()
+                } else if (ownerVisible()) {
+                    updateTitleWidths()
+                }
+                true
+            }
+            titleObserver = tree
+            titlePreDraw = listener
+            tree.addOnPreDrawListener(listener)
+        }
 
         fun restoreTitleWidths() {
+            stopTitleTracking()
+            segmentRoles = null
+            titleBudget = null
             titleWidths.forEach { (view, state) ->
                 if (view.maxWidth == state.applied) view.maxWidth = state.original
             }
@@ -646,58 +683,161 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             drawTitlePill(canvas, geometry, fill, stroke, density)
         }
 
-        private data class TitleGeometry(
+        /**
+         * Role discovery is keyed by the visible native controls, NOT laid-out coordinates.
+         * Changing a TextView's maxWidth moves adjacent badges; reclassifying those badges
+         * on each pre-draw creates a two-state measure/layout feedback loop.
+         */
+        private data class SegmentRoles(
+            val allTitles: List<TextView>,
+            val allIcons: List<View>,
+            val hostWidth: Int,
+            val direction: Int,
             val titles: List<TextView>,
             val badges: List<View>,
-            val safeLeft: Float,
-            val safeRight: Float,
+            val leftIcons: List<View>,
+            val rightIcons: List<View>,
         )
 
-        /** Classify inline badges by proximity to title content, not by a fixed x% boundary. */
-        private fun measureSegments(density: Float): TitleGeometry? {
+        private data class TitleBudget(
+            val roles: SegmentRoles,
+            val capsuleDp: Int,
+            val density: Float,
+            val limit: Int,
+        )
+
+        private data class TitleGeometry(
+            val roles: SegmentRoles,
+            val safeLeft: Float,
+            val safeRight: Float,
+        ) {
+            val titles get() = roles.titles
+            val badges get() = roles.badges
+        }
+
+        private fun ancestry(view: View): List<View> {
+            val path = ArrayList<View>()
+            var current: View? = view
+            while (current != null) {
+                path += current
+                if (current === host) break
+                current = current.parent as? View
+            }
+            return path
+        }
+
+        /** Smaller distance = closer native container; unrelated branches meet at the host. */
+        private fun commonDistance(a: List<View>, b: List<View>): Int {
+            for ((i, node) in a.withIndex()) {
+                val j = b.indexOfFirst { it === node }
+                if (j >= 0) return i + j
+            }
+            return Int.MAX_VALUE
+        }
+
+        private fun resourceName(view: View): String =
+            if (view.id == View.NO_ID) "" else runCatching {
+                view.resources.getResourceEntryName(view.id)
+            }.getOrDefault("").lowercase(java.util.Locale.ROOT)
+
+        private fun isTitleBadge(view: View): Boolean {
+            val name = resourceName(view)
+            val description = view.contentDescription?.toString().orEmpty().lowercase(java.util.Locale.ROOT)
+            return listOf("mute", "silent", "silence", "disturb", "enterprise", "wework", "workwx", "chatroom_count")
+                .any { name.contains(it) || description.contains(it) } ||
+                listOf("免打扰", "静音", "企业微信", "群人数").any { description.contains(it) }
+        }
+
+        private fun hasIndependentAction(path: List<View>, titlePath: List<View>): Boolean {
+            // A click listener on the shared title container is not a navigation action.
+            return path.takeWhile { node -> titlePath.none { it === node } }
+                .any { it.isClickable || it.isLongClickable }
+        }
+
+        private fun resolveSegmentRoles(density: Float): SegmentRoles? {
             val group = host as? ViewGroup ?: return null
             val width = bounds.width().toFloat()
             if (width <= 0f || bounds.height() <= 0) return null
             val icons = ArrayList<View>(6)
             val titles = ArrayList<TextView>(3)
             for (i in 0 until group.childCount) collect(group.getChildAt(i), icons, titles, 0)
-            val central = titles.filter { centerXInHost(it) in width * 0.30f..width * 0.70f }
-            val title = central.maxByOrNull { it.width.toLong() * it.height }
-            val leftmost = icons.minByOrNull(::centerXInHost)?.takeIf { centerXInHost(it) < width * .30f }
-            val rightmost = icons.maxByOrNull(::centerXInHost)?.takeIf { centerXInHost(it) > width * .70f }
-            val titleLines = if (title == null) emptyList() else central.filter {
-                it === title || (kotlin.math.abs(centerXInHost(it) - centerXInHost(title)) <= 36 * density &&
+            val previous = segmentRoles
+            if (previous != null && previous.hostWidth == bounds.width() &&
+                previous.direction == host.layoutDirection && previous.allIcons == icons &&
+                previous.allTitles == titles) return previous
+
+            val central = titles.filter { centerXInHost(it) in width * .30f..width * .70f }
+            // Keep the same primary title when a mute/subtitle icon is toggled. A long
+            // title may be moved by native layout after being capped, but its role is unchanged.
+            val title = previous?.titles?.firstOrNull { it in titles }
+                ?: central.maxByOrNull { it.width.toLong() * it.height }
+            val sameTitle = title != null && previous != null && previous.titles.firstOrNull() === title &&
+                previous.hostWidth == bounds.width() && previous.direction == host.layoutDirection
+            val candidates = icons.filterNot { isTitleBadge(it) || (sameTitle && it in previous?.badges.orEmpty()) }
+            val leftmost = candidates.minByOrNull(::centerXInHost)?.takeIf { centerXInHost(it) < width * .30f }
+            val rightmost = candidates.maxByOrNull(::centerXInHost)?.takeIf { it !== leftmost && centerXInHost(it) > width * .70f }
+            val titlePath = title?.let(::ancestry).orEmpty()
+            val leftPath = leftmost?.let(::ancestry).orEmpty()
+            val rightPath = rightmost?.let(::ancestry).orEmpty()
+
+            val titleLines = if (title == null) emptyList() else listOf(title) + central.filter {
+                it !== title && kotlin.math.abs(centerXInHost(it) - centerXInHost(title)) <= 36 * density &&
                     kotlin.math.abs(offsetInHost(it, false) + it.height / 2f -
-                        offsetInHost(title, false) - title.height / 2f) <= 32 * density)
+                        offsetInHost(title, false) - title.height / 2f) <= 32 * density
             }
-            var left = title?.let { textBounds(it).left } ?: width / 2
-            var right = title?.let { textBounds(it).right } ?: width / 2
+            val left = ArrayList<View>()
+            val right = ArrayList<View>()
             val badges = ArrayList<View>()
-            // A long name may push its mute/enterprise badge beyond 70%. Grow the title cluster
-            // outwards through adjacent icons, but always keep the outer navigation buttons separate.
-            if (title != null) {
-                val y = offsetInHost(title, false) + title.height / 2f
-                val remaining = icons.filter { it !== leftmost && it !== rightmost }.toMutableList()
-                repeat(remaining.size) {
-                    val next = remaining.firstOrNull { icon ->
-                        val l = offsetInHost(icon, true)
-                        val r = l + icon.width
-                        val cy = offsetInHost(icon, false) + icon.height / 2f
-                        kotlin.math.abs(cy - y) <= 18 * density &&
-                            l <= right + 16 * density && r >= left - 16 * density
-                    } ?: return@repeat
-                    badges += next
-                    remaining.remove(next)
-                    left = minOf(left, offsetInHost(next, true))
-                    right = maxOf(right, offsetInHost(next, true) + next.width)
+            for (icon in icons) {
+                when {
+                    icon === leftmost -> left += icon
+                    icon === rightmost -> right += icon
+                    title == null -> {
+                        if (centerXInHost(icon) < width * .30f) left += icon
+                        else if (centerXInHost(icon) > width * .70f) right += icon
+                    }
+                    isTitleBadge(icon) -> badges += icon
+                    sameTitle && icon in previous?.badges.orEmpty() -> badges += icon
+                    sameTitle && icon in previous?.leftIcons.orEmpty() -> left += icon
+                    sameTitle && icon in previous?.rightIcons.orEmpty() -> right += icon
+                    else -> {
+                        val path = ancestry(icon)
+                        val titleDistance = commonDistance(path, titlePath)
+                        val leftDistance = commonDistance(path, leftPath)
+                        val rightDistance = commonDistance(path, rightPath)
+                        val x = centerXInHost(icon)
+                        val independent = hasIndependentAction(path, titlePath)
+                        // Prefer structural affiliation with the title over a coordinate
+                        // threshold. Non-action inline images belong to the center even
+                        // when a long title has pushed them into the old right-side zone.
+                        when {
+                            titleDistance < minOf(leftDistance, rightDistance) -> badges += icon
+                            independent && x < width * .30f && leftDistance <= rightDistance -> left += icon
+                            independent && x > width * .70f && rightDistance <= leftDistance -> right += icon
+                            else -> badges += icon
+                        }
+                    }
                 }
             }
-            measureIconSegment(icons.filter { it !in badges && centerXInHost(it) < width * .30f }, leftSegment, density)
-            measureIconSegment(icons.filter { it !in badges && centerXInHost(it) > width * .70f }, rightSegment, density)
+            return SegmentRoles(titles, icons, bounds.width(), host.layoutDirection,
+                titleLines, badges, left, right).also {
+                segmentRoles = it
+                titleBudget = null
+                if (previous != null && (previous.badges != it.badges ||
+                        previous.leftIcons != it.leftIcons || previous.rightIcons != it.rightIcons)) {
+                    WeLogger.d(TAG, "segment roles changed: titles=${it.titles.size}, badges=${it.badges.size}, left=${it.leftIcons.size}, right=${it.rightIcons.size}")
+                }
+            }
+        }
+
+        private fun measureSegments(density: Float): TitleGeometry? {
+            val roles = resolveSegmentRoles(density) ?: return null
+            measureIconSegment(roles.leftIcons, leftSegment, density)
+            measureIconSegment(roles.rightIcons, rightSegment, density)
             val gap = 6 * density
             val safeLeft = (if (leftSegment.isEmpty) bounds.left.toFloat() else leftSegment.right) + gap
             val safeRight = (if (rightSegment.isEmpty) bounds.right.toFloat() else rightSegment.left) - gap
-            return TitleGeometry(titleLines, badges, safeLeft, safeRight)
+            return TitleGeometry(roles, safeLeft, safeRight)
         }
 
         private fun textBounds(title: TextView): RectF {
@@ -709,19 +849,35 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             return RectF(left, y, right, y + title.height)
         }
 
-        /** Outside draw(): constrain the real native text as well as the painted capsule. */
+        /**
+         * Allocate the title width once per visible-role/host-size/configuration change.
+         * Sampling the backdrop and moving inline badges must never change the width budget.
+         */
         fun updateTitleWidths() {
             if (!segmentedHeader) {
                 restoreTitleWidths()
                 return
             }
+            if (!ownerVisible()) return
+            ensureTitleTracking()
             val density = host.resources.displayMetrics.density
             val geometry = measureSegments(density) ?: return
             val available = geometry.safeRight - geometry.safeLeft
-            if (available <= 0f) return
-            val preferred = if (capsuleLengthDp > 0) minOf(available, capsuleLengthDp * density) else available
-            val reserved = geometry.badges.sumOf { it.width.toLong() }.toFloat()
-            val limit = (preferred - 24 * density - reserved).toInt().coerceAtLeast(1)
+            if (available <= 0f || geometry.titles.isEmpty()) return
+            val cached = titleBudget
+            val budget = if (cached != null && cached.roles === geometry.roles &&
+                cached.capsuleDp == capsuleLengthDp && cached.density == density) cached
+            else {
+                val preferred = if (capsuleLengthDp > 0) minOf(available, capsuleLengthDp * density) else available
+                // Full native badge footprints (including padding), reserved before text.
+                val reserved = geometry.badges.sumOf { badge ->
+                    val image = badge as? ImageView
+                    val drawableWidth = image?.drawable?.intrinsicWidth?.coerceIn(0, (48 * density).toInt()) ?: 0
+                    maxOf(badge.width, drawableWidth + badge.paddingLeft + badge.paddingRight).toLong()
+                }.toFloat()
+                val limit = (preferred - 28 * density - reserved).toInt().coerceAtLeast(1)
+                TitleBudget(geometry.roles, capsuleLengthDp, density, limit).also { titleBudget = it }
+            }
             titleWidths.keys.toList().filter { it !in geometry.titles }.forEach { view ->
                 val state = titleWidths.remove(view) ?: return@forEach
                 if (view.maxWidth == state.applied) view.maxWidth = state.original
@@ -731,8 +887,11 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                 val original = if (state != null && view.maxWidth == state.applied) state.original else view.maxWidth
                 // maxWidth=-1 denotes no pixel limit (ems mode). Do not override native ems settings.
                 if (original < 0) continue
-                val next = minOf(original, limit)
-                if (view.maxWidth != next) view.maxWidth = next
+                val next = minOf(original, budget.limit)
+                // Never fight the host by writing the same maxWidth on every pre-draw.
+                // A new budget or a genuinely changed native limit gets one new application.
+                val changed = cached !== budget || state == null || state.original != original || state.applied != next
+                if (changed && view.maxWidth != next) view.maxWidth = next
                 titleWidths[view] = TitleWidth(original, next)
             }
         }
@@ -815,12 +974,12 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             val available = geometry.safeRight - geometry.safeLeft
             val desired = if (capsuleLengthDp > 0) maxOf(capsuleLengthDp * density, right - left) else right - left
             val width = minOf(desired, available)
-            val pillLeft = (content.centerX() - width / 2f).coerceIn(geometry.safeLeft, geometry.safeRight - width)
+            val pillLeft = (content.centerX() - width / 2f).coerceIn(geometry.safeLeft, maxOf(geometry.safeLeft, geometry.safeRight - width))
             // One capsule contains both native title lines; the single-line appearance remains unchanged.
             val height = maxOf(44 * density, content.height() + 4 * density)
                 .coerceAtMost((bounds.height() - 2 * density).coerceAtLeast(0f))
             if (height <= 0f) return
-            val top = (content.centerY() - height / 2f).coerceIn(bounds.top + density, bounds.bottom - density - height)
+            val top = (content.centerY() - height / 2f).coerceIn(bounds.top + density, maxOf(bounds.top + density, bounds.bottom - density - height))
             rect.set(pillLeft, top, pillLeft + width, top + height)
             drawSurface(canvas, minOf(rect.height(), rect.width()) / 2f, fill, stroke)
         }
