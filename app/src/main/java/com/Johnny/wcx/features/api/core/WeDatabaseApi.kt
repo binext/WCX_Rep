@@ -16,6 +16,7 @@ import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.api.core.models.SelfProfileField
 import com.Johnny.wcx.features.api.core.models.WeContact
 import com.Johnny.wcx.features.api.core.models.WeGroup
+import com.Johnny.wcx.features.api.core.models.formatGroupDisplayName
 import com.Johnny.wcx.features.api.core.models.WeMessage
 import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
 import com.Johnny.wcx.features.api.core.models.OfficialAccountKind
@@ -785,7 +786,8 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
             val row = result[0]
             val conRemark = row.str("conRemark")
             val nickname = row.str("nickname")
-            return conRemark.ifEmpty { nickname.ifEmpty { convId } }
+            return if (isGroup) formatGroupDisplayName(nickname, conRemark, convId)
+            else conRemark.ifEmpty { nickname.ifEmpty { convId } }
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to get display name; wxid=$convId", e)
             return convId

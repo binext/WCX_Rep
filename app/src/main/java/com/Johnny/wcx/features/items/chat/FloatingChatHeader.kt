@@ -212,7 +212,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     private var topGapDp by prefOption("floating_chat_header_top_gap", DEFAULT_TOP_GAP)
     private var extraGapDp by prefOption("floating_chat_header_extra_gap", DEFAULT_EXTRA_GAP)
     private var elevationDp by prefOption("floating_chat_header_elevation", DEFAULT_ELEVATION)
-    private var capsuleLengthDp by prefOption("floating_chat_header_capsule_length", 0)
+    private var capsuleLengthDp by prefOption("floating_chat_header_capsule_length", 300)
     private var liquidGlass by prefOption("floating_chat_header_liquid_glass", false)
     private var backgroundTransparency by prefOption("floating_chat_header_background_transparency", 5)
     private var glassTransparency by prefOption("floating_chat_header_glass_transparency", 82)

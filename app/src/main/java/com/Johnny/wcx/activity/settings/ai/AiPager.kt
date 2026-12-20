@@ -130,7 +130,7 @@ internal fun AiPager(
     LaunchedEffect(refreshKey, externalRefresh) {
         withContext(Dispatchers.IO) {
             summaries = AiProfileStore.loadIndex().profiles
-            groupSummaries = GroupDigestStore.loadIndex().groups
+            groupSummaries = GroupDigestStore.loadDisplayGroups()
         }
         loading = false
     }

@@ -130,7 +130,7 @@ object GroupModerators : ClickableFeature() {
                                 }
                                 showComposeDialog(context) {
                                     ContactsSelector(
-                                        title = "${group.nickname.ifBlank { groupId }} 的协管",
+                                        title = "${group.displayName.ifBlank { groupId }} 的协管",
                                         contacts = members,
                                         initialSelectedWxIds = perGroupMap[groupId].orEmpty(),
                                         confirmLabel = "保存",

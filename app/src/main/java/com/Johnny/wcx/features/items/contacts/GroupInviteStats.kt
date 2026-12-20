@@ -143,7 +143,7 @@ object GroupInviteStats : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
                 val id = selected
                 if (id != null) {
                     rankingState = withContext(Dispatchers.IO) { ranking(id) }
-                    nameOfGroup = groups.firstOrNull { it.wxId == id }?.nickname ?: id
+                    nameOfGroup = groups.firstOrNull { it.wxId == id }?.displayName ?: id
                 }
             }
 
@@ -179,7 +179,7 @@ object GroupInviteStats : ClickableFeature(), WeDatabaseListenerApi.IInsertListe
                             AppearanceSettingsListItem(
                                 opensPicker = true,
                                 modifier = Modifier.clickable { selected = g.wxId },
-                                headlineContent = { Text(g.nickname.ifBlank { g.wxId }) },
+                                headlineContent = { Text(g.displayName.ifBlank { g.wxId }) },
                                 supportingContent = {
                                     val top = tops[g.wxId]
                                     Text(

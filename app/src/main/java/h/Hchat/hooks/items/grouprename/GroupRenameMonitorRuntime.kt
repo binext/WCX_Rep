@@ -291,9 +291,7 @@ class GroupRenameMonitorRuntime(
             realNameTail = realNameTailStore.displayTail(rename.memberId),
             gender = realNameTailStore.genderText(contacts?.getGender(rename.memberId) ?: 0),
             region = contacts?.getRegion(rename.memberId)?.trim()?.replace(Regex("\\s+"), " ").orEmpty(),
-            groupName = contacts?.getContact(groupId)?.displayName()?.takeIf { it.isNotBlank() && it != groupId }
-                ?: WeChatApis.contact().chatrooms()?.getChatroomName(groupId)?.takeIf { it.isNotBlank() }
-                ?: groupId,
+            groupName = contacts?.getContact(groupId)?.nickname.orEmpty().ifBlank { groupId },
             time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
         )
     }

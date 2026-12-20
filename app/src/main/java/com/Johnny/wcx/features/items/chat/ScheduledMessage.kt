@@ -8,9 +8,9 @@ import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.GlobalImageLoader
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import androidx.compose.foundation.background
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Edit
@@ -104,6 +105,7 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.fs.KnownPaths
 import com.Johnny.wcx.utils.fs.createDirsSafe
+import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -700,8 +702,8 @@ object ScheduledMessage : ClickableFeature() {
             if (lastDay) listOf("最后一天") else emptyList()).joinToString("、")
         SchedulePeriod.DATES -> "指定日期 · ${dates.size} 天"
     }
-    private fun ScheduleConfig.recipientLabel(): String =
-        recipients.take(2).joinToString("、") { it.name } +
+    private fun ScheduleConfig.recipientLabel(groupNames: Map<String, String>): String =
+        recipients.take(2).joinToString("、") { groupNames[it.wxId] ?: it.name } +
             if (recipients.size > 2) "等${recipients.size}个对象" else ""
     private fun nextTimeLabel(value: Long): String = Instant.ofEpochMilli(value)
         .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
@@ -714,11 +716,21 @@ object ScheduledMessage : ClickableFeature() {
             var editingSchedule by remember { mutableStateOf<ScheduleConfig?>(null) }
             var pendingDeletion by remember { mutableStateOf<ScheduleConfig?>(null) }
             val visibleSchedules by scheduleState.collectAsState()
+            val groupIds = visibleSchedules.flatMap { it.recipients }.map { it.wxId }
+                .filter { it.isGroupChatWxId }.distinct()
+            var groupNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+            LaunchedEffect(groupIds) {
+                groupNames = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    groupIds.mapNotNull { id ->
+                        runCatching { WeDatabaseApi.getGroup(id)?.displayName }.getOrNull()?.let { id to it }
+                    }.toMap()
+                }
+            }
             val deletion = pendingDeletion
             when {
                 deletion != null -> AlertDialogContent(
                     title = { Text("删除定时任务？") },
-                    text = { Text("发给 ${deletion.recipientLabel()} 的任务将被取消。") },
+                    text = { Text("发给 ${deletion.recipientLabel(groupNames)} 的任务将被取消。") },
                     dismissButton = { TextButton({ pendingDeletion = null }) { Text("取消") } },
                     confirmButton = {
                         Button(onClick = {
@@ -758,7 +770,7 @@ object ScheduledMessage : ClickableFeature() {
                                     },
                                     supportingContent = {
                                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text(schedule.recipientLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(schedule.recipientLabel(groupNames), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(segmentsSummary(schedule.segments), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(when {
                                                 schedule.enabled && schedule.nextSendTime > 0 -> "下次发送：${nextTimeLabel(schedule.nextSendTime)}"
@@ -827,7 +839,6 @@ object ScheduledMessage : ClickableFeature() {
         var editor by remember { mutableStateOf("") }
         var segmentIndex by remember { mutableStateOf(-1) }
         var imagePreviewIndex by remember { mutableStateOf(-1) }
-        var imagePreviewFromGrid by remember { mutableStateOf(false) }
 
         // 子编辑器与主编辑器互斥显示，不在同一 Compose 窗口叠两张卡片，避免贴边与重复标题。
         when (editor) {
@@ -881,43 +892,6 @@ object ScheduledMessage : ClickableFeature() {
                 DateSelectionDialog(dates, onDismiss = { editor = "" }) { dates = it; editor = "" }
                 return
             }
-            "images" -> {
-                ScheduleImageGrid(segments,
-                    onOpen = { index ->
-                        imagePreviewIndex = index
-                        imagePreviewFromGrid = true
-                        editor = "imagePreview"
-                    },
-                    onRemove = { index -> segments = segments.filterIndexed { i, _ -> i != index } },
-                    onDismiss = { editor = "" },
-                )
-                return
-            }
-            "imagePreview" -> {
-                val imageIndices = segments.indices.filter { segments[it].type == MessageType.IMAGE }
-                val position = imageIndices.indexOf(imagePreviewIndex)
-                val closePreview = { editor = if (imagePreviewFromGrid) "images" else "" }
-                if (position !in imageIndices.indices) {
-                    LaunchedEffect(Unit) { closePreview() }
-                } else {
-                    ScheduleImagePreview(
-                        segment = segments[imagePreviewIndex],
-                        position = position,
-                        count = imageIndices.size,
-                        onPrevious = { imagePreviewIndex = imageIndices[position - 1] },
-                        onNext = { imagePreviewIndex = imageIndices[position + 1] },
-                        onRemove = {
-                            // 仅修改编辑草稿；保存成功后由 replaceSchedule 释放未引用附件。
-                            segments = segments.filterIndexed { i, _ -> i != imagePreviewIndex }
-                            val remaining = segments.indices.filter { segments[it].type == MessageType.IMAGE }
-                            if (remaining.isEmpty()) closePreview()
-                            else imagePreviewIndex = remaining[position.coerceAtMost(remaining.lastIndex)]
-                        },
-                        onDismiss = closePreview,
-                    )
-                }
-                return
-            }
             "segment" -> {
                 SegmentEditorDialog(segments.getOrNull(segmentIndex), { editor = "" }) { edited ->
                     segments = if (segmentIndex in segments.indices) {
@@ -953,15 +927,18 @@ object ScheduledMessage : ClickableFeature() {
                             Row(Modifier.fillMaxWidth().clickable { if (contactsLoaded) editor = "contacts" },
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 recipients.take(4).forEach { recipient ->
-                                    val avatar = contacts.firstOrNull { it.wxId == recipient.wxId }?.avatarUrl
+                                    val contact = contacts.firstOrNull { it.wxId == recipient.wxId }
+                                    val avatar = contact?.avatarUrl
+                                    val displayName = if (recipient.wxId.isGroupChatWxId) contact?.displayName ?: recipient.name
+                                        else recipient.name
                                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                                         Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
                                             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                            if (avatar.isNullOrBlank()) Text(recipient.name.take(1)) else AsyncImage(
-                                                model = avatar, contentDescription = recipient.name, imageLoader = GlobalImageLoader,
+                                            if (avatar.isNullOrBlank()) Text(displayName.take(1)) else AsyncImage(
+                                                model = avatar, contentDescription = displayName, imageLoader = GlobalImageLoader,
                                                 contentScale = ContentScale.Crop, modifier = Modifier.size(34.dp))
                                         }
-                                        Text(recipient.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                                        Text(displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                     }
                                 }
                                 if (recipients.size > 4) Box(Modifier.weight(1f).height(34.dp), contentAlignment = Alignment.Center) {
@@ -1001,10 +978,6 @@ object ScheduledMessage : ClickableFeature() {
                         }
                     }
                     AppearanceSettingsSection("消息内容（${segments.size} 段）") {
-                        val imageCount = segments.count { it.type == MessageType.IMAGE }
-                        if (imageCount > 0) {
-                            CompactEntry("管理图片", "${imageCount} 张") { editor = "images" }
-                        }
                         if (segments.isNotEmpty()) {
                             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 items(segments.size) { index ->
@@ -1013,8 +986,6 @@ object ScheduledMessage : ClickableFeature() {
                                         if (segment.requiresFile()) SegmentThumb(segment, onOpen = {
                                             if (it.type == MessageType.IMAGE) {
                                                 imagePreviewIndex = index
-                                                imagePreviewFromGrid = false
-                                                editor = "imagePreview"
                                             } else previewSegment = it
                                         })
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1058,7 +1029,12 @@ object ScheduledMessage : ClickableFeature() {
                     if (segments.isEmpty()) { showToast("请至少添加一个消息段"); return@Button }
                     val schedule = ScheduleConfig(
                         id = existing?.id ?: UUID.randomUUID().toString(),
-                        recipients = recipients.distinctBy { it.wxId },
+                        recipients = recipients.distinctBy { it.wxId }.map { recipient ->
+                            if (recipient.wxId.isGroupChatWxId) {
+                                contacts.firstOrNull { it.wxId == recipient.wxId }?.let { recipient.copy(name = it.displayName) }
+                                    ?: recipient
+                            } else recipient
+                        },
                         hour = hour, minute = minute, period = period,
                         weekdays = weekdays, monthDays = monthDays, lastDay = lastDay, dates = dates,
                         enabled = existing?.enabled ?: true,
@@ -1074,6 +1050,15 @@ object ScheduledMessage : ClickableFeature() {
                 }) { Text("保存任务") }
             },
         )
+        if (imagePreviewIndex >= 0) {
+            val images = segments.withIndex().filter { it.value.type == MessageType.IMAGE }
+            val initialPage = images.indexOfFirst { it.index == imagePreviewIndex }
+            if (initialPage >= 0) {
+                ScheduleImagePreview(images.map { it.value }, initialPage) { imagePreviewIndex = -1 }
+            } else {
+                LaunchedEffect(Unit) { imagePreviewIndex = -1 }
+            }
+        }
         previewSegment?.let { SegmentPreview(it) { previewSegment = null } }
     }
 
@@ -1108,88 +1093,56 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    /** 图片网格与主编辑器互斥显示，消息段顺序不受图片筛选影响。 */
+    /** 保留原黑底圆角图片预览。多张图片按消息段顺序左右滑动，不改变草稿内容。 */
     @Composable
-    private fun ScheduleImageGrid(
-        segments: List<MessageSegment>,
-        onOpen: (Int) -> Unit,
-        onRemove: (Int) -> Unit,
+    private fun ScheduleImagePreview(
+        images: List<MessageSegment>,
+        initialPage: Int,
         onDismiss: () -> Unit,
     ) {
-        val images = segments.withIndex().filter { it.value.type == MessageType.IMAGE }
-        AlertDialogContent(
-            title = { Text("管理图片（${images.size} 张）") },
-            text = {
-                if (images.isEmpty()) {
-                    Text("没有图片", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (images.isEmpty()) return
+        val pagerState = rememberPagerState(initialPage = initialPage) { images.size }
+        Dialog(onDismissRequest = onDismiss) {
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black)
+                    .clickable { onDismiss() },
+            ) {
+                if (images.size == 1) {
+                    PreviewImage(images.first())
                 } else {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(images.chunked(3)) { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                row.forEach { (index, segment) ->
-                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable { onOpen(index) }, contentAlignment = Alignment.Center) {
-                                            if (File(segment.filePath).isFile) {
-                                                AsyncImage(model = File(segment.filePath), contentDescription = segment.displayLabel(),
-                                                    imageLoader = GlobalImageLoader, contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize())
-                                            } else {
-                                                Icon(MaterialSymbols.Outlined.Broken_image, "附件已缺失")
-                                            }
-                                        }
-                                        IconButton(onClick = { onRemove(index) }) {
-                                            Icon(MaterialSymbols.Outlined.Delete, "删除第${index + 1}段图片",
-                                                tint = MaterialTheme.colorScheme.error)
-                                        }
-                                    }
-                                }
-                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 520.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { page ->
+                        PreviewImage(images[page])
                     }
+                    Text(
+                        text = "${pagerState.currentPage + 1}/${images.size}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                            .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
                 }
-            },
-            confirmButton = { Button(onDismiss) { Text("完成") } },
-        )
+            }
+        }
     }
 
     @Composable
-    private fun ScheduleImagePreview(
-        segment: MessageSegment,
-        position: Int,
-        count: Int,
-        onPrevious: () -> Unit,
-        onNext: () -> Unit,
-        onRemove: () -> Unit,
-        onDismiss: () -> Unit,
-    ) {
-        AlertDialogContent(
-            title = { Text("图片 ${position + 1}/$count") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black), contentAlignment = Alignment.Center) {
-                        if (File(segment.filePath).isFile) {
-                            AsyncImage(model = File(segment.filePath), contentDescription = segment.displayLabel(),
-                                imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize())
-                        } else {
-                            Text("附件已缺失", color = Color.White)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onPrevious, enabled = position > 0) { Text("上一张") }
-                        TextButton(onRemove) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                        TextButton(onNext, enabled = position + 1 < count) { Text("下一张") }
-                    }
-                }
-            },
-            confirmButton = { Button(onDismiss) { Text("关闭") } },
-        )
+    private fun PreviewImage(segment: MessageSegment) {
+        if (File(segment.filePath).isFile) {
+            AsyncImage(
+                model = File(segment.filePath), contentDescription = segment.displayLabel(),
+                imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                Text("附件已缺失", color = Color.White)
+            }
+        }
     }
 
     /** 视频、语音及文件仍使用系统播放器/查看器。 */

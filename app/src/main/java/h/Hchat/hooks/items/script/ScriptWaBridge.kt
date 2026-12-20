@@ -158,7 +158,7 @@ class ScriptWaBridge @JvmOverloads internal constructor(
         val groupContacts = rawGroupContactMap()
         return rawGroupList().map { chatroom ->
             val contact = groupContacts[chatroom.chatroomId]
-            val groupName = firstNotBlank(chatroom.name, contact?.nickname, chatroom.chatroomId)
+            val groupName = firstNotBlank(contact?.nickname, contact?.remarkName, chatroom.name, chatroom.chatroomId)
             GroupInfo(
                 chatroom.chatroomId,
                 groupName,
@@ -176,14 +176,14 @@ class ScriptWaBridge @JvmOverloads internal constructor(
         val groupContacts = rawGroupContactMap()
         for (chatroom in rawGroupList()) {
             val contact = groupContacts[chatroom.chatroomId]
-            val groupName = firstNotBlank(chatroom.name, contact?.nickname, chatroom.chatroomId)
+            val groupName = firstNotBlank(contact?.nickname, contact?.remarkName, chatroom.name, chatroom.chatroomId)
             val remarkName = contact?.remarkName.orEmpty()
             val item = LinkedHashMap<String, Any?>()
             item["roomId"] = chatroom.chatroomId
             item["name"] = groupName
             item["nickname"] = firstNotBlank(contact?.nickname, groupName)
             item["remarkName"] = remarkName
-            item["displayName"] = groupDisplayName(chatroom.chatroomId, groupName, remarkName)
+            item["displayName"] = contact?.displayName() ?: firstNotBlank(chatroom.name, chatroom.chatroomId)
             item["owner"] = chatroom.owner
             item["memberCount"] = chatroom.memberCount()
             item["memberList"] = chatroom.memberIds
@@ -1926,13 +1926,6 @@ class ScriptWaBridge @JvmOverloads internal constructor(
             if (!TextUtils.isEmpty(value)) return value ?: ""
         }
         return ""
-    }
-
-    private fun groupDisplayName(roomId: String, name: String, remarkName: String): String {
-        if (remarkName.isNotBlank() && remarkName != name) {
-            return if (name.isNotBlank()) "$remarkName ($name)" else remarkName
-        }
-        return firstNotBlank(name, remarkName, roomId)
     }
 
     private data class ParsedAtContent(

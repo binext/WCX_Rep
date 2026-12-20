@@ -1,6 +1,7 @@
 package h.Hchat.hooks.api.model
 
 import android.text.TextUtils
+import com.Johnny.wcx.features.api.core.models.formatGroupDisplayName
 
 class WeChatContact(
     wxId: String?,
@@ -26,10 +27,7 @@ class WeChatContact(
     @JvmField val city: String = city.orEmpty()
 
     fun displayName(): String {
-        if (isGroup()) {
-            if (!TextUtils.isEmpty(nickname)) return nickname
-            return wxId
-        }
+        if (isGroup()) return formatGroupDisplayName(nickname, remarkName, wxId)
         if (!TextUtils.isEmpty(remarkName) && !TextUtils.isEmpty(nickname)) {
             return "$remarkName ($nickname)"
         }

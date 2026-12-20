@@ -396,7 +396,7 @@ class GroupLeaveMonitorRuntime(
                 "%inviteeName%" to invitee.inviteDetailName(),
                 "%inviteeGroupNickname%" to invitee.groupNick,
                 "%inviteCount%" to count.coerceAtLeast(1).toString(),
-                "%groupName%" to groupDisplayName(groupId),
+                "%groupName%" to groupRawName(groupId),
                 "%time%" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
             ),
             links = mapOf(
@@ -502,7 +502,7 @@ class GroupLeaveMonitorRuntime(
                 "%groupNickname%" to display.groupNick,
                 "%userName%" to display.wechatNick,
                 "%remarkName%" to display.remarkName,
-                "%groupName%" to groupDisplayName(groupId),
+                "%groupName%" to groupRawName(groupId),
                 "%time%" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
             ),
             links = mapOf("%userWxid%" to display.memberId)
@@ -803,6 +803,9 @@ class GroupLeaveMonitorRuntime(
     private fun listenGroups(): Set<String> = splitList(
         prefs.getString(GroupLeaveMonitorSettings.KEY_LISTEN_GROUPS, "").orEmpty()
     ).toSet()
+
+    private fun groupRawName(groupId: String): String =
+        WeChatApis.contact().contacts()?.getContact(groupId)?.nickname.orEmpty().ifBlank { groupId }
 
     private fun groupDisplayName(groupId: String): String {
         val contact = WeChatApis.contact().contacts()?.getContact(groupId)

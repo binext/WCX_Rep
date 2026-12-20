@@ -25,6 +25,14 @@ data class WeContact(
         get() = if (remarkName.isNotBlank()) "$remarkName ($nickname)" else nickname
 }
 
+/** 群聊可读名称与好友备注格式一致；没有群名时只显示备注，最后回退群 ID。 */
+fun formatGroupDisplayName(nickname: String, remarkName: String, wxId: String): String = when {
+    remarkName.isNotBlank() && nickname.isNotBlank() -> "$remarkName ($nickname)"
+    remarkName.isNotBlank() -> remarkName
+    nickname.isNotBlank() -> nickname
+    else -> wxId
+}
+
 // 群聊信息模型
 data class WeGroup(
     override val wxId: String,
@@ -35,7 +43,7 @@ data class WeGroup(
     override val remarkName: String = ""
 ) : IWeContact {
     override val displayName: String
-        get() = nickname
+        get() = formatGroupDisplayName(nickname, remarkName, wxId)
 }
 
 enum class OfficialAccountKind(val label: String) {

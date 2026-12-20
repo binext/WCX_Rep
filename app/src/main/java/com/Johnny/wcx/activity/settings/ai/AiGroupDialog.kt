@@ -37,6 +37,7 @@ import com.Johnny.wcx.ai.group.GroupDigestRunner
 import com.Johnny.wcx.ai.group.GroupDigestScheduler
 import com.Johnny.wcx.ai.group.GroupDigestStatus
 import com.Johnny.wcx.ai.group.GroupDigestStore
+import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.ai.group.WorkGroupAnalyzer
 import com.Johnny.wcx.ai.group.MAX_INTERVAL_MINUTES
 import com.Johnny.wcx.ai.group.MIN_INTERVAL_MINUTES
@@ -61,6 +62,7 @@ internal fun AiGroupDialog(
     onChanged: () -> Unit,
 ) {
     var config by remember { mutableStateOf<GroupDigestConfig?>(null) }
+    var groupDisplayName by remember(groupId) { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var summarizing by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
@@ -77,7 +79,10 @@ internal fun AiGroupDialog(
     }
 
     LaunchedEffect(groupId) {
-        withContext(Dispatchers.IO) { GroupDigestStore.markRead(groupId) }
+        groupDisplayName = withContext(Dispatchers.IO) {
+            GroupDigestStore.markRead(groupId)
+            runCatching { WeDatabaseApi.getGroup(groupId)?.displayName }.getOrNull()
+        }
         reload()
         onChanged()
     }
@@ -207,11 +212,11 @@ internal fun AiGroupDialog(
         ) {
             // 头部
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AiAvatar(model = current.avatarUrl, name = current.name, size = 46)
+                AiAvatar(model = current.avatarUrl, name = groupDisplayName ?: current.name, size = 46)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = current.name.ifBlank { current.groupId },
+                        text = (groupDisplayName ?: current.name).ifBlank { current.groupId },
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         color = WxPalette.textPrimary(),

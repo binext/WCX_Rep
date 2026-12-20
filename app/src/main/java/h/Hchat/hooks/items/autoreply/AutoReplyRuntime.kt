@@ -2225,7 +2225,8 @@ object AutoReplyRuntime {
         } else {
             contacts?.getDisplayName(ctx.sender).orEmpty()
         }.ifBlank { ctx.sender }
-        val groupName = if (ctx.group) contacts?.getDisplayName(ctx.talker).orEmpty() else ""
+        // 发送给群里的模板保留真实群名，避免把仅自己可见的备注发送出去。
+        val groupName = if (ctx.group) contacts?.getContact(ctx.talker)?.nickname.orEmpty().ifBlank { ctx.talker } else ""
         return template
             .replace("%friendName%", senderName)
             .replace("%senderName%", senderName)
