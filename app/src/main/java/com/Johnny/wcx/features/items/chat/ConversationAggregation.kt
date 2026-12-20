@@ -32,6 +32,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.DisposableEffect
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DropdownMenu
@@ -359,7 +365,7 @@ object ConversationAggregation : ClickableFeature(),
         WeLogger.i(TAG, "onEnable: done")
 
         CustomLocalFriendAvatars.fallbackUsernameProvider = { folderId ->
-            if (isFolderId(folderId) && !CustomLocalFriendAvatars.avatarMap.containsKey(folderId)) {
+            if (isFolderId(folderId)) {
                 getFallbackAvatarMember(folderId)
             } else {
                 null
@@ -2603,6 +2609,7 @@ object ConversationAggregation : ClickableFeature(),
                 onDelete = {
                     val currentFolders = loadFolders()
                     saveFolders(currentFolders.filterNot { it.id == folder.id })
+                    CustomLocalFriendAvatars.removeAvatar(folder.id)
                     onFolderDeleted()
                     onDismiss()
                 },
@@ -2670,8 +2677,27 @@ object ConversationAggregation : ClickableFeature(),
             resolveFolderMembers(tempFolder).size
         }
 
-        var hasAvatar by remember(folderId) {
-            mutableStateOf(CustomLocalFriendAvatars.avatarMap.containsKey(folderId))
+        var avatarUri by remember(folderId) {
+            mutableStateOf(CustomLocalFriendAvatars.avatarMap[folderId])
+        }
+        var avatarChanged by remember(folderId) { mutableStateOf(false) }
+        val draftFiles = remember(folderId) { mutableSetOf<String>() }
+        val editorActive = remember(folderId) { mutableStateOf(true) }
+        DisposableEffect(folderId) {
+            editorActive.value = true
+            onDispose {
+                editorActive.value = false
+                draftFiles.forEach(CustomLocalFriendAvatars::discardAvatarDraft)
+                draftFiles.clear()
+            }
+        }
+        fun replaceDraft(uri: String?) {
+            avatarUri?.takeIf { it in draftFiles }?.let {
+                CustomLocalFriendAvatars.discardAvatarDraft(it)
+                draftFiles.remove(it)
+            }
+            avatarUri = uri
+            avatarChanged = true
         }
 
         AlertDialogContent(
@@ -2770,23 +2796,7 @@ object ConversationAggregation : ClickableFeature(),
                                         Text("选择对话")
                                     }
 
-                                    if (hasAvatar) {
-                                        Button(onClick = {
-                                            CustomLocalFriendAvatars.removeAvatar(folderId)
-                                            hasAvatar = false
-                                        }) {
-                                            Text("清除头像")
-                                        }
-                                    }
-                                    Button(onClick = {
-                                        if (!CustomLocalFriendAvatars.isEnabled) {
-                                            showToast("请启用「自定义好友本地头像」以使用头像相关功能!")
-                                        }
 
-                                        CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                    }) {
-                                        Text(if (hasAvatar) "更换头像" else "设置头像")
-                                    }
                                 }
                                 if (folder != null) {
                                     val context = LocalContext.current
@@ -2852,52 +2862,12 @@ object ConversationAggregation : ClickableFeature(),
 
                             FolderType.PRESET_GROUPS -> {
                                 Text("自动归拢所有群聊（当前匹配到 $matchedCount 个对话）")
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (hasAvatar) {
-                                        Button(onClick = {
-                                            CustomLocalFriendAvatars.removeAvatar(folderId)
-                                            hasAvatar = false
-                                        }) {
-                                            Text("清除头像")
-                                        }
-                                    }
-                                    Button(
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                        }
-                                    ) {
-                                        Text(if (hasAvatar) "更换头像" else "设置头像")
-                                    }
-                                }
+
                             }
 
                             FolderType.PRESET_OFFICIALS -> {
                                 Text("自动归拢所有公众号（当前匹配到 $matchedCount 个对话）")
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (hasAvatar) {
-                                        Button(onClick = {
-                                            CustomLocalFriendAvatars.removeAvatar(folderId)
-                                            hasAvatar = false
-                                        }) {
-                                            Text("清除头像")
-                                        }
-                                    }
-                                    Button(
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                        }
-                                    ) {
-                                        Text(if (hasAvatar) "更换头像" else "设置头像")
-                                    }
-                                }
+
                             }
 
                             FolderType.SQL -> {
@@ -2925,28 +2895,39 @@ object ConversationAggregation : ClickableFeature(),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (hasAvatar) {
-                                        Button(onClick = {
-                                            CustomLocalFriendAvatars.removeAvatar(folderId)
-                                            hasAvatar = false
-                                        }) {
-                                            Text("清除头像")
-                                        }
-                                    }
-                                    Button(
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            CustomLocalFriendAvatars.selectAvatarImage(HostInfo.application, folderId)
-                                        }
-                                    ) {
-                                        Text(if (hasAvatar) "更换头像" else "设置头像")
-                                    }
+
+                            }
+                        }
+                    }
+                    AppearanceSettingsSection("文件夹头像") {
+                        val uri = avatarUri
+                        if (uri != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AsyncImage(
+                                    model = android.net.Uri.parse(uri),
+                                    contentDescription = "文件夹头像预览",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
+                                )
+                                Text("自定义头像")
+                            }
+                        } else Text("使用默认头像", style = MaterialTheme.typography.bodyMedium)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (uri != null) {
+                                Button(modifier = Modifier.weight(1f), onClick = { replaceDraft(null) }) {
+                                    Text("清除头像", maxLines = 1)
                                 }
                             }
+                            Button(modifier = Modifier.weight(1f), onClick = {
+                                CustomLocalFriendAvatars.pickAvatarImage(HostInfo.application) { local ->
+                                    if (!editorActive.value) CustomLocalFriendAvatars.discardAvatarDraft(local)
+                                    else {
+                                        replaceDraft(local)
+                                        draftFiles.add(local)
+                                    }
+                                }
+                            }) { Text(if (uri == null) "设置头像" else "更换头像", maxLines = 1) }
                         }
                     }
                 }
@@ -2971,6 +2952,10 @@ object ConversationAggregation : ClickableFeature(),
                             // Carry the pin state forward — editing a folder must not reset its pin.
                             pinFlag = folder?.pinFlag ?: 0L
                         )
+                        if (avatarChanged && !CustomLocalFriendAvatars.commitAvatar(folderId, avatarUri)) {
+                            showToast("头像保存失败，请重试")
+                            return@Button
+                        }
                         onSave(next)
                         showToast("已保存")
                     }

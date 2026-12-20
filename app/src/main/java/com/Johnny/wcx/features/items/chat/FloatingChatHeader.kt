@@ -242,6 +242,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     private val convBoxHeaderMargins = WeakHashMap<View, ConvBoxHeaderMargins>()
+    private val folderHeaders = WeakHashMap<Activity, View>()
 
     /** 每个会话页布局 (ChattingUILayout) 对应的标题栏容器。 */
     private val headerViews = WeakHashMap<View, View>()
@@ -457,6 +458,26 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         private var observer: ViewTreeObserver? = null
         private var preDraw: ViewTreeObserver.OnPreDrawListener? = null
         var appliedTransparency = -1
+        private var ownerLayout: java.lang.ref.WeakReference<View>? = null
+        private var suspended = false
+
+        fun bindOwner(layout: View?) {
+            ownerLayout = layout?.let { java.lang.ref.WeakReference(it) }
+            setSuspended(false)
+        }
+
+        private fun ownerVisible(): Boolean = !suspended &&
+            (ownerLayout == null || ownerLayout?.get()?.isShown == true)
+
+        fun setSuspended(value: Boolean) {
+            if (suspended == value) return
+            suspended = value
+            if (value) {
+                stopSampling()
+                shadow.clear()
+            }
+            host.invalidate()
+        }
 
         fun updateSource(source: View?) {
             if (Build.VERSION.SDK_INT < 31) return
@@ -470,8 +491,9 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             val listener = ViewTreeObserver.OnPreDrawListener {
                 if (host.background !== this || !host.isAttachedToWindow || !source.isAttachedToWindow) {
                     stopSampling()
-                } else if (!FloatingChatMediaVisibility.watch(host) && host.isShown && backdrop.needsUpdate()) {
-                    host.invalidate()
+                } else if (ownerVisible()) {
+                    updateTitleWidths()
+                    if (!FloatingChatMediaVisibility.watch(host) && host.isShown && backdrop.needsUpdate()) host.invalidate()
                 }
                 true
             }
@@ -525,6 +547,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         }
 
         fun restore() {
+            restoreTitleWidths()
             shadow.clear()
             stopSampling()
             cleared.restore()
@@ -557,8 +580,17 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         private val rect = RectF()
         private val leftSegment = RectF()
         private val rightSegment = RectF()
+        private data class TitleWidth(val original: Int, val applied: Int)
+        private val titleWidths = WeakHashMap<TextView, TitleWidth>()
+
+        fun restoreTitleWidths() {
+            titleWidths.forEach { (view, state) ->
+                if (view.maxWidth == state.applied) view.maxWidth = state.original
+            }
+            titleWidths.clear()
+        }
         private val glassRim = FloatingChatGlassRim()
-        private val shadow = FloatingChatShadow(host) { host.background === this }
+        private val shadow = FloatingChatShadow(host) { host.background === this && ownerVisible() }
         private val shadowPieces = ArrayList<FloatingChatShadow.Piece>(3)
 
         override fun setAlpha(alpha: Int) {
@@ -573,6 +605,10 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
         override fun draw(canvas: Canvas) {
+            if (!ownerVisible()) {
+                shadow.clear()
+                return
+            }
             shadowPieces.clear()
             try {
                 drawCard(canvas)
@@ -601,24 +637,104 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                 return
             }
 
-            val group = host as? ViewGroup ?: return
-            val icons = ArrayList<View>(6)
-            val titles = ArrayList<TextView>(3)
-            for (i in 0 until group.childCount) collect(group.getChildAt(i), icons, titles, 0)
-
-            val width = bounds.width().toFloat()
-            measureIconSegment(icons.filter { centerXInHost(it) < width * 0.30f }, leftSegment, density)
-            measureIconSegment(icons.filter { centerXInHost(it) > width * 0.70f }, rightSegment, density)
+            val geometry = measureSegments(density) ?: return
             for (segment in listOf(leftSegment, rightSegment)) {
                 if (segment.isEmpty) continue
                 rect.set(segment)
                 drawSurface(canvas, minOf(rect.height(), rect.width()) / 2f, fill, stroke)
             }
+            drawTitlePill(canvas, geometry, fill, stroke, density)
+        }
 
-            titles
-                .filter { it.width > 0 && !it.text.isNullOrBlank() && centerXInHost(it) in width * 0.3f..width * 0.7f }
-                .maxByOrNull { it.width.toLong() * it.height }
-                ?.let { drawTitlePill(canvas, it, fill, stroke, density, icons) }
+        private data class TitleGeometry(
+            val titles: List<TextView>,
+            val badges: List<View>,
+            val safeLeft: Float,
+            val safeRight: Float,
+        )
+
+        /** Classify inline badges by proximity to title content, not by a fixed x% boundary. */
+        private fun measureSegments(density: Float): TitleGeometry? {
+            val group = host as? ViewGroup ?: return null
+            val width = bounds.width().toFloat()
+            if (width <= 0f || bounds.height() <= 0) return null
+            val icons = ArrayList<View>(6)
+            val titles = ArrayList<TextView>(3)
+            for (i in 0 until group.childCount) collect(group.getChildAt(i), icons, titles, 0)
+            val central = titles.filter { centerXInHost(it) in width * 0.30f..width * 0.70f }
+            val title = central.maxByOrNull { it.width.toLong() * it.height }
+            val leftmost = icons.minByOrNull(::centerXInHost)?.takeIf { centerXInHost(it) < width * .30f }
+            val rightmost = icons.maxByOrNull(::centerXInHost)?.takeIf { centerXInHost(it) > width * .70f }
+            val titleLines = if (title == null) emptyList() else central.filter {
+                it === title || (kotlin.math.abs(centerXInHost(it) - centerXInHost(title)) <= 36 * density &&
+                    kotlin.math.abs(offsetInHost(it, false) + it.height / 2f -
+                        offsetInHost(title, false) - title.height / 2f) <= 32 * density)
+            }
+            var left = title?.let { textBounds(it).left } ?: width / 2
+            var right = title?.let { textBounds(it).right } ?: width / 2
+            val badges = ArrayList<View>()
+            // A long name may push its mute/enterprise badge beyond 70%. Grow the title cluster
+            // outwards through adjacent icons, but always keep the outer navigation buttons separate.
+            if (title != null) {
+                val y = offsetInHost(title, false) + title.height / 2f
+                val remaining = icons.filter { it !== leftmost && it !== rightmost }.toMutableList()
+                repeat(remaining.size) {
+                    val next = remaining.firstOrNull { icon ->
+                        val l = offsetInHost(icon, true)
+                        val r = l + icon.width
+                        val cy = offsetInHost(icon, false) + icon.height / 2f
+                        kotlin.math.abs(cy - y) <= 18 * density &&
+                            l <= right + 16 * density && r >= left - 16 * density
+                    } ?: return@repeat
+                    badges += next
+                    remaining.remove(next)
+                    left = minOf(left, offsetInHost(next, true))
+                    right = maxOf(right, offsetInHost(next, true) + next.width)
+                }
+            }
+            measureIconSegment(icons.filter { it !in badges && centerXInHost(it) < width * .30f }, leftSegment, density)
+            measureIconSegment(icons.filter { it !in badges && centerXInHost(it) > width * .70f }, rightSegment, density)
+            val gap = 6 * density
+            val safeLeft = (if (leftSegment.isEmpty) bounds.left.toFloat() else leftSegment.right) + gap
+            val safeRight = (if (rightSegment.isEmpty) bounds.right.toFloat() else rightSegment.left) - gap
+            return TitleGeometry(titleLines, badges, safeLeft, safeRight)
+        }
+
+        private fun textBounds(title: TextView): RectF {
+            val x = offsetInHost(title, true) + title.totalPaddingLeft
+            val y = offsetInHost(title, false)
+            val line = title.layout
+            val left = x + (line?.getLineLeft(0) ?: 0f)
+            val right = x + (line?.getLineRight(0) ?: (title.width - title.totalPaddingLeft).toFloat())
+            return RectF(left, y, right, y + title.height)
+        }
+
+        /** Outside draw(): constrain the real native text as well as the painted capsule. */
+        fun updateTitleWidths() {
+            if (!segmentedHeader) {
+                restoreTitleWidths()
+                return
+            }
+            val density = host.resources.displayMetrics.density
+            val geometry = measureSegments(density) ?: return
+            val available = geometry.safeRight - geometry.safeLeft
+            if (available <= 0f) return
+            val preferred = if (capsuleLengthDp > 0) minOf(available, capsuleLengthDp * density) else available
+            val reserved = geometry.badges.sumOf { it.width.toLong() }.toFloat()
+            val limit = (preferred - 24 * density - reserved).toInt().coerceAtLeast(1)
+            titleWidths.keys.toList().filter { it !in geometry.titles }.forEach { view ->
+                val state = titleWidths.remove(view) ?: return@forEach
+                if (view.maxWidth == state.applied) view.maxWidth = state.original
+            }
+            for (view in geometry.titles) {
+                val state = titleWidths[view]
+                val original = if (state != null && view.maxWidth == state.applied) state.original else view.maxWidth
+                // maxWidth=-1 denotes no pixel limit (ems mode). Do not override native ems settings.
+                if (original < 0) continue
+                val next = minOf(original, limit)
+                if (view.maxWidth != next) view.maxWidth = next
+                titleWidths[view] = TitleWidth(original, next)
+            }
         }
 
         private fun collect(
@@ -680,76 +796,33 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
 
         private fun drawTitlePill(
             canvas: Canvas,
-            title: TextView,
+            geometry: TitleGeometry,
             fill: Int,
             stroke: Int,
             density: Float,
-            icons: List<View>,
         ) {
-            val cy = offsetInHost(title, false) + title.height / 2f
-            val halfHeight = minOf(
-                22 * density,
-                cy - bounds.top - density,
-                bounds.bottom - cy - density,
-            ).coerceAtLeast(0f)
-            if (halfHeight == 0f) return
-
-            // 胶囊水平范围 = 标题文字 ∪ 紧贴标题的同行图标（如免打扰铃铛）。
-            // 原先只看 title.parent 的直接子节点，但 8.0.79+ 的标题与铃铛不在同一个
-            // 父容器里，于是铃铛落在胶囊外（用户反馈）。这里改为在整栏图标里找：
-            // 垂直居中对齐 + 水平紧邻标题（≤12dp），避免把返回/更多按钮也算进来。
-            val titlePosition = offsetInHost(title, true)
-            val line = title.layout
-            val textStart = titlePosition + title.totalPaddingLeft + (line?.getLineLeft(0) ?: 0f)
-            val textEnd = titlePosition + title.totalPaddingLeft +
-                (line?.getLineRight(0) ?: (title.width - title.totalPaddingLeft).toFloat())
-            var contentLeft = textStart
-            var contentRight = textEnd
-            val titleMidY = offsetInHost(title, false) + title.height / 2f
-            val neighbourGap = 12 * density
-            icons.forEach { sib ->
-                val iconX = centerXInHost(sib)
-                if (iconX < bounds.width() * 0.30f || iconX > bounds.width() * 0.70f) return@forEach
-                val sibCy = offsetInHost(sib, false) + sib.height / 2f
-                if (Math.abs(sibCy - titleMidY) > minOf(sib.height, title.height) / 2f) return@forEach
-                val l = offsetInHost(sib, true)
-                val r = l + sib.width
-                if (l >= contentRight && l - contentRight <= neighbourGap) contentRight = r
-                else if (r <= contentLeft && contentLeft - r <= neighbourGap) contentLeft = l
+            if (geometry.titles.isEmpty() || geometry.safeRight <= geometry.safeLeft) return
+            val content = RectF()
+            geometry.titles.forEach { content.union(textBounds(it)) }
+            geometry.badges.forEach { icon ->
+                val x = offsetInHost(icon, true)
+                val y = offsetInHost(icon, false)
+                content.union(x, y, x + icon.width, y + icon.height)
             }
-
-            val pad = 14 * density
-            val left = (contentLeft - pad).coerceAtLeast(bounds.left + density)
-            val right = (contentRight + pad).coerceAtMost(bounds.right - density)
-            if (right <= left) return
-
-            // 胶囊范围按「非对称钳制」：先以内容范围为准，再分别把两端压回安全区。
-            // 之前用「以中心 cx 对称收缩半宽」：群名很长时 cx 被推到右边，
-            // safeRight-cx 变小 → 半宽被砍 → 左端够不到 contentLeft，铃铛被漏在胶囊外，
-            // 而且整段看起来不居中。改为不对称后，长标题只会被右侧截断，左侧始终覆盖内容。
-            val gap = 6 * density
-            val safeLeft = (if (leftSegment.isEmpty) bounds.left.toFloat() else leftSegment.right) + gap
-            val safeRight = (if (rightSegment.isEmpty) bounds.right.toFloat() else rightSegment.left) - gap
-            if (safeRight <= safeLeft) return
-
-            var pillLeft: Float
-            var pillRight: Float
-            if (capsuleLengthDp > 0) {
-                val width = (capsuleLengthDp * density)
-                    .coerceAtMost(safeRight - safeLeft)
-                // 以内容中心为锚点，再整体平移进安全区，宽度保持不变。
-                val anchor = (left + right) / 2f - width / 2f
-                pillLeft = anchor.coerceIn(safeLeft, safeRight - width)
-                pillRight = pillLeft + width
-            } else {
-                pillLeft = left.coerceAtLeast(safeLeft)
-                pillRight = right.coerceAtMost(safeRight)
-            }
-            if (pillRight <= pillLeft) return
-
-            val desiredHeight = 2 * halfHeight
-            rect.set(pillLeft, cy - desiredHeight / 2f, pillRight, cy + desiredHeight / 2f)
-            drawSurface(canvas, rect.height() / 2f, fill, stroke)
+            if (content.isEmpty) return
+            val left = content.left - 14 * density
+            val right = content.right + 14 * density
+            val available = geometry.safeRight - geometry.safeLeft
+            val desired = if (capsuleLengthDp > 0) maxOf(capsuleLengthDp * density, right - left) else right - left
+            val width = minOf(desired, available)
+            val pillLeft = (content.centerX() - width / 2f).coerceIn(geometry.safeLeft, geometry.safeRight - width)
+            // One capsule contains both native title lines; the single-line appearance remains unchanged.
+            val height = maxOf(44 * density, content.height() + 4 * density)
+                .coerceAtMost((bounds.height() - 2 * density).coerceAtLeast(0f))
+            if (height <= 0f) return
+            val top = (content.centerY() - height / 2f).coerceIn(bounds.top + density, bounds.bottom - density - height)
+            rect.set(pillLeft, top, pillLeft + width, top + height)
+            drawSurface(canvas, minOf(rect.height(), rect.width()) / 2f, fill, stroke)
         }
 
         private fun drawSurface(canvas: Canvas, radius: Float, fill: Int, stroke: Int) {
@@ -1032,6 +1105,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         }
         backdrop.updateSource(source.takeIf { liquidGlass || surfaceTransparency > 0 })
         clearBarBackgrounds(header, backdrop)
+        backdrop.updateTitleWidths()
         if (backdrop.appliedTransparency != surfaceTransparency) {
             backdrop.appliedTransparency = surfaceTransparency
             header.invalidate()
@@ -1048,6 +1122,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
 
     private fun applyConvBoxHeader(header: View) {
         applyHeaderStyle(header)
+        headerBackgrounds[header]?.bindOwner(null)
         val density = header.resources.displayMetrics.density
         convBoxHeaderMargins.getOrPut(header, ::ConvBoxHeaderMargins).apply(
             header, (sideMarginDp * density).toInt(), (topGapDp * density).toInt(),
@@ -1188,6 +1263,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     private fun applyIfReady(layout: View): Int {
+        if (isConvBoxFolder(layout.context.activityOrNull()) && !layout.isShown) return 0
         val header = currentHeader(layout) ?: return 0
         reparentIfNeeded(layout, header)
         if (isConvBoxFolder(layout.context.activityOrNull()) && headerTopOffsets[layout] == null) {
@@ -1195,7 +1271,13 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             return 0
         }
         val source = if (liquidGlass || surfaceTransparency > 0) chatContent(layout) ?: layout.chatRecycler() else null
+        if (segmentedHeader && isConvBoxFolder(layout.context.activityOrNull())) {
+            layout.context.activityOrNull()?.let { activity ->
+                folderHeaders[activity]?.takeIf { it !== header }?.let { headerBackgrounds[it]?.setSuspended(true) }
+            }
+        }
         applyHeaderStyle(header, source)
+        headerBackgrounds[header]?.bindOwner(layout)
         if (segmentedHeader) {
             if (windowBarHeaders[layout] != true) applyHeaderScrim(layout, header)
         } else {
@@ -1218,7 +1300,10 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     private fun isCachedHeaderValid(layout: View, header: View): Boolean {
-        return header.isAttachedToWindow && header.rootView === layout.rootView
+        if (!header.isAttachedToWindow || header.rootView !== layout.rootView) return false
+        if (!isConvBoxFolder(layout.context.activityOrNull())) return true
+        return header.isDescendantOf(layout) ||
+            (embeddedHeaderPositions.containsKey(layout) && header.parent === layout.parent)
     }
 
     private fun currentHeader(layout: View): View? {
@@ -2334,10 +2419,16 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         val decor = activity.window.decorView
         decor.post {
             if (!isActive || activity.isFinishing || activity.isDestroyed) return@post
+            val activeChat = layoutTrackers.keys.any {
+                it.rootView === decor.rootView && it.isAttachedToWindow && it.isShown
+            }
+            if (activeChat) return@post
             val title = decor.findViewWhich<View> {
-                it.javaClass.name == ACTION_BAR_CONTAINER_CLASS &&
-                    it.findAncestorChattingUILayout() == null
+                it.javaClass.name == ACTION_BAR_CONTAINER_CLASS && it.isShown &&
+                    it.findAncestorChattingUILayout() == null &&
+                    headerViews.values.none { owned -> owned === it }
             } ?: return@post
+            folderHeaders[activity] = title
             applyConvBoxHeader(title)
         }
     }
@@ -2369,6 +2460,13 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             // 内容宿主里的覆盖卡: 微信只补它自身高度, 我们补它相对列表顶部的下移量
             overlayBottom != null -> (overlayBottom - recycler.offsetTopIn(layout)).coerceAtLeast(0)
             // 流内挂件已把列表整体推到卡片下方
+            segmentedHeader -> {
+                val headerPos = IntArray(2)
+                val recyclerPos = IntArray(2)
+                header.getLocationInWindow(headerPos)
+                recycler.getLocationInWindow(recyclerPos)
+                (headerPos[1] + header.height - recyclerPos[1]).coerceAtLeast(0)
+            }
             hasVisibleHeaderExtras(layout, header) -> 0
             else -> ImmersiveStatusBar.headerInset(layout) + header.height + (topGapDp * density).toInt()
         }
@@ -2577,6 +2675,9 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         val group = tipsBarGroups.remove(layout)
         group?.let { tipsBarGroupLayouts.remove(it) }
         headerTopOffsets.remove(layout)
+        if (segmentedHeader && isConvBoxFolder(layout.context.activityOrNull())) {
+            layout.context.activityOrNull()?.let(::applyConvBoxCardWhenReady)
+        }
         chatContents.remove(layout)
         quickSelectUpViews.remove(layout)
         contentHosts.remove(layout)
@@ -2688,6 +2789,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         tipsGroupAttachListeners.clear()
         layoutTrackers.clear()
         headerViews.clear()
+        folderHeaders.clear()
         headerTopOffsets.clear()
         chatListRecyclers.clear()
         chatListRecyclerLayouts.clear()

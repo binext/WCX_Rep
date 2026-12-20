@@ -2,7 +2,6 @@ package com.Johnny.wcx.features.items.contacts
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -12,6 +11,9 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.util.AtomicFile
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.BaseAdapter
 import android.widget.ImageView
@@ -32,9 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.net.toUri
-import coil3.load
-import coil3.request.allowHardware
-import coil3.request.crossfade
 import dev.ujhhgtg.reflekt.fields
 import dev.ujhhgtg.reflekt.firstField
 import dev.ujhhgtg.reflekt.firstMethod
@@ -48,6 +47,7 @@ import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.dexkit.dsl.dexClass
 import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.api.core.WeDatabaseApi
+import com.Johnny.wcx.features.api.core.WeConversationApi
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import com.Johnny.wcx.features.api.ui.WeContactPrefsScreenApi
 import com.Johnny.wcx.features.api.ui.WeContactPrefsScreenApi.IContactInfoProvider
@@ -71,6 +71,13 @@ import com.Johnny.wcx.utils.reflection.bool
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileNotFoundException
+import java.nio.file.Files
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.text.Collator
@@ -81,8 +88,6 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.div
 import kotlin.io.path.exists
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.math.min
 
 @Feature(
@@ -97,6 +102,13 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
 
     private const val TAG = "CustomLocalFriendAvatars"
     private val avatarMapFile = KnownPaths.moduleData / "custom_avatars_map.json"
+    private val avatarStore by lazy { AtomicFile(avatarMapFile.toFile()) }
+    private val avatarDir by lazy { (KnownPaths.moduleData / "custom_avatars").toFile().apply { mkdirs() } }
+    private val avatarLock = Any()
+    private var migrationStarted = false
+    private val failedAvatarReads = ConcurrentHashMap.newKeySet<String>()
+    private val avatarSerializer = MapSerializer(String.serializer(), String.serializer())
+    private const val MAX_AVATAR_BYTES = 64L * 1024 * 1024
 
     // ji1.s.og, most of com.tencent.mm.feature.avatar.w calls this,
     // e.g. Cg, ig, cg, og, rg
@@ -273,16 +285,16 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
     private lateinit var hdGalleryAdapterField: Field
     private lateinit var hdGallerySetAdapterMethod: Method
 
-    var avatarMap: Map<String, String>
-        get() = avatarMapCache ?: loadAvatarMap().also { avatarMapCache = it }
-        set(value) {
-            val normalized = value
-                .mapKeys { it.key.trim() }
-                .mapValues { it.value.trim() }
-                .filterKeys { it.isNotEmpty() }
-                .filterValues { it.isNotEmpty() }
-            avatarMapCache = normalized
-            saveAvatarMap(normalized)
+    val avatarMap: Map<String, String>
+        get() = synchronized(avatarLock) {
+            avatarMapCache?.let { return@synchronized it }
+            val loaded = loadAvatarMap() ?: return@synchronized emptyMap()
+            avatarMapCache = loaded
+            if (!migrationStarted) {
+                migrationStarted = true
+                CoroutineScope(Dispatchers.IO).launch { migrateLegacyAvatars(loaded) }
+            }
+            loaded
         }
 
     override fun onEnable() {
@@ -328,13 +340,10 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
                     target.hookBefore {
                         val imageView = args.getOrNull(0) as? ImageView ?: return@hookBefore
                         val wxId = args.getOrNull(1) as? String ?: return@hookBefore
+                        // Recycled rows must not retain pending callbacks of another contact.
+                        imageView.setTag(VIEW_TAG_CUSTOM_AVATAR, null)
+                        boundAvatarViews.remove(imageView)
                         if (!shouldApplyAvatar(wxId)) return@hookBefore
-
-                        val redirectedId = fallbackUsernameProvider?.invoke(wxId)
-                        if (redirectedId != null) {
-                            args[1] = redirectedId
-                            return@hookBefore
-                        }
 
                         if (applyCustomAvatar(imageView, wxId, roundAvatarRadiusFactor)) {
                             try {
@@ -348,6 +357,9 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
                             } catch (e: Throwable) {
                                 // 兜底异常捕获，防止单条 Hook 异常导致微信主线程崩溃
                             }
+                        } else {
+                            // A corrupt/missing custom image is equivalent to an unset avatar.
+                            fallbackUsernameProvider?.invoke(wxId)?.let { args[1] = it }
                         }
                     }
                 } catch (e: Exception) {
@@ -446,9 +458,10 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
                     selectAvatarImage(context, wxId)
                 },
                 onRemove = { wxId ->
-                    removeAvatar(wxId)
-                    showToast("已清除自定义头像")
-                    onDismiss()
+                    if (removeAvatar(wxId)) {
+                        showToast("已清除自定义头像")
+                        onDismiss()
+                    } else showToast("头像配置保存失败")
                 }
             )
         }
@@ -464,22 +477,15 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         val uri = avatarMap[username]?.takeIf { it.isNotBlank() } ?: return false
         val effectiveRadiusFactor = effectiveRadiusFactor(radiusFactor)
         val tag = "$username$SEP$uri$SEP$effectiveRadiusFactor"
+        if (!loadAvatarInto(imageView, uri, effectiveRadiusFactor)) return false
         imageView.setTag(VIEW_TAG_CUSTOM_AVATAR, tag)
         boundAvatarViews[imageView] = BoundAvatar(username, uri, radiusFactor)
-
-        // 首次加载：若 bitmap 解码失败（如 content provider 尚未就绪），让原始方法先跑，
-        // 避免 ImageView 空白；post 回调会做二次尝试覆盖。
-        val firstAttemptOk = loadAvatarInto(imageView, uri, effectiveRadiusFactor)
         imageView.post {
-            if (imageView.getTag(VIEW_TAG_CUSTOM_AVATAR) == tag) {
+            if (imageView.getTag(VIEW_TAG_CUSTOM_AVATAR) == tag && avatarMap[username] == uri) {
                 loadAvatarInto(imageView, uri, effectiveRadiusFactor)
             }
         }
-
-        if (!firstAttemptOk) {
-            WeLogger.d(TAG, "first loadAvatarInto attempt failed for $username, allowing original method as fallback")
-        }
-        return firstAttemptOk
+        return true
     }
 
     /**
@@ -501,11 +507,7 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         )
 
         if (bitmap == null) {
-            WeLogger.d(TAG, "decodeAvatarBitmap failed for $uri, falling back to Coil")
-            imageView.load(uri) {
-                allowHardware(false)
-                crossfade(false)
-            }
+            if (failedAvatarReads.add(uri)) WeLogger.w(TAG, "自定义头像无法读取，回退原生头像")
             return false
         }
 
@@ -516,6 +518,7 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
     }
 
     private fun applyCustomHdAvatar(gallery: Any?, username: String): Boolean {
+        if (!shouldApplyAvatar(username)) return false
         val uri = avatarMap[username]?.takeIf { it.isNotBlank() } ?: return false
         val view = gallery as? View ?: return false
         val width = view.resources.displayMetrics.widthPixels.coerceAtLeast(720)
@@ -642,9 +645,10 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
-                            removeAvatar(wxId)
-                            showToast("已清除自定义头像, 重新进入页面后生效")
-                            onDismiss()
+                            if (removeAvatar(wxId)) {
+                                showToast("已清除自定义头像")
+                                onDismiss()
+                            } else showToast("头像配置保存失败")
                         }) { Text("清除") }
                         Button(onClick = {
                             onDismiss()
@@ -656,38 +660,117 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         }
     }
 
-    fun selectAvatarImage(context: Context, wxId: String) {
+    /** Pick and copy while the system URI grant is still valid. Never store the external URI for new avatars. */
+    fun pickAvatarImage(context: Context, onPicked: (String) -> Unit) {
         TransparentActivity.launch(context) {
-            val launcher = registerForActivityResult(
-                ActivityResultContracts.PickVisualMedia()
-            ) { uri ->
+            val launcher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+                if (uri != null) {
+                    val local = copyAvatar(uri)
+                    if (local != null) onPicked(local)
+                    else showToast("头像保存失败，请重新选择图片")
+                }
                 finish()
-                if (uri == null) return@registerForActivityResult
-
-                persistReadPermission(uri)
-                setAvatar(wxId, uri.toString())
-                showToast("自定义头像已设置, 重新进入页面或重启微信后生效")
             }
             launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
 
-    private fun persistReadPermission(uri: Uri) {
-        runCatching {
-            HostInfo.application.contentResolver.takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }.onFailure { WeLogger.w(TAG, "failed to persist avatar uri permission: $uri", it) }
+    fun selectAvatarImage(context: Context, wxId: String) {
+        pickAvatarImage(context) { local ->
+            if (commitAvatar(wxId, local)) showToast("自定义头像已保存")
+            else {
+                discardAvatarDraft(local)
+                showToast("头像配置保存失败，原头像未更改")
+            }
+        }
     }
 
-    private fun setAvatar(wxId: String, uri: String) {
-        avatarMap = avatarMap + (wxId to uri)
-        clearBitmapCaches()
+    private fun copyAvatar(uri: Uri): String? {
+        val dest = File(avatarDir, "avatar_${UUID.randomUUID()}.img")
+        return runCatching {
+            HostInfo.application.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        check(total <= MAX_AVATAR_BYTES) { "avatar too large" }
+                        output.write(buffer, 0, n)
+                    }
+                    output.fd.sync()
+                }
+            } ?: error("avatar input unavailable")
+            val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(dest.path, opts)
+            check(opts.outWidth > 0 && opts.outHeight > 0) { "invalid image" }
+            Uri.fromFile(dest).toString()
+        }.onFailure {
+            dest.delete()
+            WeLogger.w(TAG, "复制自定义头像失败", it)
+        }.getOrNull()
     }
 
-    fun removeAvatar(wxId: String) {
-        avatarMap = avatarMap - wxId
+    private fun ownedAvatar(uri: String): File? = runCatching {
+        val parsed = uri.toUri()
+        if (parsed.scheme != "file") return@runCatching null
+        val file = File(parsed.path ?: return@runCatching null)
+        file.takeIf {
+            it.canonicalFile.parentFile == avatarDir.canonicalFile &&
+                it.name.startsWith("avatar_") && it.name.endsWith(".img") &&
+                !Files.isSymbolicLink(it.toPath())
+        }
+    }.getOrNull()
+
+    /** Called only for newly copied drafts or a mapping that has been durably replaced. */
+    fun discardAvatarDraft(uri: String) = synchronized(avatarLock) {
+        val current = loadAvatarMap() ?: return@synchronized
+        if (uri !in current.values) ownedAvatar(uri)?.delete()
+        Unit
+    }
+
+    fun commitAvatar(wxId: String, uri: String?): Boolean {
+        val changed = synchronized(avatarLock) {
+            val current = loadAvatarMap() ?: return false
+            val old = current[wxId]
+            if (old == uri) return true
+            val next = if (uri == null) current - wxId else current + (wxId to uri)
+            if (!saveAvatarMap(next)) return false
+            avatarMapCache = next
+            old?.let { if (it !in next.values) ownedAvatar(it)?.delete() }
+            WeLogger.i(TAG, "自定义头像映射已更新（${if (uri == null) "清除" else "保存"}）")
+            true
+        }
+        if (changed) refreshAvatars()
+        return changed
+    }
+
+    fun removeAvatar(wxId: String): Boolean = commitAvatar(wxId, null)
+
+    private fun migrateLegacyAvatars(entries: Map<String, String>) {
+        for ((id, uri) in entries) {
+            if (ownedAvatar(uri) != null) continue
+            val local = copyAvatar(uri.toUri()) ?: continue
+            synchronized(avatarLock) {
+                val current = loadAvatarMap()
+                if (current != null && current[id] == uri && saveAvatarMap(current + (id to local))) {
+                    avatarMapCache = current + (id to local)
+                    WeLogger.i(TAG, "旧头像已迁移到模块目录")
+                    refreshAvatars()
+                } else discardAvatarDraft(local)
+            }
+        }
+    }
+
+    private fun refreshAvatars() {
         clearBitmapCaches()
+        failedAvatarReads.clear()
+        Handler(Looper.getMainLooper()).post {
+            // Reload list rows, including a folder whose previous URI no longer decodes.
+            runCatching { WeConversationApi.reloadConversations() }
+                .onFailure { WeLogger.w(TAG, "刷新会话头像失败", it) }
+        }
     }
 
     private fun clearBitmapCaches() {
@@ -732,27 +815,36 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         }.self.makeAccessible()
     }
 
-    private fun loadAvatarMap(): Map<String, String> {
-        if (!avatarMapFile.exists()) {
-            WeLogger.d(TAG, "avatar map file not found, returning empty map")
-            return emptyMap()
-        }
-        return runCatching {
-            val raw = avatarMapFile.readText()
-            val map = Json.decodeFromString(MapSerializer(String.serializer(), String.serializer()), raw).filter { it.key.isNotBlank() && it.value.isNotBlank() }
-            WeLogger.i(TAG, "loaded avatar map: ${map.size} entries from ${avatarMapFile.absolutePathString()}")
-            map
-        }.getOrElse {
-            WeLogger.e(TAG, "failed to parse custom avatar map from ${avatarMapFile.absolutePathString()}", it)
-            emptyMap()
+    private fun loadAvatarMap(): Map<String, String>? {
+        return try {
+            Json.decodeFromString(avatarSerializer, avatarStore.readFully().decodeToString())
+                .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+        } catch (_: FileNotFoundException) {
+            if (avatarMapFile.exists() || File(avatarMapFile.toString() + ".bak").exists() ||
+                File(avatarMapFile.toString() + ".new").exists()) null else emptyMap()
+        } catch (e: Exception) {
+            WeLogger.e(TAG, "无法读取头像映射，禁止覆盖", e)
+            null
         }
     }
 
-    private fun saveAvatarMap(value: Map<String, String>) {
-        runCatching {
-            val raw = Json.encodeToString(value)
-            avatarMapFile.writeText(raw)
-        }.onFailure { WeLogger.e(TAG, "failed to save custom avatar map", it) }
+    private fun saveAvatarMap(value: Map<String, String>): Boolean {
+        var stream: java.io.FileOutputStream? = null
+        return try {
+            val bytes = Json.encodeToString(avatarSerializer, value).encodeToByteArray()
+            val out = avatarStore.startWrite()
+            stream = out
+            out.write(bytes)
+            out.fd.sync()
+            avatarStore.finishWrite(out)
+            stream = null
+            check(loadAvatarMap() == value)
+            true
+        } catch (e: Exception) {
+            stream?.let { avatarStore.failWrite(it) }
+            WeLogger.e(TAG, "头像映射持久化失败", e)
+            false
+        }
     }
 
     private fun loadContacts(): List<IWeContact> {
