@@ -402,6 +402,11 @@ object CustomLocalFriendAvatars : ClickableFeature(), IContactInfoProvider, IRes
         avatarMapCache = null
         clearBitmapCaches()
         boundAvatarViews.clear()
+        // disable() 会 unhookAll() 摘掉全部头像 hook，所以这里要清掉已安装记录，
+        // 否则再次开启时 ensureAvatarHooks 会以为已装过而跳过，头像不再生效。
+        installedAvatarHooks.clear()
+        // 归拢头像是独立功能：关闭自定义好友头像时仍需保留其 hook。
+        if (folderAvatarActive) ensureAvatarHooks()
         WeLogger.i(TAG, "CustomLocalFriendAvatars disabled, caches cleared")
     }
 

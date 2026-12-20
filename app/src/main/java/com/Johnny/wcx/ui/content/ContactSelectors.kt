@@ -1034,7 +1034,7 @@ private fun ContactPickerSearch(value: String, onValueChange: (String) -> Unit, 
                     tint = colors.onSurfaceVariant)
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {
-                        Text("搜索昵称或微信号", color = colors.onSurfaceVariant,
+                        Text("搜索昵称、备注或微信号", color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     input()
@@ -1246,9 +1246,8 @@ private fun filterSortedContacts(sorted: List<IWeContact>, query: String): List<
         contact.displayName.contains(query, ignoreCase = true) ||
                 contact.nickname.contains(query, ignoreCase = true) ||
                 contact.wxId.contains(query, ignoreCase = true) ||
-                // 备注名 / 真实微信号：用户常按这两项搜索（备注在 displayName 里带括号，
-                // 单独匹配一次更稳）；群聊/公众号模型没有这两个字段，安全跳过。
-                (contact is WeContact && contact.remarkName.contains(query, ignoreCase = true)) ||
+                // 好友备注与群备注统一匹配；真实微信号仍仅匹配好友模型。
+                contact.remarkName.contains(query, ignoreCase = true) ||
                 (contact is WeContact && contact.customWxId.contains(query, ignoreCase = true))
     }
 }

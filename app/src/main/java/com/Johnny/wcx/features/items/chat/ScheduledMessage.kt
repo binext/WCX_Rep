@@ -9,6 +9,8 @@ import com.Johnny.wcx.ui.content.GlobalImageLoader
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -32,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.semantics.Role
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -585,7 +586,8 @@ object ScheduledMessage : ClickableFeature() {
 
     private fun segmentsSummary(segments: List<MessageSegment>): String {
         if (segments.isEmpty()) return ""
-        val typesStr = segments.joinToString("+") { it.type.description }
+        val typesStr = segments.groupingBy { it.type.description }.eachCount().entries
+            .joinToString("+") { (type, count) -> if (count > 1) "$type×$count" else type }
         return "${segments.size}段消息: $typesStr"
     }
 
@@ -795,11 +797,22 @@ object ScheduledMessage : ClickableFeature() {
     ) {
         var contacts by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
         var contactsLoaded by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            contacts = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+        var contactsLoadFailed by remember { mutableStateOf(false) }
+        var contactsLoadAttempt by remember { mutableStateOf(0) }
+        LaunchedEffect(contactsLoadAttempt) {
+            contactsLoadFailed = false
+            try {
+                contacts = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+                }
+                contactsLoaded = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                contactsLoaded = false
+                contactsLoadFailed = true
+                WeLogger.e(TAG, "failed to load contacts for schedule editor", e)
             }
-            contactsLoaded = true
         }
         var recipients by remember { mutableStateOf(existing?.recipients.orEmpty()) }
         var segments by remember { mutableStateOf(existing?.segments.orEmpty()) }
@@ -813,6 +826,8 @@ object ScheduledMessage : ClickableFeature() {
         var dates by remember { mutableStateOf(existing?.dates.orEmpty()) }
         var editor by remember { mutableStateOf("") }
         var segmentIndex by remember { mutableStateOf(-1) }
+        var imagePreviewIndex by remember { mutableStateOf(-1) }
+        var imagePreviewFromGrid by remember { mutableStateOf(false) }
 
         // 子编辑器与主编辑器互斥显示，不在同一 Compose 窗口叠两张卡片，避免贴边与重复标题。
         when (editor) {
@@ -866,6 +881,43 @@ object ScheduledMessage : ClickableFeature() {
                 DateSelectionDialog(dates, onDismiss = { editor = "" }) { dates = it; editor = "" }
                 return
             }
+            "images" -> {
+                ScheduleImageGrid(segments,
+                    onOpen = { index ->
+                        imagePreviewIndex = index
+                        imagePreviewFromGrid = true
+                        editor = "imagePreview"
+                    },
+                    onRemove = { index -> segments = segments.filterIndexed { i, _ -> i != index } },
+                    onDismiss = { editor = "" },
+                )
+                return
+            }
+            "imagePreview" -> {
+                val imageIndices = segments.indices.filter { segments[it].type == MessageType.IMAGE }
+                val position = imageIndices.indexOf(imagePreviewIndex)
+                val closePreview = { editor = if (imagePreviewFromGrid) "images" else "" }
+                if (position !in imageIndices.indices) {
+                    LaunchedEffect(Unit) { closePreview() }
+                } else {
+                    ScheduleImagePreview(
+                        segment = segments[imagePreviewIndex],
+                        position = position,
+                        count = imageIndices.size,
+                        onPrevious = { imagePreviewIndex = imageIndices[position - 1] },
+                        onNext = { imagePreviewIndex = imageIndices[position + 1] },
+                        onRemove = {
+                            // 仅修改编辑草稿；保存成功后由 replaceSchedule 释放未引用附件。
+                            segments = segments.filterIndexed { i, _ -> i != imagePreviewIndex }
+                            val remaining = segments.indices.filter { segments[it].type == MessageType.IMAGE }
+                            if (remaining.isEmpty()) closePreview()
+                            else imagePreviewIndex = remaining[position.coerceAtMost(remaining.lastIndex)]
+                        },
+                        onDismiss = closePreview,
+                    )
+                }
+                return
+            }
             "segment" -> {
                 SegmentEditorDialog(segments.getOrNull(segmentIndex), { editor = "" }) { edited ->
                     segments = if (segmentIndex in segments.indices) {
@@ -883,10 +935,17 @@ object ScheduledMessage : ClickableFeature() {
                 AppearanceSettingsColumn {
                     AppearanceSettingsSection("发送对象") {
                         Row(
-                            Modifier.fillMaxWidth().clickable(enabled = contactsLoaded) { editor = "contacts" },
+                            Modifier.fillMaxWidth().clickable(enabled = contactsLoaded || contactsLoadFailed) {
+                                if (contactsLoadFailed) contactsLoadAttempt++ else editor = "contacts"
+                            },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (!contactsLoaded) "正在读取联系人…" else if (recipients.isEmpty()) "选择好友或群聊" else "已选 ${recipients.size} 个对象",
+                            Text(when {
+                                contactsLoadFailed -> "联系人读取失败，点击重试"
+                                !contactsLoaded -> "正在读取联系人…"
+                                recipients.isEmpty() -> "选择好友或群聊"
+                                else -> "已选 ${recipients.size} 个对象"
+                            },
                                 Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             Icon(MaterialSymbols.Outlined.Chevron_right, "选择发送对象", Modifier.size(20.dp))
                         }
@@ -942,12 +1001,22 @@ object ScheduledMessage : ClickableFeature() {
                         }
                     }
                     AppearanceSettingsSection("消息内容（${segments.size} 段）") {
+                        val imageCount = segments.count { it.type == MessageType.IMAGE }
+                        if (imageCount > 0) {
+                            CompactEntry("管理图片", "${imageCount} 张") { editor = "images" }
+                        }
                         if (segments.isNotEmpty()) {
                             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 items(segments.size) { index ->
                                     val segment = segments[index]
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (segment.requiresFile()) SegmentThumb(segment, onOpen = { previewSegment = it })
+                                        if (segment.requiresFile()) SegmentThumb(segment, onOpen = {
+                                            if (it.type == MessageType.IMAGE) {
+                                                imagePreviewIndex = index
+                                                imagePreviewFromGrid = false
+                                                editor = "imagePreview"
+                                            } else previewSegment = it
+                                        })
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text("${index + 1}. ${segment.displayLabel()}", maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -1039,22 +1108,93 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    /** 图片段点开看大图；视频和文件交给系统播放器/查看器。 */
+    /** 图片网格与主编辑器互斥显示，消息段顺序不受图片筛选影响。 */
+    @Composable
+    private fun ScheduleImageGrid(
+        segments: List<MessageSegment>,
+        onOpen: (Int) -> Unit,
+        onRemove: (Int) -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        val images = segments.withIndex().filter { it.value.type == MessageType.IMAGE }
+        AlertDialogContent(
+            title = { Text("管理图片（${images.size} 张）") },
+            text = {
+                if (images.isEmpty()) {
+                    Text("没有图片", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(images.chunked(3)) { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { (index, segment) ->
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { onOpen(index) }, contentAlignment = Alignment.Center) {
+                                            if (File(segment.filePath).isFile) {
+                                                AsyncImage(model = File(segment.filePath), contentDescription = segment.displayLabel(),
+                                                    imageLoader = GlobalImageLoader, contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize())
+                                            } else {
+                                                Icon(MaterialSymbols.Outlined.Broken_image, "附件已缺失")
+                                            }
+                                        }
+                                        IconButton(onClick = { onRemove(index) }) {
+                                            Icon(MaterialSymbols.Outlined.Delete, "删除第${index + 1}段图片",
+                                                tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onDismiss) { Text("完成") } },
+        )
+    }
+
+    @Composable
+    private fun ScheduleImagePreview(
+        segment: MessageSegment,
+        position: Int,
+        count: Int,
+        onPrevious: () -> Unit,
+        onNext: () -> Unit,
+        onRemove: () -> Unit,
+        onDismiss: () -> Unit,
+    ) {
+        AlertDialogContent(
+            title = { Text("图片 ${position + 1}/$count") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black), contentAlignment = Alignment.Center) {
+                        if (File(segment.filePath).isFile) {
+                            AsyncImage(model = File(segment.filePath), contentDescription = segment.displayLabel(),
+                                imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize())
+                        } else {
+                            Text("附件已缺失", color = Color.White)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onPrevious, enabled = position > 0) { Text("上一张") }
+                        TextButton(onRemove) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onNext, enabled = position + 1 < count) { Text("下一张") }
+                    }
+                }
+            },
+            confirmButton = { Button(onDismiss) { Text("关闭") } },
+        )
+    }
+
+    /** 视频、语音及文件仍使用系统播放器/查看器。 */
     @Composable
     private fun SegmentPreview(segment: MessageSegment, onDismiss: () -> Unit) {
-        if (segment.type == MessageType.IMAGE) {
-            Dialog(onDismissRequest = onDismiss) {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black)
-                    .clickable { onDismiss() }) {
-                    AsyncImage(
-                        model = File(segment.filePath), contentDescription = segment.displayLabel(),
-                        imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            return
-        }
         LaunchedEffect(segment) { openSegmentExternally(segment); onDismiss() }
     }
 
