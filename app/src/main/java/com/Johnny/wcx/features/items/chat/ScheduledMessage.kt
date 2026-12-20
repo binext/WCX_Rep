@@ -6,10 +6,10 @@ import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.GlobalImageLoader
+import com.Johnny.wcx.ui.content.LocalMediaPreviewDialog
+import com.Johnny.wcx.ui.content.LocalPreviewMedia
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import androidx.compose.foundation.background
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Edit
@@ -838,7 +837,7 @@ object ScheduledMessage : ClickableFeature() {
         var dates by remember { mutableStateOf(existing?.dates.orEmpty()) }
         var editor by remember { mutableStateOf("") }
         var segmentIndex by remember { mutableStateOf(-1) }
-        var imagePreviewIndex by remember { mutableStateOf(-1) }
+        var mediaPreviewIndex by remember { mutableStateOf(-1) }
 
         // 子编辑器与主编辑器互斥显示，不在同一 Compose 窗口叠两张卡片，避免贴边与重复标题。
         when (editor) {
@@ -984,8 +983,8 @@ object ScheduledMessage : ClickableFeature() {
                                     val segment = segments[index]
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (segment.requiresFile()) SegmentThumb(segment, onOpen = {
-                                            if (it.type == MessageType.IMAGE) {
-                                                imagePreviewIndex = index
+                                            if (it.type == MessageType.IMAGE || it.type == MessageType.VIDEO) {
+                                                mediaPreviewIndex = index
                                             } else previewSegment = it
                                         })
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1050,13 +1049,22 @@ object ScheduledMessage : ClickableFeature() {
                 }) { Text("保存任务") }
             },
         )
-        if (imagePreviewIndex >= 0) {
-            val images = segments.withIndex().filter { it.value.type == MessageType.IMAGE }
-            val initialPage = images.indexOfFirst { it.index == imagePreviewIndex }
+        if (mediaPreviewIndex >= 0) {
+            val media = segments.withIndex().filter {
+                it.value.type == MessageType.IMAGE || it.value.type == MessageType.VIDEO
+            }
+            val initialPage = media.indexOfFirst { it.index == mediaPreviewIndex }
             if (initialPage >= 0) {
-                ScheduleImagePreview(images.map { it.value }, initialPage) { imagePreviewIndex = -1 }
+                LocalMediaPreviewDialog(
+                    media = media.map { (_, segment) ->
+                        LocalPreviewMedia(segment.filePath, segment.displayLabel(), segment.type == MessageType.VIDEO)
+                    },
+                    initialPage = initialPage,
+                    onDismiss = { mediaPreviewIndex = -1 },
+                    onOpenExternal = { page -> openSegmentExternally(media[page].value) },
+                )
             } else {
-                LaunchedEffect(Unit) { imagePreviewIndex = -1 }
+                LaunchedEffect(Unit) { mediaPreviewIndex = -1 }
             }
         }
         previewSegment?.let { SegmentPreview(it) { previewSegment = null } }
@@ -1093,59 +1101,7 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    /** 保留原黑底圆角图片预览。多张图片按消息段顺序左右滑动，不改变草稿内容。 */
-    @Composable
-    private fun ScheduleImagePreview(
-        images: List<MessageSegment>,
-        initialPage: Int,
-        onDismiss: () -> Unit,
-    ) {
-        if (images.isEmpty()) return
-        val pagerState = rememberPagerState(initialPage = initialPage) { images.size }
-        Dialog(onDismissRequest = onDismiss) {
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black)
-                    .clickable { onDismiss() },
-            ) {
-                if (images.size == 1) {
-                    PreviewImage(images.first())
-                } else {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 520.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) { page ->
-                        PreviewImage(images[page])
-                    }
-                    Text(
-                        text = "${pagerState.currentPage + 1}/${images.size}",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
-                            .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun PreviewImage(segment: MessageSegment) {
-        if (File(segment.filePath).isFile) {
-            AsyncImage(
-                model = File(segment.filePath), contentDescription = segment.displayLabel(),
-                imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                Text("附件已缺失", color = Color.White)
-            }
-        }
-    }
-
-    /** 视频、语音及文件仍使用系统播放器/查看器。 */
+    /** 语音及普通文件仍使用系统播放器/查看器。 */
     @Composable
     private fun SegmentPreview(segment: MessageSegment, onDismiss: () -> Unit) {
         LaunchedEffect(segment) { openSegmentExternally(segment); onDismiss() }
