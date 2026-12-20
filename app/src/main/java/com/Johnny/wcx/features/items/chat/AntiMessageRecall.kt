@@ -190,17 +190,18 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
      * 直接 `as? Number` 在某些列上会得到 null，导致「是不是自己发的」判断失效 ——
      * 表现出来就是关了「防撤回自己的消息」仍然拦自己的撤回。这里统一兜住。
      */
-    // 兼容 <newmsgid>123</newmsgid>、newmsgid>123 以及 CDATA 包裹的写法
-    private val revokeNewMsgIdRegex = Regex("newmsgid[^0-9]{0,24}(\\d{6,})")
+    private fun parseRevokeNewMsgId(xml: String): Long? = RecallXml.parse(xml)?.id
 
-    /**
-     * 从 revokemsg 的 XML 里取「被撤回那条消息」的 msgSvrId。
-     *
-     * 之前依赖解析结果里的 `$.sysmsg.$type` 和 `.sysmsg.revokemsg.newmsgid`，
-     * 但在 8.0.79 上实测 `type` 恒为 null，整条 XML 分支从来没执行过。自己解析最稳。
-     */
-    private fun parseRevokeNewMsgId(xml: String): Long? =
-        revokeNewMsgIdRegex.find(xml)?.groupValues?.get(1)?.toLongOrNull()
+    // Rate-limit malformed real commands; never print their XML, message content or IDs.
+    private val lastInvalidRevokeLog = java.util.concurrent.atomic.AtomicLong(-60_000L)
+
+    private fun logInvalidRevoke(result: RecallXml.Result) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastInvalidRevokeLog.get()
+        if (now - last >= 60_000L && lastInvalidRevokeLog.compareAndSet(last, now)) {
+            WeLogger.w(TAG, "revoke XML skipped: reason=${result.reason}, hasNewMsgId=${result.hasNewMsgId}")
+        }
+    }
 
     /** 取 revokemsg 里的 replacemsg（微信生成的「谁撤回了一条消息」文案）。 */
     private fun parseReplaceMsg(xml: String): String {
@@ -589,11 +590,9 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
     override fun onParse(param: XC_MethodHook.MethodHookParam, result: MutableMap<String, Any?>) {
         val args = param.args
         val xmlContent = args[0] as? String ?: return
-        if (!xmlContent.contains("revokemsg")) return
-
-        // 不依赖微信解析结果（8.0.79 上 `$.sysmsg.$type` 恒为 null），直接自己从 XML 取 newmsgid。
-        val newMsgId = parseRevokeNewMsgId(xmlContent) ?: run {
-            WeLogger.w(TAG, "xml revokemsg seen but newmsgid missing")
+        val revoke = RecallXml.parse(xmlContent, result) ?: return
+        val newMsgId = revoke.id ?: run {
+            logInvalidRevoke(revoke)
             return
         }
 
@@ -623,6 +622,8 @@ object AntiMessageRecall : ClickableFeature(), WeXmlParserApi.IAfterParseListene
 
             // 到这里才确定要拦：先阻止微信自己插提示，再缓存快照、按样式展示。
             result[TYPE_KEY] = null
+            // Some host versions use a leading dot instead of a literal dollar.
+            if (result.containsKey(".sysmsg.\$type")) result[".sysmsg.\$type"] = null
             runCatching { cacheRawSnapshot(newMsgId) }
 
             if (displayStyle == STYLE_LEGACY) {

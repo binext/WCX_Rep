@@ -16,6 +16,7 @@ import com.Johnny.wcx.dexkit.dsl.dexMethod
 import com.Johnny.wcx.features.api.core.models.SelfProfileField
 import com.Johnny.wcx.features.api.core.models.WeContact
 import com.Johnny.wcx.features.api.core.models.WeGroup
+import com.Johnny.wcx.features.api.core.models.formatGroupDisplayName
 import com.Johnny.wcx.features.api.core.models.WeMessage
 import com.Johnny.wcx.features.api.core.models.WeOfficialAccount
 import com.Johnny.wcx.features.api.core.models.OfficialAccountKind
@@ -233,7 +234,7 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
 
         // 基础字段 - 群聊查询常用字段
         const val GROUP_FIELDS =
-            "r.username, r.nickname, r.pyInitial, r.quanPin, i.reserved2 AS avatarUrl"
+            "r.username, r.nickname, r.conRemark, r.pyInitial, r.quanPin, i.reserved2 AS avatarUrl"
 
         // 基础字段 - 公众号查询常用字段
         const val OFFICIAL_ACCOUNT_FIELDS =
@@ -747,7 +748,8 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
                 nickname = row.str("nickname"),
                 nicknameShortPinyin = row.str("pyInitial"),
                 nicknamePinyin = row.str("quanPin"),
-                avatarUrl = row.str("avatarUrl")
+                avatarUrl = row.str("avatarUrl"),
+                remarkName = row.str("conRemark")
             )
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to get group; wxid=$wxId", e)
@@ -784,7 +786,8 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
             val row = result[0]
             val conRemark = row.str("conRemark")
             val nickname = row.str("nickname")
-            return conRemark.ifEmpty { nickname.ifEmpty { convId } }
+            return if (isGroup) formatGroupDisplayName(nickname, conRemark, convId)
+            else conRemark.ifEmpty { nickname.ifEmpty { convId } }
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to get display name; wxid=$convId", e)
             return convId
@@ -801,7 +804,8 @@ object WeDatabaseApi : ApiFeature(), IResolveDex {
                 nickname = row.str("nickname"),
                 nicknameShortPinyin = row.str("pyInitial"),
                 nicknamePinyin = row.str("quanPin"),
-                avatarUrl = row.str("avatarUrl")
+                avatarUrl = row.str("avatarUrl"),
+                remarkName = row.str("conRemark")
             )
         }
     }

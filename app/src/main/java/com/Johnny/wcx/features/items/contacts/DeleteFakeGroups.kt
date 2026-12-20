@@ -90,7 +90,7 @@ object DeleteFakeGroups : ClickableFeature() {
                         thread(name = "DeleteFakeGroupsThread") {
                             deleteFakeGroups(
                                 selectedIds,
-                                fakeGroups.associate { it.wxId to it.nickname },
+                                fakeGroups.associate { it.wxId to it.displayName },
                             )
                             runOnUiThread {
                                 showToast(
@@ -188,7 +188,7 @@ object DeleteFakeGroups : ClickableFeature() {
         return try {
             val cursor = WeDatabaseApi.rawQuery(
                 """
-                SELECT r.username, r.nickname, r.pyInitial, r.quanPin, i.reserved2 AS avatarUrl
+                SELECT r.username, r.nickname, r.pyInitial, r.quanPin, i.reserved2 AS avatarUrl, r.conRemark
                 FROM rcontact r
                 LEFT JOIN img_flag i ON r.username = i.username
                 WHERE r.username LIKE '%@chatroom%'
@@ -204,7 +204,8 @@ object DeleteFakeGroups : ClickableFeature() {
                         nickname = c.getString(1) ?: "",
                         nicknameShortPinyin = c.getString(2) ?: "",
                         nicknamePinyin = c.getString(3) ?: "",
-                        avatarUrl = c.getString(4) ?: ""
+                        avatarUrl = c.getString(4) ?: "",
+                        remarkName = c.getString(5) ?: ""
                     )
                 }
             }

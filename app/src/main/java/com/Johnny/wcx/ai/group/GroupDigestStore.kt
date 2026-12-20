@@ -1,6 +1,7 @@
 package com.Johnny.wcx.ai.group
 
 import com.Johnny.wcx.BuildConfig
+import com.Johnny.wcx.features.api.core.WeDatabaseApi
 import com.Johnny.wcx.ai.AiProfileStore
 import com.Johnny.wcx.utils.WeLogger
 import kotlinx.serialization.decodeFromString
@@ -157,6 +158,12 @@ object GroupDigestStore {
         }
         cachedIndex = index
         return index
+    }
+
+    /** UI-only view of cached entries, resolving current group remarks on the IO thread. */
+    fun loadDisplayGroups(): List<GroupSummary> = loadIndex().groups.map { group ->
+        val name = runCatching { WeDatabaseApi.getGroup(group.groupId)?.displayName }.getOrNull()
+        if (name.isNullOrBlank()) group else group.copy(name = name)
     }
 
     @Synchronized

@@ -6,6 +6,8 @@ import com.Johnny.wcx.ui.content.AppearanceSettingsSection
 import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.GlobalImageLoader
+import com.Johnny.wcx.ui.content.LocalMediaPreviewDialog
+import com.Johnny.wcx.ui.content.LocalPreviewMedia
 import com.Johnny.wcx.features.api.core.models.IWeContact
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -27,12 +29,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.semantics.Role
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -103,6 +105,7 @@ import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import com.Johnny.wcx.utils.fs.KnownPaths
 import com.Johnny.wcx.utils.fs.createDirsSafe
+import com.Johnny.wcx.utils.strings.isGroupChatWxId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,7 +140,7 @@ object ScheduledMessage : ClickableFeature() {
     private const val EXTRA_SCHEDULE_ID = "schedule_id"
     private const val EXTRA_SLOT = "schedule_slot"
 
-    /** 无引用附件的回收宽限：删段、删任务后 24 小时内不立刻删文件。 */
+    /** 异常退出后遗留的无引用附件，保留 24 小时作为兜底扫描的宽限期。 */
     private const val ORPHAN_MEDIA_GRACE_MS = 24L * 60 * 60 * 1000
 
     /**
@@ -531,25 +534,141 @@ object ScheduledMessage : ClickableFeature() {
         true
     }
 
+    private fun mediaPaths(segments: List<MessageSegment>): Set<String> =
+        segments.mapNotNull { it.filePath.takeIf(String::isNotBlank) }.toSet()
+
+    // All draft registrations, ownership changes and reference checks use the same lock as
+    // schedule persistence. Different task editors may be open at the same time.
+    private val activeDrafts = mutableSetOf<DraftAttachmentSession>()
+
+    private class DraftAttachmentSession(initial: List<MessageSegment>) {
+        private val created = mutableSetOf<String>()
+        private var mainPaths = mediaPaths(initial)
+        private var pendingPaths = emptySet<String>()
+        private var child: Any? = null
+        private var closed = false
+
+        fun open(): Unit = synchronized(scheduleLock) {
+            if (!closed) activeDrafts.add(this)
+        }
+
+        fun references(): Set<String> = mainPaths + pendingPaths
+
+        fun startChild(token: Any, initial: List<PickedFile>): Unit = synchronized(scheduleLock) {
+            if (!closed) {
+                child = token
+                pendingPaths = initial.map { it.path }.toSet()
+                sweepUnusedLocked()
+            }
+        }
+
+        /** Called only for files newly copied by the picker, never for a persisted attachment. */
+        fun acceptPicked(token: Any, files: List<PickedFile>, stillCurrent: Boolean): Boolean {
+            val paths = files.map { it.path }.toSet()
+            val accepted = synchronized(scheduleLock) {
+                if (closed || child !== token || !stillCurrent) false
+                else {
+                    created.addAll(paths)
+                    pendingPaths = paths
+                    sweepUnusedLocked()
+                    true
+                }
+            }
+            // The picker can return after the user changed type, selected again or exited.
+            if (!accepted) releaseMedia(paths)
+            return accepted
+        }
+
+        fun clearPending(token: Any): Unit = synchronized(scheduleLock) {
+            if (!closed && child === token) {
+                pendingPaths = emptySet()
+                sweepUnusedLocked()
+            }
+        }
+
+        fun endChild(token: Any): Unit = synchronized(scheduleLock) {
+            if (!closed && child === token) {
+                child = null
+                pendingPaths = emptySet()
+                sweepUnusedLocked()
+            }
+        }
+
+        fun updateMain(segments: List<MessageSegment>): Unit = synchronized(scheduleLock) {
+            if (!closed) {
+                mainPaths = mediaPaths(segments)
+                sweepUnusedLocked()
+            }
+        }
+
+        private fun sweepUnusedLocked() {
+            val unused = created - references()
+            created.removeAll(unused)
+            releaseMedia(unused)
+        }
+
+        fun close(): Unit = synchronized(scheduleLock) {
+            if (closed) return@synchronized
+            closed = true
+            activeDrafts.remove(this)
+            child = null
+            mainPaths = emptySet()
+            pendingPaths = emptySet()
+            // A successful save is already persisted before disposal; shared/saved files are
+            // retained by the final reference check. A failed save keeps this editor alive.
+            val unused = created.toSet()
+            created.clear()
+            releaseMedia(unused)
+        }
+    }
+
     /**
-     * 释放明确不再需要的附件：只删没有任何任务引用的路径。删除任务、替换消息段这类
-     * 用户已经表达"不要了"的动作走这里，立即生效；面板打开时的兜底扫描另有宽限期。
+     * Read the durable reference set too: if a previous atomic write failed during verification,
+     * memory alone may not reflect what is actually on disk. If persistence is unreadable,
+     * refuse cleanup rather than guessing which attachments belong to tasks.
      */
+    private fun persistedMediaPathsOrNull(): Set<String>? {
+        return try {
+            json.decodeFromString<List<ScheduleConfig>>(storage.readFully().decodeToString())
+                .flatMap { it.segments }.let(::mediaPaths)
+        } catch (_: java.io.FileNotFoundException) {
+            if (storage.baseFile.exists() || File(storage.baseFile.path + ".bak").exists() ||
+                File(storage.baseFile.path + ".new").exists()) null
+            else emptySet()
+        } catch (e: Exception) {
+            WeLogger.w(TAG, "无法核对附件持久化引用，暂停附件清理", e)
+            null
+        }
+    }
+
+    /** Both immediate release and orphan scanning use this final guarded deletion path. */
+    private fun deleteUnreferencedMedia(candidates: Set<String>, olderThan: Long? = null) {
+        if (candidates.isEmpty()) return
+        synchronized(scheduleLock) {
+            val referenced = schedules.flatMap { it.segments }.let(::mediaPaths).toMutableSet()
+            if (storageLoadFailed) return@synchronized
+            referenced.addAll(persistedMediaPathsOrNull() ?: return@synchronized)
+            activeDrafts.forEach { referenced.addAll(it.references()) }
+            val normalizedReferences = referenced.mapNotNull { path ->
+                runCatching { File(path).toPath().toAbsolutePath().normalize() }.getOrNull()
+            }.toSet()
+            val root = mediaDir.toAbsolutePath().normalize()
+            for (candidate in candidates) {
+                runCatching {
+                    val path = File(candidate).toPath().toAbsolutePath().normalize()
+                    if (path.parent != root || !path.fileName.toString().startsWith("sched_")) return@runCatching
+                    if (path in normalizedReferences || Files.isSymbolicLink(path) || !Files.isRegularFile(path)) return@runCatching
+                    if (olderThan != null && Files.getLastModifiedTime(path).toMillis() >= olderThan) return@runCatching
+                    if (Files.deleteIfExists(path)) WeLogger.i(TAG, "已释放附件 ${path.fileName}")
+                }.onFailure { WeLogger.w(TAG, "释放定时任务附件失败", it) }
+            }
+        }
+    }
+
     private fun releaseMedia(paths: Collection<String>) {
         val candidates = paths.filter { it.isNotBlank() }.toSet()
         if (candidates.isEmpty()) return
-        CoroutineScope(Dispatchers.IO).launch {
-            val referenced = schedules.asSequence()
-                .flatMap { it.segments.asSequence() }
-                .mapNotNull { it.filePath.takeIf(String::isNotBlank) }
-                .toSet()
-            for (path in candidates) {
-                if (path in referenced) continue
-                if (runCatching { File(path).delete() }.getOrDefault(false)) {
-                    WeLogger.i(TAG, "已释放附件 ${path.substringAfterLast('/')}")
-                }
-            }
-        }
+        CoroutineScope(Dispatchers.IO).launch { deleteUnreferencedMedia(candidates) }
     }
 
     private fun MessageSegment.requiresFile(): Boolean =
@@ -585,7 +704,8 @@ object ScheduledMessage : ClickableFeature() {
 
     private fun segmentsSummary(segments: List<MessageSegment>): String {
         if (segments.isEmpty()) return ""
-        val typesStr = segments.joinToString("+") { it.type.description }
+        val typesStr = segments.groupingBy { it.type.description }.eachCount().entries
+            .joinToString("+") { (type, count) -> if (count > 1) "$type×$count" else type }
         return "${segments.size}段消息: $typesStr"
     }
 
@@ -636,6 +756,8 @@ object ScheduledMessage : ClickableFeature() {
     }
 
     private fun FragmentActivity.copyUriToCache(uri: Uri, type: MessageType): PickedFile? {
+        var partialPath: String? = null
+        var completed = false
         return try {
             val resolver = contentResolver
             val displayName = resolver.query(
@@ -649,6 +771,7 @@ object ScheduledMessage : ClickableFeature() {
             } ?: "picked_${System.currentTimeMillis()}"
             val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "picked_file" }
             val destFile = mediaDir.resolve("sched_${UUID.randomUUID()}_$safeName")
+            partialPath = destFile.absolutePathString()
             resolver.openInputStream(uri)?.use { input ->
                 Files.copy(input, destFile, StandardCopyOption.REPLACE_EXISTING)
             } ?: run {
@@ -657,35 +780,30 @@ object ScheduledMessage : ClickableFeature() {
             }
             val size = runCatching { Files.size(destFile) }.getOrDefault(0L)
             WeLogger.i(TAG, "定时任务附件已落盘 name=$safeName size=$size")
+            completed = true
             PickedFile(destFile.absolutePathString(), safeName, size)
         } catch (e: Exception) {
             WeLogger.e(TAG, "copyUriToCache failed for type=$type", e)
             null
+        } finally {
+            if (!completed) partialPath?.let { releaseMedia(listOf(it)) }
         }
     }
 
-    /**
-     * 回收不再被任何任务引用的附件。只动自己写的 sched_ 文件，且给 24 小时宽限：
-     * 刚删掉的段可能只是被另一条任务重排引用，立刻删会误伤。
-     */
+    /** Abnormal exits may leave untracked drafts. Only scan old, module-owned files. */
     private fun cleanupOrphanMedia() {
         runCatching {
-            val referenced = schedules.asSequence()
-                .flatMap { it.segments.asSequence() }
-                .mapNotNull { it.filePath.takeIf(String::isNotBlank) }
-                .toSet()
             val cutoff = System.currentTimeMillis() - ORPHAN_MEDIA_GRACE_MS
+            val candidates = mutableSetOf<String>()
             Files.list(mediaDir).use { paths ->
                 paths.forEach { path ->
-                    val name = path.fileName.toString()
-                    if (!Files.isRegularFile(path) || !name.startsWith("sched_")) return@forEach
-                    if (path.absolutePathString() in referenced) return@forEach
-                    if (runCatching { Files.getLastModifiedTime(path).toMillis() }.getOrDefault(0L) >= cutoff) return@forEach
-                    if (runCatching { Files.deleteIfExists(path) }.getOrDefault(false)) {
-                        WeLogger.i(TAG, "回收无引用附件 name=$name")
-                    }
+                    if (path.fileName.toString().startsWith("sched_") &&
+                        Files.isRegularFile(path) && !Files.isSymbolicLink(path) &&
+                        runCatching { Files.getLastModifiedTime(path).toMillis() < cutoff }.getOrDefault(false)
+                    ) candidates.add(path.absolutePathString())
                 }
             }
+            deleteUnreferencedMedia(candidates, olderThan = cutoff)
         }.onFailure { WeLogger.w(TAG, "清理定时任务附件失败", it) }
     }
 
@@ -698,8 +816,8 @@ object ScheduledMessage : ClickableFeature() {
             if (lastDay) listOf("最后一天") else emptyList()).joinToString("、")
         SchedulePeriod.DATES -> "指定日期 · ${dates.size} 天"
     }
-    private fun ScheduleConfig.recipientLabel(): String =
-        recipients.take(2).joinToString("、") { it.name } +
+    private fun ScheduleConfig.recipientLabel(groupNames: Map<String, String>): String =
+        recipients.take(2).joinToString("、") { groupNames[it.wxId] ?: it.name } +
             if (recipients.size > 2) "等${recipients.size}个对象" else ""
     private fun nextTimeLabel(value: Long): String = Instant.ofEpochMilli(value)
         .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
@@ -712,11 +830,21 @@ object ScheduledMessage : ClickableFeature() {
             var editingSchedule by remember { mutableStateOf<ScheduleConfig?>(null) }
             var pendingDeletion by remember { mutableStateOf<ScheduleConfig?>(null) }
             val visibleSchedules by scheduleState.collectAsState()
+            val groupIds = visibleSchedules.flatMap { it.recipients }.map { it.wxId }
+                .filter { it.isGroupChatWxId }.distinct()
+            var groupNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+            LaunchedEffect(groupIds) {
+                groupNames = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    groupIds.mapNotNull { id ->
+                        runCatching { WeDatabaseApi.getGroup(id)?.displayName }.getOrNull()?.let { id to it }
+                    }.toMap()
+                }
+            }
             val deletion = pendingDeletion
             when {
                 deletion != null -> AlertDialogContent(
                     title = { Text("删除定时任务？") },
-                    text = { Text("发给 ${deletion.recipientLabel()} 的任务将被取消。") },
+                    text = { Text("发给 ${deletion.recipientLabel(groupNames)} 的任务将被取消。") },
                     dismissButton = { TextButton({ pendingDeletion = null }) { Text("取消") } },
                     confirmButton = {
                         Button(onClick = {
@@ -756,7 +884,7 @@ object ScheduledMessage : ClickableFeature() {
                                     },
                                     supportingContent = {
                                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text(schedule.recipientLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(schedule.recipientLabel(groupNames), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(segmentsSummary(schedule.segments), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(when {
                                                 schedule.enabled && schedule.nextSendTime > 0 -> "下次发送：${nextTimeLabel(schedule.nextSendTime)}"
@@ -795,14 +923,30 @@ object ScheduledMessage : ClickableFeature() {
     ) {
         var contacts by remember { mutableStateOf<List<IWeContact>>(emptyList()) }
         var contactsLoaded by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            contacts = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+        var contactsLoadFailed by remember { mutableStateOf(false) }
+        var contactsLoadAttempt by remember { mutableStateOf(0) }
+        LaunchedEffect(contactsLoadAttempt) {
+            contactsLoadFailed = false
+            try {
+                contacts = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
+                }
+                contactsLoaded = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                contactsLoaded = false
+                contactsLoadFailed = true
+                WeLogger.e(TAG, "failed to load contacts for schedule editor", e)
             }
-            contactsLoaded = true
         }
         var recipients by remember { mutableStateOf(existing?.recipients.orEmpty()) }
         var segments by remember { mutableStateOf(existing?.segments.orEmpty()) }
+        val draft = remember { DraftAttachmentSession(existing?.segments.orEmpty()) }
+        DisposableEffect(draft) {
+            draft.open()
+            onDispose { draft.close() }
+        }
         var previewSegment by remember { mutableStateOf<MessageSegment?>(null) }
         var hour by remember { mutableStateOf(existing?.hour ?: 9) }
         var minute by remember { mutableStateOf(existing?.minute ?: 0) }
@@ -813,6 +957,7 @@ object ScheduledMessage : ClickableFeature() {
         var dates by remember { mutableStateOf(existing?.dates.orEmpty()) }
         var editor by remember { mutableStateOf("") }
         var segmentIndex by remember { mutableStateOf(-1) }
+        var mediaPreviewIndex by remember { mutableStateOf(-1) }
 
         // 子编辑器与主编辑器互斥显示，不在同一 Compose 窗口叠两张卡片，避免贴边与重复标题。
         when (editor) {
@@ -867,10 +1012,11 @@ object ScheduledMessage : ClickableFeature() {
                 return
             }
             "segment" -> {
-                SegmentEditorDialog(segments.getOrNull(segmentIndex), { editor = "" }) { edited ->
+                SegmentEditorDialog(segments.getOrNull(segmentIndex), draft, { editor = "" }) { edited ->
                     segments = if (segmentIndex in segments.indices) {
                         segments.take(segmentIndex) + edited + segments.drop(segmentIndex + 1)
                     } else segments + edited
+                    draft.updateMain(segments)
                     editor = ""
                 }
                 return
@@ -883,10 +1029,17 @@ object ScheduledMessage : ClickableFeature() {
                 AppearanceSettingsColumn {
                     AppearanceSettingsSection("发送对象") {
                         Row(
-                            Modifier.fillMaxWidth().clickable(enabled = contactsLoaded) { editor = "contacts" },
+                            Modifier.fillMaxWidth().clickable(enabled = contactsLoaded || contactsLoadFailed) {
+                                if (contactsLoadFailed) contactsLoadAttempt++ else editor = "contacts"
+                            },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (!contactsLoaded) "正在读取联系人…" else if (recipients.isEmpty()) "选择好友或群聊" else "已选 ${recipients.size} 个对象",
+                            Text(when {
+                                contactsLoadFailed -> "联系人读取失败，点击重试"
+                                !contactsLoaded -> "正在读取联系人…"
+                                recipients.isEmpty() -> "选择好友或群聊"
+                                else -> "已选 ${recipients.size} 个对象"
+                            },
                                 Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             Icon(MaterialSymbols.Outlined.Chevron_right, "选择发送对象", Modifier.size(20.dp))
                         }
@@ -894,15 +1047,18 @@ object ScheduledMessage : ClickableFeature() {
                             Row(Modifier.fillMaxWidth().clickable { if (contactsLoaded) editor = "contacts" },
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 recipients.take(4).forEach { recipient ->
-                                    val avatar = contacts.firstOrNull { it.wxId == recipient.wxId }?.avatarUrl
+                                    val contact = contacts.firstOrNull { it.wxId == recipient.wxId }
+                                    val avatar = contact?.avatarUrl
+                                    val displayName = if (recipient.wxId.isGroupChatWxId) contact?.displayName ?: recipient.name
+                                        else recipient.name
                                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                                         Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
                                             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                            if (avatar.isNullOrBlank()) Text(recipient.name.take(1)) else AsyncImage(
-                                                model = avatar, contentDescription = recipient.name, imageLoader = GlobalImageLoader,
+                                            if (avatar.isNullOrBlank()) Text(displayName.take(1)) else AsyncImage(
+                                                model = avatar, contentDescription = displayName, imageLoader = GlobalImageLoader,
                                                 contentScale = ContentScale.Crop, modifier = Modifier.size(34.dp))
                                         }
-                                        Text(recipient.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                                        Text(displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                     }
                                 }
                                 if (recipients.size > 4) Box(Modifier.weight(1f).height(34.dp), contentAlignment = Alignment.Center) {
@@ -947,7 +1103,11 @@ object ScheduledMessage : ClickableFeature() {
                                 items(segments.size) { index ->
                                     val segment = segments[index]
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (segment.requiresFile()) SegmentThumb(segment, onOpen = { previewSegment = it })
+                                        if (segment.requiresFile()) SegmentThumb(segment, onOpen = {
+                                            if (it.type == MessageType.IMAGE || it.type == MessageType.VIDEO) {
+                                                mediaPreviewIndex = index
+                                            } else previewSegment = it
+                                        })
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text("${index + 1}. ${segment.displayLabel()}", maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -968,7 +1128,10 @@ object ScheduledMessage : ClickableFeature() {
                                         IconButton({ segmentIndex = index; editor = "segment" }, modifier = Modifier.size(30.dp)) {
                                             Icon(MaterialSymbols.Outlined.Edit, "编辑", Modifier.size(17.dp))
                                         }
-                                        IconButton({ segments = segments.filterIndexed { i, _ -> i != index } }, modifier = Modifier.size(30.dp)) {
+                                        IconButton({
+                                            segments = segments.filterIndexed { i, _ -> i != index }
+                                            draft.updateMain(segments)
+                                        }, modifier = Modifier.size(30.dp)) {
                                             Icon(MaterialSymbols.Outlined.Delete, "删除", Modifier.size(17.dp))
                                         }
                                     }
@@ -989,7 +1152,12 @@ object ScheduledMessage : ClickableFeature() {
                     if (segments.isEmpty()) { showToast("请至少添加一个消息段"); return@Button }
                     val schedule = ScheduleConfig(
                         id = existing?.id ?: UUID.randomUUID().toString(),
-                        recipients = recipients.distinctBy { it.wxId },
+                        recipients = recipients.distinctBy { it.wxId }.map { recipient ->
+                            if (recipient.wxId.isGroupChatWxId) {
+                                contacts.firstOrNull { it.wxId == recipient.wxId }?.let { recipient.copy(name = it.displayName) }
+                                    ?: recipient
+                            } else recipient
+                        },
                         hour = hour, minute = minute, period = period,
                         weekdays = weekdays, monthDays = monthDays, lastDay = lastDay, dates = dates,
                         enabled = existing?.enabled ?: true,
@@ -1005,6 +1173,24 @@ object ScheduledMessage : ClickableFeature() {
                 }) { Text("保存任务") }
             },
         )
+        if (mediaPreviewIndex >= 0) {
+            val media = segments.withIndex().filter {
+                it.value.type == MessageType.IMAGE || it.value.type == MessageType.VIDEO
+            }
+            val initialPage = media.indexOfFirst { it.index == mediaPreviewIndex }
+            if (initialPage >= 0) {
+                LocalMediaPreviewDialog(
+                    media = media.map { (_, segment) ->
+                        LocalPreviewMedia(segment.filePath, segment.displayLabel(), segment.type == MessageType.VIDEO)
+                    },
+                    initialPage = initialPage,
+                    onDismiss = { mediaPreviewIndex = -1 },
+                    onOpenExternal = { page -> openSegmentExternally(media[page].value) },
+                )
+            } else {
+                LaunchedEffect(Unit) { mediaPreviewIndex = -1 }
+            }
+        }
         previewSegment?.let { SegmentPreview(it) { previewSegment = null } }
     }
 
@@ -1039,22 +1225,9 @@ object ScheduledMessage : ClickableFeature() {
         }
     }
 
-    /** 图片段点开看大图；视频和文件交给系统播放器/查看器。 */
+    /** 语音及普通文件仍使用系统播放器/查看器。 */
     @Composable
     private fun SegmentPreview(segment: MessageSegment, onDismiss: () -> Unit) {
-        if (segment.type == MessageType.IMAGE) {
-            Dialog(onDismissRequest = onDismiss) {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black)
-                    .clickable { onDismiss() }) {
-                    AsyncImage(
-                        model = File(segment.filePath), contentDescription = segment.displayLabel(),
-                        imageLoader = GlobalImageLoader, contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            return
-        }
         LaunchedEffect(segment) { openSegmentExternally(segment); onDismiss() }
     }
 
@@ -1199,7 +1372,12 @@ object ScheduledMessage : ClickableFeature() {
     }
 
     @Composable
-    private fun SegmentEditorDialog(existing: MessageSegment?, onDismiss: () -> Unit, onConfirm: (List<MessageSegment>) -> Unit) {
+    private fun SegmentEditorDialog(
+        existing: MessageSegment?,
+        draft: DraftAttachmentSession,
+        onDismiss: () -> Unit,
+        onConfirm: (List<MessageSegment>) -> Unit,
+    ) {
         var type by remember { mutableStateOf(existing?.type ?: MessageType.TEXT) }
         var content by remember { mutableStateOf(existing?.content.orEmpty()) }
         var picked by remember {
@@ -1210,6 +1388,12 @@ object ScheduledMessage : ClickableFeature() {
             )
         }
         var duration by remember { mutableStateOf(existing?.duration?.toString() ?: "0") }
+        val token = remember { Any() }
+        var attempt by remember { mutableStateOf(0) }
+        DisposableEffect(draft, token) {
+            draft.startChild(token, picked)
+            onDispose { draft.endChild(token) }
+        }
         AlertDialogContent(
             modifier = Modifier.padding(horizontal = 12.dp),
             title = { Text(if (existing == null) "添加消息段" else "编辑消息段") },
@@ -1222,7 +1406,9 @@ object ScheduledMessage : ClickableFeature() {
                                 Surface(onClick = {
                                     if (type != candidate) {
                                         type = candidate
+                                        attempt++
                                         content = ""; picked = emptyList(); duration = "0"
+                                        draft.clearPending(token)
                                     }
                                 }, modifier = Modifier.weight(1f).height(36.dp), shape = RoundedCornerShape(8.dp),
                                     color = if (type == candidate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
@@ -1237,7 +1423,13 @@ object ScheduledMessage : ClickableFeature() {
                             minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
                     } else {
                         val multiple = type == MessageType.IMAGE || type == MessageType.VIDEO
-                        Button(onClick = { val picking = type; pickMediaFiles(picking) { files -> if (type == picking) picked = files } },
+                        Button(onClick = {
+                            val picking = type
+                            val request = ++attempt
+                            pickMediaFiles(picking) { files ->
+                                if (draft.acceptPicked(token, files, type == picking && attempt == request)) picked = files
+                            }
+                        },
                             modifier = Modifier.fillMaxWidth()) { Text("选择${type.description}" + if (multiple) "（可多选）" else "") }
                         if (picked.isNotEmpty()) Text(
                             "已选 ${picked.size} 个文件\n" + picked.take(2).joinToString("\n") { "${it.displayName}（${formatBytes(it.sizeBytes)}）" } +

@@ -62,7 +62,7 @@ internal fun AiAddGroupSheet(
             runCatching {
                 WeDatabaseApi.getGroups()
                     .filter { it.wxId.isGroupChatWxId }
-                    .sortedBy { it.nickname }
+                    .sortedBy { it.displayName }
             }.getOrDefault(emptyList())
         }
         loading = false
@@ -72,7 +72,7 @@ internal fun AiAddGroupSheet(
         val keyword = query.trim()
         all.asSequence()
             .filter { it.wxId !in existingIds }
-            .filter { keyword.isEmpty() || it.nickname.contains(keyword, ignoreCase = true) }
+            .filter { keyword.isEmpty() || it.displayName.contains(keyword, ignoreCase = true) || it.wxId.contains(keyword, ignoreCase = true) }
             .toList()
     }
 
@@ -80,7 +80,7 @@ internal fun AiAddGroupSheet(
         AiTextInput(
             value = query,
             onValueChange = { query = it },
-            placeholder = "搜索群名",
+            placeholder = "搜索群名、备注或群号",
         )
 
         when {
@@ -107,10 +107,10 @@ internal fun AiAddGroupSheet(
                             onCheckedChange = null,
                             colors = CheckboxDefaults.colors(checkedColor = WxPalette.Primary),
                         )
-                        AiAvatar(model = group.avatarUrl, name = group.nickname, size = 36)
+                        AiAvatar(model = group.avatarUrl, name = group.displayName, size = 36)
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = group.nickname.ifBlank { group.wxId },
+                            text = group.displayName.ifBlank { group.wxId },
                             fontSize = 14.sp,
                             color = WxPalette.textPrimary(),
                             maxLines = 1,
@@ -148,7 +148,7 @@ internal fun AiAddGroupSheet(
                                 GroupDigestStore.saveConfig(
                                     GroupDigestConfig(
                                         groupId = id,
-                                        name = group.nickname,
+                                        name = group.displayName,
                                         avatarUrl = group.avatarUrl,
                                         enabled = false,
                                         anchorAt = now,

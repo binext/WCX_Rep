@@ -116,11 +116,13 @@ public final class WeChatContactApi {
         if (TextUtils.isEmpty(wxId)) return "";
         try {
             if (isGroup(wxId)) {
-                String nickname = databaseApi.queryFirstString(
-                        "SELECT nickname FROM rcontact WHERE username=?",
-                        new String[]{wxId},
-                        "nickname");
-                return !TextUtils.isEmpty(nickname) ? nickname : wxId;
+                List<Map<String, Object>> rows = databaseApi.query(
+                        "SELECT nickname, conRemark FROM rcontact WHERE username=? LIMIT 1",
+                        new String[]{wxId});
+                if (rows.isEmpty()) return wxId;
+                Map<String, Object> row = rows.get(0);
+                return com.Johnny.wcx.features.api.core.models.WeContactKt.formatGroupDisplayName(
+                        str(row, "nickname"), str(row, "conRemark"), wxId);
             }
 
             WeChatContact contact = getContact(wxId);

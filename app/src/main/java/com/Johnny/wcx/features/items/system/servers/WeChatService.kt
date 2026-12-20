@@ -125,7 +125,7 @@ object WeChatService {
                     wxId = group.wxId,
                     nickname = group.nickname,
                     customWxId = "",
-                    remarkName = "",
+                    remarkName = group.remarkName,
                     displayName = group.displayName,
                     avatarUrl = group.avatarUrl,
                     type = 0,
@@ -488,7 +488,7 @@ object WeChatService {
                 })
 
         "groups" -> Result.Success(WeDatabaseApi.getGroups().map {
-            ContactInfo(it.wxId, it.nickname)
+            ContactInfo(it.wxId, it.nickname, remarkName = it.remarkName)
         })
 
         "official_accounts" -> Result.Success(WeDatabaseApi.getOfficialAccounts().map {
@@ -552,7 +552,7 @@ object WeChatService {
             .find { it.nickname == displayName || it.remarkName == displayName }
             ?.let { return Result.Success(it.wxId) }
         WeDatabaseApi.getGroups()
-            .find { it.nickname == displayName }
+            .find { it.nickname == displayName || it.remarkName == displayName || it.displayName == displayName }
             ?.let { return Result.Success(it.wxId) }
         WeDatabaseApi.getOfficialAccounts()
             .find { it.nickname == displayName }

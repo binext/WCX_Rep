@@ -52,7 +52,7 @@ fun GroupDigestPanel(onClose: () -> Unit) {
     var openConfig by remember { mutableStateOf<GroupDigestConfig?>(null) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { groups = GroupDigestStore.loadIndex().groups }
+        withContext(Dispatchers.IO) { groups = GroupDigestStore.loadDisplayGroups() }
     }
 
     LaunchedEffect(openId) {
@@ -60,7 +60,7 @@ fun GroupDigestPanel(onClose: () -> Unit) {
         withContext(Dispatchers.IO) {
             GroupDigestStore.markRead(id)
             openConfig = GroupDigestStore.readConfig(id)
-            groups = GroupDigestStore.loadIndex().groups
+            groups = GroupDigestStore.loadDisplayGroups()
         }
     }
 

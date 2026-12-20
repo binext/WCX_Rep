@@ -125,7 +125,7 @@ object ContactExport : ClickableFeature() {
                         val groups = WeDatabaseApi.getGroups()
                         groups.forEach { g ->
                             writer.write(
-                                listOf("群聊", g.wxId, g.nickname, "", "").joinToString(",") { csv(it) }
+                                listOf("群聊", g.wxId, g.nickname, g.remarkName, "").joinToString(",") { csv(it) }
                             )
                             writer.write("\n")
                             groupCount++
