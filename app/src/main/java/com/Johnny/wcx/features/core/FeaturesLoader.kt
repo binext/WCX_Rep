@@ -29,17 +29,15 @@ object FeaturesLoader {
         val allFeatures = FeaturesProvider.ALL_HOOK_ITEMS
         val allDexItems = allFeatures.filterIsInstance<IResolveDex>()
 
-        val outdatedItems = DexCacheManager.getOutdatedItems(allDexItems)
-        val validItems = allDexItems - outdatedItems.toSet()
-
-        if (outdatedItems.isNotEmpty())
-            WeLogger.i(TAG, "found ${validItems.size} valid items, ${outdatedItems.size} outdated items")
-
-        // Load what we can from cache. Items with *some* missing keys are still partially loaded —
-        // their valid delegates work immediately; only the item itself is queued for re-resolution.
+        // 每个功能只读取、解析、校验一次缓存；不改变同步装载和 Hook 注册顺序。
+        val cacheStarted = android.os.SystemClock.elapsedRealtime()
         val cacheFailures = loadDescriptorsFromCache(allDexItems)
-        // 已经适配过、但锚点在本微信版本确实不存在的项：同版本不再重复弹窗（否则无限循环）
-        val (suppressedItems, allBrokenItems) = (outdatedItems + cacheFailures.keys).distinct()
+        val cacheElapsed = android.os.SystemClock.elapsedRealtime() - cacheStarted
+        val failureCounts = cacheFailures.values.groupingBy { it }.eachCount()
+        WeLogger.i(TAG, "DEX cache pass: items=${allDexItems.size}, valid=${allDexItems.size - cacheFailures.size}, failures=$failureCounts, elapsed=${cacheElapsed}ms")
+
+        // 只抑制已成功适配并持久化但仍缺少锚点的项；读取/损坏/哈希变化不抑制。
+        val (suppressedItems, allBrokenItems) = cacheFailures.keys
             .partition {
                 cacheFailures[it] == DexCacheManager.CacheStatus.INCOMPLETE &&
                     DexCacheManager.isSuppressed(it)

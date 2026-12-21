@@ -197,9 +197,6 @@ object DexCacheManager {
         WePrefs.getString(KEY_SUPPRESSED_V2).orEmpty()
             .lineSequence().filter { it.isNotBlank() }.toMutableSet()
 
-    fun getOutdatedItems(items: List<IResolveDex>): List<IResolveDex> =
-        items.filter { !isItemCacheValid(it) }
-
     // ---------------------------------------------------------------------------
 
     private fun getCacheFile(path: String): Path =
