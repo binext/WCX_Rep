@@ -249,6 +249,33 @@ internal class FloatingChatBackdrop(
         return true
     }
 
+    /** 单独的磨砂材质，不运行折射 shader；只对当前条目的采样矩形做模糊。 */
+    private val frostEffect by lazy(LazyThreadSafetyMode.NONE) {
+        RenderEffect.createBlurEffect(10f * density, 10f * density, Shader.TileMode.CLAMP)
+    }
+
+    private var frostConfigured = false
+
+    fun drawFrosted(canvas: Canvas, rect: RectF, radius: Float): Boolean {
+        if (!hasSample || !canvas.isHardwareAccelerated) return false
+        // 这个实例只服务于磨砂卡片，不与液态玻璃实例混用。
+        if (!frostConfigured) {
+            sample.setRenderEffect(frostEffect)
+            frostConfigured = true
+        }
+        outline.rewind()
+        outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
+        val save = canvas.save()
+        try {
+            canvas.clipPath(outline)
+            canvas.translate((captureBounds.left - padding).toFloat(), (captureBounds.top - padding).toFloat())
+            canvas.drawRenderNode(sample)
+        } finally {
+            canvas.restoreToCount(save)
+        }
+        return true
+    }
+
     private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float, softBlur: Boolean) {
         val piece = pieces[pieceIndex++]
         val w = rect.width()

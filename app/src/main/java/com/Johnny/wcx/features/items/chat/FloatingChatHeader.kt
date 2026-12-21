@@ -382,10 +382,12 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     /** 提示条组的动画轮廓: 高度跟随展开/折叠进度, 阴影和行裁剪共用。 */
     private class TipsBarCardOutline : ViewOutlineProvider() {
         var height: Int = 0
+        var customShadow = false
 
         override fun getOutline(view: View, outline: Outline) {
             val r = view.resources.displayMetrics.density * cornerRadiusDp
             outline.setRoundRect(0, 0, view.width, height.coerceAtLeast(1), r)
+            outline.alpha = if (customShadow) 0f else 1f
         }
     }
 
@@ -1794,33 +1796,178 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
      * 展开时镜像 hyi 的 outline、折叠时由动画驱动, 阴影实时跟随卡片而不是框住整张
      * 全高卡; 稳态时高度 = 组高 (真实卡片高)。elevation 用用户设置的固定值。
      */
-    private val tipsCardSurface = FloatingChatNativeSurface()
-    private data class TipsSurface(val dark: Boolean, val transparency: Int, val radius: Int, val drawable: GradientDrawable)
-    private val tipsSurfaces = WeakHashMap<View, TipsSurface>()
+    private val tipsSurfaces = WeakHashMap<View, FrostedTipsSurface>()
 
-    private fun applyTipsSurface(group: View) {
-        val body = tipsBarCardBody(group)
-        val target = body ?: group
-        val dark = group.context.isDarkMode
-        val transparency = surfaceTransparency
-        val radius = cornerRadiusDp
-        val current = tipsSurfaces[target]
-        val drawable = if (current?.dark == dark && current.transparency == transparency && current.radius == radius) {
-            current.drawable
-        } else GradientDrawable().apply {
-            cornerRadius = radius * target.resources.displayMetrics.density
-            setColor((((100 - transparency) * 255 / 100) shl 24) or (if (dark) 0x242424 else 0xFFFFFF))
-            setStroke(target.resources.displayMetrics.density.toInt().coerceAtLeast(1),
-                if (dark) 0x24FFFFFF else 0x18000000)
-            tipsSurfaces[target] = TipsSurface(dark, transparency, radius, this)
+    private class FrostedTipsSurface(private val group: View) : Drawable() {
+        private val native = FloatingChatNativeSurface()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val sampleBounds = Rect()
+        private val shadow = FloatingChatShadow(group) { group.background === this && group.isShown }
+        private var backdrop: FloatingChatBackdrop? = null
+        private var observer: ViewTreeObserver? = null
+        private var preDraw: ViewTreeObserver.OnPreDrawListener? = null
+        private var transparency = -1
+        private var dark = false
+        private var radiusDp = -1
+        private var lastElevation = -1
+        private var sampleFailed = false
+
+        fun apply(body: View, recycler: View, source: View?, expanded: Boolean) {
+            val nextTransparency = minOf(surfaceTransparency, if (expanded) 15 else 25)
+            val nextDark = group.context.isDarkMode
+            if (transparency != nextTransparency || dark != nextDark || radiusDp != cornerRadiusDp ||
+                lastElevation != elevationDp) {
+                transparency = nextTransparency
+                dark = nextDark
+                radiusDp = cornerRadiusDp
+                lastElevation = elevationDp
+                invalidateSelf()
+            }
+            native.updateBackground(group, this)
+            // 外层统一绘制。清除卡片结构层而非任意子 View，保留图标、文字、点击前景。
+            clearContainerPath(body)
+            clearContainerPath(recycler)
+            val handle = tipsBarHandle(group)
+            if (handle is ViewGroup) native.updateBackground(handle, null)
+            if (recycler is ViewGroup) for (i in 0 until recycler.childCount) {
+                val row = recycler.getChildAt(i)
+                if (!row.isPinnedTipsRow()) continue
+                native.updateBackground(row, null)
+                (row as? ViewGroup)?.getChildAt(0)?.let { native.updateBackground(it, null) }
+            }
+            updateSource(source.takeIf { transparency > 0 })
         }
-        if (body != null) tipsCardSurface.updateBackground(group, null)
-        tipsCardSurface.updateBackground(target, drawable)
+
+        private fun clearContainerPath(start: View) {
+            var view: View? = start
+            while (view != null && view !== group) {
+                native.updateBackground(view, null)
+                view = view.parent as? View
+            }
+        }
+
+        private fun updateSource(source: View?) {
+            if (Build.VERSION.SDK_INT < 31 || sampleFailed) return
+            val candidate = source?.takeIf { FloatingChatBackdrop.canSample(group, it) }
+            if (backdrop?.source === candidate) return
+            stopSampling()
+            val visibleSource = candidate ?: return
+            val tree = visibleSource.viewTreeObserver.takeIf { it.isAlive } ?: return
+            val sample = FloatingChatBackdrop(group, visibleSource, FloatingChatBackdrop.findWallpaper(visibleSource))
+            backdrop = sample
+            val listener = ViewTreeObserver.OnPreDrawListener {
+                if (!group.isAttachedToWindow || !visibleSource.isAttachedToWindow || group.background !== this) {
+                    stopSampling()
+                } else if (group.isShown && sample.needsUpdate()) {
+                    group.invalidate()
+                }
+                true
+            }
+            observer = tree
+            preDraw = listener
+            tree.addOnPreDrawListener(listener)
+            invalidateSelf()
+        }
+
+        private fun stopSampling() {
+            preDraw?.let { listener -> observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(listener) }
+            preDraw = null
+            observer = null
+            backdrop = null
+        }
+
+        fun restore() {
+            stopSampling()
+            shadow.clear()
+            native.restore()
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (!group.isShown || bounds.isEmpty) {
+                shadow.clear()
+                return
+            }
+            // 动画轮廓可能比组的测量高度小，只采样真实露出的卡片区。
+            val height = (tipsBarCardOutlineHeights[group] ?: group.height).coerceIn(0, bounds.height())
+            if (height <= 0) {
+                shadow.clear()
+                return
+            }
+            sampleBounds.set(bounds.left, bounds.top, bounds.right, bounds.top + height)
+            rect.set(sampleBounds)
+            val density = group.resources.displayMetrics.density
+            val radius = minOf(radiusDp * density, rect.width() / 2f, rect.height() / 2f).coerceAtLeast(0f)
+            var sampled = false
+            if (Build.VERSION.SDK_INT >= 31 && transparency > 0 && canvas.isHardwareAccelerated) {
+                backdrop?.let { sample ->
+                    sampled = runCatching {
+                        sample.record(canvas, sampleBounds)
+                        sample.drawFrosted(canvas, rect, radius)
+                    }.getOrElse {
+                        sampleFailed = true
+                        stopSampling()
+                        WeLogger.w(TAG, "公告条磨砂采样失败，使用不透明背景", it)
+                        false
+                    }
+                }
+            }
+            // 无硬件加速或无法安全采样时，使用不透明底板，不能让聊天文字穿透公告。
+            val opacity = if (sampled) (100 - transparency) * 255 / 100 else 255
+            paint.style = Paint.Style.FILL
+            paint.color = (opacity shl 24) or if (dark) 0x242424 else 0xFFFFFF
+            canvas.drawRoundRect(rect, radius, radius, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = density.coerceAtLeast(1f)
+            paint.color = if (dark) 0x24FFFFFF else 0x18000000
+            val inset = paint.strokeWidth / 2f
+            rect.inset(inset, inset)
+            val innerRadius = (radius - inset).coerceAtLeast(0f)
+            if (!rect.isEmpty) canvas.drawRoundRect(rect, innerRadius, innerRadius, paint)
+            rect.set(sampleBounds)
+            shadow.update(listOf(FloatingChatShadow.Piece(RectF(rect), radius)),
+                lastElevation, softened = true, lightGlass = !dark)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private fun applyTipsSurface(group: View, body: View, recycler: View, expanded: Boolean) {
+        val source = ownerLayoutForTipsGroup(group)?.let { layout ->
+            // 排除包含公告组自身的祖先，避免递归绘制背景。
+            if (Build.VERSION.SDK_INT >= 31) {
+                sequenceOf(chatContent(layout), layout.chatRecycler()).filterNotNull()
+                    .firstOrNull { FloatingChatBackdrop.canSample(group, it) }
+            } else null
+        }
+        FloatingChatCardVisuals.restoreOriginalBackground(group)
+        FloatingChatCardVisuals.restoreOriginalBackground(body)
+        val surface = tipsSurfaces.getOrPut(group) { FrostedTipsSurface(group) }
+        surface.apply(body, recycler, source, expanded)
+        (group.outlineProvider as? TipsBarCardOutline)?.let {
+            if (!it.customShadow) {
+                it.customShadow = true
+                group.invalidateOutline()
+            }
+        }
+    }
+
+    private fun restoreTipsSurface(group: View) {
+        tipsSurfaces.remove(group)?.restore()
+        (group.outlineProvider as? TipsBarCardOutline)?.let {
+            if (it.customShadow) {
+                it.customShadow = false
+                group.invalidateOutline()
+            }
+        }
+        FloatingChatCardVisuals.restoreOriginalBackground(group)
     }
 
     private fun applyTipsBarCardStyle(group: View) {
         val style = HeaderStyle(cornerRadiusDp, elevationDp)
-        applyTipsSurface(group)
+        if (tipsSurfaces[group] == null) FloatingChatCardVisuals.applyDarkSurface(group, cornerRadiusDp)
         if (tipsBarStyles[group] != style) {
             val density = group.resources.displayMetrics.density
             group.outlineProvider = group.outlineProvider as? TipsBarCardOutline
@@ -2169,12 +2316,11 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             }
             return false
         }
-        applyTipsSurface(group)
         // 早退 2: 找不到内容列表 (MaxHeightWxRecyclerView), 保留原生布局。
-        val recycler = tipsBarRecycler(group) ?: return false
+        val recycler = tipsBarRecycler(group) as? ViewGroup ?: return false
         // 早退 3: 只对置顶消息行 (s4.xml 结构) 生效; 直播等其它提示条共用同一组件, 不碰。
         if (tipsBarRowHooks[recycler] == null) {
-            val list = recycler as ViewGroup
+            val list = recycler
             var isPinnedBar = false
             for (i in 0 until list.childCount) {
                 if (list.getChildAt(i).isPinnedTipsRow()) {
@@ -2188,7 +2334,8 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         // 折叠动画中: handle 已藏、微信的 ovv 占位层还撑着全高
         val collapsing = !expanded && tipsBarPlaceholder(group)?.height ?: 0 > 0
         // 行 2+ 是否被 getItemCount hook 保住; 没保住就不做轮廓动画, 阴影直接贴内容卡
-        val rowsKept = (recycler as ViewGroup).childCount > 1
+        val rowsKept = recycler.childCount > 1
+        applyTipsSurface(group, body, recycler, expanded || collapsing)
         // 灰色占位层只是微信用来撑折叠动画的, 会连同阴影呈现成全屏灰色边框, 背景清掉
         tipsBarPlaceholder(group)?.background = null
         // 行没保住时把占位层高度也压掉: 组高、列表 padding 立即回到折叠卡, 不出现全屏边框
@@ -2338,6 +2485,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             ?: TipsBarCardOutline().also { group.outlineProvider = it }
         provider.height = height
         group.invalidateOutline()
+        if (tipsSurfaces[group] != null) group.invalidate()
     }
 
     private fun installPinnedAdapterHook(recycler: View) {
@@ -2413,7 +2561,6 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             val row = list.getChildAt(i)
             if (!row.isPinnedTipsRow()) continue
             tipsBarRowRecyclers[row] = recycler
-            row.background = null
             val badge = tipsBarRowBadges[row] ?: ensurePinnedRowBadge(row) ?: continue
             val rowDivider = tipsBarRowDividers[row] ?: ensurePinnedRowDivider(row) ?: continue
             rowDivider.setBackgroundColor(dividerColor)
@@ -2949,9 +3096,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     private fun clearTipsGroupCaches(group: View, recycler: View?) {
         recycler?.let { retireTipsRecycler(group, it) }
         val body = tipsBarCardBodies.remove(group)
-        tipsCardSurface.restore(group)
-        tipsSurfaces.remove(group)
-        body?.let { tipsCardSurface.restore(it); tipsSurfaces.remove(it) }
+        restoreTipsSurface(group)
         dimWarned.remove(group)
         tipsBarDims.remove(group)
         tipsBarStyles.remove(group)
@@ -2970,6 +3115,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     }
 
     private fun retireTipsRecycler(group: View, recycler: View) {
+        restoreTipsSurface(group)
         if (tipsBarRecyclers[group] === recycler) tipsBarRecyclers.remove(group)
         tipsBarGroupLayouts[group]?.let { layout ->
             layoutTrackers[layout]?.let { unobserveTrackedView(it, recycler) }
@@ -3034,7 +3180,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         tipsBarDims.clear()
         tipsBarRecyclers.clear()
         tipsBarStyles.clear()
-        tipsCardSurface.restore()
+        tipsSurfaces.keys.toList().forEach(::restoreTipsSurface)
         tipsSurfaces.clear()
         tipsBarCardBodies.clear()
         tipsBarBodyWarned.clear()
