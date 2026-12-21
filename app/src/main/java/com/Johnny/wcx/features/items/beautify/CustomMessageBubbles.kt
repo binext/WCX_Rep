@@ -365,7 +365,7 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
         @Suppress("DEPRECATION")
         when (msgInfo.type) {
             MessageType.TEXT, MessageType.LINK, MessageType.GROUP_NOTE, MessageType.QUOTE -> {
-                val neatTextView = view.findViewWhich<MMNeat7extView> { it is MMNeat7extView }!!
+                val neatTextView = view.findViewWhich<MMNeat7extView> { it is MMNeat7extView } ?: return
                 applyForegroundColor(neatTextView, msgInfo.isSelfSender)
                 applyBubble(neatTextView, msgInfo.isSelfSender)
             }
@@ -374,11 +374,11 @@ object CustomMessageBubbles : ClickableFeature(), WeChatMessageViewApi.ICreateVi
                 val bubbleView = view.findViewWhich<LinearLayout> {
                     it.javaClass == LinearLayout::class.java
                             && it.tag?.javaClass?.name?.startsWith("com.tencent.mm.ui.chatting.viewitems") == true
-                }!!
-                val bubbleTextView = bubbleView.findViewWhich<TextView> { it is TextView }!!
-                val bubbleIconView = bubbleView.findViewWhich<LinearLayout> { it !== bubbleView && it is LinearLayout }!!
-                applyForegroundColor(bubbleTextView, msgInfo.isSelfSender)
-                applyForegroundColorByBackgroundColorFilter(bubbleIconView, msgInfo.isSelfSender)
+                } ?: return
+                val bubbleTextView = bubbleView.findViewWhich<TextView> { it is TextView }
+                val bubbleIconView = bubbleView.findViewWhich<LinearLayout> { it !== bubbleView && it is LinearLayout }
+                bubbleTextView?.let { applyForegroundColor(it, msgInfo.isSelfSender) }
+                bubbleIconView?.let { applyForegroundColorByBackgroundColorFilter(it, msgInfo.isSelfSender) }
                 applyBubble(bubbleView, msgInfo.isSelfSender)
             }
 
