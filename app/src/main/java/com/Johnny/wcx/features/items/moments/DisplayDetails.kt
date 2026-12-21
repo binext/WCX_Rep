@@ -5,6 +5,9 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.AbsListView
+import java.util.WeakHashMap
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
@@ -147,33 +150,69 @@ object DisplayDetails : ClickableFeature(), IResolveDex {
         }
     }
 
+    private class ListAttachment(
+        val observer: ViewTreeObserver,
+        val layout: ViewTreeObserver.OnGlobalLayoutListener,
+        val attach: View.OnAttachStateChangeListener,
+    )
+    private val attachments = WeakHashMap<ViewGroup, ListAttachment>()
+
+    private fun detachList(container: ViewGroup) {
+        val state = attachments.remove(container) ?: return
+        val observer = state.observer.takeIf { it.isAlive } ?: container.viewTreeObserver
+        if (observer.isAlive) observer.removeOnGlobalLayoutListener(state.layout)
+        container.removeOnAttachStateChangeListener(state.attach)
+    }
+
+    override fun onDisable() {
+        attachments.keys.toList().forEach(::detachList)
+    }
+
     private fun scheduleAttach(activity: Activity) {
         val root = activity.rootView
         val delays = intArrayOf(0, 200, 800, 2000)
         var attached = false
         delays.forEach { delay ->
             root.postDelayed({
-                if (attached || activity.isFinishing || activity.isDestroyed) return@postDelayed
-                runCatching { attachToLists(root) }
-                    .onSuccess { attached = true }
+                if (!isActive || attached || activity.isFinishing || activity.isDestroyed) return@postDelayed
+                runCatching { attachToLists(root, activity is SnsUserUI) }
+                    .onSuccess { found ->
+                        attached = found
+                        if (!found && delay == delays.last()) {
+                            WeLogger.d(TAG, "朋友圈详情：" + activity.javaClass.simpleName + " 未找到兼容列表，保留原生页面")
+                        }
+                    }
                     .onFailure {
                         if (delay == delays.last()) {
-                            WeLogger.w(TAG, "朋友圈详情挂载失败: ${activity.javaClass.simpleName}", it)
+                            WeLogger.w(TAG, "朋友圈详情挂载失败: " + activity.javaClass.simpleName, it)
                         }
                     }
             }, delay.toLong())
         }
     }
 
-    private fun attachToLists(root: ViewGroup) {
-        val container = root.findViewWhich<WxRecyclerView> { it is WxRecyclerView } ?: error("RecyclerView not found")
-        container.viewTreeObserver.addOnGlobalLayoutListener {
+    private fun attachToLists(root: ViewGroup, personalTimeline: Boolean): Boolean {
+        val container = root.findViewWhich<ViewGroup> { it is WxRecyclerView }
+            ?: (if (personalTimeline) root.findViewWhich<ViewGroup> { it is AbsListView } else null)
+            ?: return false
+        if (attachments.containsKey(container)) return true
+        val observer = container.viewTreeObserver.takeIf { it.isAlive } ?: return false
+        val layout = ViewTreeObserver.OnGlobalLayoutListener {
+            if (!isActive) return@OnGlobalLayoutListener
             for (i in 0 until container.childCount) {
-                runCatching {
-                    processItemView(container.getChildAt(i))
-                }
+                runCatching { processItemView(container.getChildAt(i)) }
             }
         }
+        val attach = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) = detachList(container)
+        }
+        attachments[container] = ListAttachment(observer, layout, attach)
+        container.addOnAttachStateChangeListener(attach)
+        observer.addOnGlobalLayoutListener(layout)
+        layout.onGlobalLayout()
+        WeLogger.d(TAG, "朋友圈详情已挂载：" + container.javaClass.name)
+        return true
     }
 
     private fun processItemView(itemView: View) {
@@ -185,7 +224,7 @@ object DisplayDetails : ClickableFeature(), IResolveDex {
         val type = (fieldType.field.get(snsInfo) as? Number)?.toInt() ?: 0
 
         val timeText = formatEpoch(createTime.toLong() * 1000, timeFormat)
-        val itemGroup = itemView as ViewGroup
+        val itemGroup = itemView as? ViewGroup ?: return
         val timeTextView = itemGroup.findViewWhich<TextView> { view ->
             if (view !is TextView || !view.isVisible) return@findViewWhich false
             val text = view.text?.toString().orEmpty()
