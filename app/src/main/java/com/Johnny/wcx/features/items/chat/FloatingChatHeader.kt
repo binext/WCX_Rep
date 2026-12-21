@@ -586,6 +586,28 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         private val titleWidths = WeakHashMap<TextView, TitleWidth>()
         private var segmentRoles: SegmentRoles? = null
         private var titleBudget: TitleBudget? = null
+        private val unreadSurface = FloatingChatNativeSurface()
+        private var unreadView: TextView? = null
+        private var unreadDark: Boolean? = null
+        private var unreadDrawable: GradientDrawable? = null
+        private val unreadPattern = Regex("""[0-9]+\+?""")
+
+        private fun styleUnread(view: TextView?) {
+            if (unreadView !== view) {
+                unreadView?.let(unreadSurface::restore)
+                unreadView = view
+            }
+            if (view == null) return
+            val dark = host.context.isDarkMode
+            if (unreadDrawable == null || unreadDark != dark) {
+                unreadDark = dark
+                unreadDrawable = GradientDrawable().apply {
+                    cornerRadius = 24 * host.resources.displayMetrics.density
+                    setColor(if (dark) 0x44FFFFFF else 0x20000000)
+                }
+            }
+            unreadSurface.updateBackground(view, unreadDrawable)
+        }
         private var titleObserver: ViewTreeObserver? = null
         private var titlePreDraw: ViewTreeObserver.OnPreDrawListener? = null
 
@@ -619,6 +641,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
 
         fun restoreTitleWidths() {
             stopTitleTracking()
+            styleUnread(null)
             segmentRoles = null
             titleBudget = null
             titleWidths.forEach { (view, state) ->
@@ -697,6 +720,8 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             val badges: List<View>,
             val leftIcons: List<View>,
             val rightIcons: List<View>,
+            val unread: TextView?,
+            val unreadWidth: Int,
         )
 
         private data class TitleBudget(
@@ -761,15 +786,28 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             val icons = ArrayList<View>(6)
             val titles = ArrayList<TextView>(3)
             for (i in 0 until group.childCount) collect(group.getChildAt(i), icons, titles, 0)
+            val returnIcon = icons.filterNot(::isTitleBadge).minByOrNull(::centerXInHost)
+                ?.takeIf { centerXInHost(it) < width * .22f }
+            // 微信原生返回区的未读数字，不额外创建控件，也不把它当作标题。
+            val unread = returnIcon?.let { back ->
+                titles.firstOrNull {
+                    unreadPattern.matches(it.text.toString().trim()) &&
+                        it.width <= 56 * density &&
+                        centerXInHost(it) < width * .30f &&
+                        centerXInHost(it) >= centerXInHost(back) &&
+                        centerXInHost(it) - centerXInHost(back) <= 56 * density
+                }
+            }
             val previous = segmentRoles
             if (previous != null && previous.hostWidth == bounds.width() &&
                 previous.direction == host.layoutDirection && previous.allIcons == icons &&
-                previous.allTitles == titles) return previous
+                previous.allTitles == titles && previous.unread === unread &&
+                previous.unreadWidth == (unread?.width ?: 0)) return previous
 
-            val central = titles.filter { centerXInHost(it) in width * .30f..width * .70f }
+            val central = titles.filter { it !== unread && centerXInHost(it) in width * .30f..width * .70f }
             // Keep the same primary title when a mute/subtitle icon is toggled. A long
             // title may be moved by native layout after being capped, but its role is unchanged.
-            val title = previous?.titles?.firstOrNull { it in titles }
+            val title = previous?.titles?.firstOrNull { it in titles && it !== unread }
                 ?: central.maxByOrNull { it.width.toLong() * it.height }
             val sameTitle = title != null && previous != null && previous.titles.firstOrNull() === title &&
                 previous.hostWidth == bounds.width() && previous.direction == host.layoutDirection
@@ -819,8 +857,9 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                     }
                 }
             }
+            unread?.let { left += it }
             return SegmentRoles(titles, icons, bounds.width(), host.layoutDirection,
-                titleLines, badges, left, right).also {
+                titleLines, badges, left, right, unread, unread?.width ?: 0).also {
                 segmentRoles = it
                 titleBudget = null
                 if (previous != null && (previous.badges != it.badges ||
@@ -862,6 +901,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             ensureTitleTracking()
             val density = host.resources.displayMetrics.density
             val geometry = measureSegments(density) ?: return
+            styleUnread(geometry.roles.unread)
             val available = geometry.safeRight - geometry.safeLeft
             if (available <= 0f || geometry.titles.isEmpty()) return
             val cached = titleBudget
@@ -939,7 +979,8 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
                 val drawable = (icon as? ImageView)?.drawable
                 val w = (drawable?.intrinsicWidth ?: 0).takeIf { it > 0 } ?: icon.width
                 val h = (drawable?.intrinsicHeight ?: 0).takeIf { it > 0 } ?: icon.height
-                val halfWidth = minOf(w.toFloat(), icon.width.toFloat(), 28 * density) * 0.5f
+                val halfWidth = if (icon is TextView) icon.width * 0.5f
+                    else minOf(w.toFloat(), icon.width.toFloat(), 28 * density) * 0.5f
                 val halfHeight = minOf(h.toFloat(), icon.height.toFloat(), 28 * density) * 0.5f
                 result.union(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight)
             }
@@ -1753,9 +1794,33 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
      * 展开时镜像 hyi 的 outline、折叠时由动画驱动, 阴影实时跟随卡片而不是框住整张
      * 全高卡; 稳态时高度 = 组高 (真实卡片高)。elevation 用用户设置的固定值。
      */
+    private val tipsCardSurface = FloatingChatNativeSurface()
+    private data class TipsSurface(val dark: Boolean, val transparency: Int, val radius: Int, val drawable: GradientDrawable)
+    private val tipsSurfaces = WeakHashMap<View, TipsSurface>()
+
+    private fun applyTipsSurface(group: View) {
+        val body = tipsBarCardBody(group)
+        val target = body ?: group
+        val dark = group.context.isDarkMode
+        val transparency = surfaceTransparency
+        val radius = cornerRadiusDp
+        val current = tipsSurfaces[target]
+        val drawable = if (current?.dark == dark && current.transparency == transparency && current.radius == radius) {
+            current.drawable
+        } else GradientDrawable().apply {
+            cornerRadius = radius * target.resources.displayMetrics.density
+            setColor((((100 - transparency) * 255 / 100) shl 24) or (if (dark) 0x242424 else 0xFFFFFF))
+            setStroke(target.resources.displayMetrics.density.toInt().coerceAtLeast(1),
+                if (dark) 0x24FFFFFF else 0x18000000)
+            tipsSurfaces[target] = TipsSurface(dark, transparency, radius, this)
+        }
+        if (body != null) tipsCardSurface.updateBackground(group, null)
+        tipsCardSurface.updateBackground(target, drawable)
+    }
+
     private fun applyTipsBarCardStyle(group: View) {
         val style = HeaderStyle(cornerRadiusDp, elevationDp)
-        FloatingChatCardVisuals.applyDarkSurface(group, cornerRadiusDp)
+        applyTipsSurface(group)
         if (tipsBarStyles[group] != style) {
             val density = group.resources.displayMetrics.density
             group.outlineProvider = group.outlineProvider as? TipsBarCardOutline
@@ -2104,7 +2169,7 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
             }
             return false
         }
-        FloatingChatCardVisuals.applyDarkSurface(body, cornerRadiusDp)
+        applyTipsSurface(group)
         // 早退 2: 找不到内容列表 (MaxHeightWxRecyclerView), 保留原生布局。
         val recycler = tipsBarRecycler(group) ?: return false
         // 早退 3: 只对置顶消息行 (s4.xml 结构) 生效; 直播等其它提示条共用同一组件, 不碰。
@@ -2884,6 +2949,9 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
     private fun clearTipsGroupCaches(group: View, recycler: View?) {
         recycler?.let { retireTipsRecycler(group, it) }
         val body = tipsBarCardBodies.remove(group)
+        tipsCardSurface.restore(group)
+        tipsSurfaces.remove(group)
+        body?.let { tipsCardSurface.restore(it); tipsSurfaces.remove(it) }
         dimWarned.remove(group)
         tipsBarDims.remove(group)
         tipsBarStyles.remove(group)
@@ -2966,6 +3034,8 @@ object FloatingChatHeader : ClickableFeature(), IResolveDex, ILateAttach {
         tipsBarDims.clear()
         tipsBarRecyclers.clear()
         tipsBarStyles.clear()
+        tipsCardSurface.restore()
+        tipsSurfaces.clear()
         tipsBarCardBodies.clear()
         tipsBarBodyWarned.clear()
         tipsBarOverlapRects.clear()
