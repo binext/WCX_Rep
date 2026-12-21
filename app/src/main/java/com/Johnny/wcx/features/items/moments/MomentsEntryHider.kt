@@ -3,6 +3,10 @@ package com.Johnny.wcx.features.items.moments
 import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.ListView
+import android.os.Bundle
+import java.util.WeakHashMap
 import android.widget.TextView
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
@@ -19,7 +23,7 @@ import dev.ujhhgtg.reflekt.utils.toClass
  * 但它们的 Preference 适配器是微信内部实现（混淆名每版都变），直接 hook 适配器不稳。
  *
  * 这里换一条更稳的路：在 `onResume` 之后遍历 ListView 的**已渲染子项**，按显示文字命中后
- * 把整行 `GONE`。这两个列表都很短（十来项、不滚动），一次遍历就够，而且：
+ * 把整行 `GONE`。这两个列表都很短（十来项、不滚动），在布局更新时重新检查，而且：
  * - 不改任何数据或适配器，关掉开关重进页面即恢复原样；
  * - 匹配不到就什么都不做，最坏情况是「没隐藏」，不会把页面搞坏。
  */
@@ -65,12 +69,7 @@ object HideMomentsGroupTag : SwitchFeature() {
 
 // ── 公共实现 ────────────────────────────────────────────────────────────────
 
-/**
- * 在 [className] 的 `onResume` 之后按显示文字隐藏列表行。
- *
- * 开关状态在每次回调里实时读（[SwitchFeature.isEnabled]），所以关掉开关后重新进入页面立即恢复，
- * 不需要重启，也不需要卸载 Hook。
- */
+/** 只处理目标页面；生命周期方法可能声明在父类而非目标类。 */
 private fun hookListFilter(
     feature: SwitchFeature,
     className: String,
@@ -80,33 +79,81 @@ private fun hookListFilter(
         WeLogger.w(TAG, "$className 未找到，跳过", ex)
         return
     }
-    val onResume = runCatching { clazz.getDeclaredMethod("onResume") }.getOrElse { ex ->
-        WeLogger.w(TAG, "$className.onResume 不存在，跳过", ex)
-        return
+    fun install(name: String, vararg types: Class<*>) {
+        val method = generateSequence(clazz as Class<*>?) { it.superclass }
+            .mapNotNull { runCatching { it.getDeclaredMethod(name, *types) }.getOrNull() }
+            .firstOrNull() ?: return
+        runCatching {
+            feature.registerUnhook(XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val page = param.thisObject ?: return
+                    if (!clazz.isInstance(page) || !feature.isEnabled) return
+                    runCatching {
+                        val root = (param.args.firstOrNull() as? View)
+                            ?: if (page is Activity) page.window.decorView
+                            else page.javaClass.methods.firstOrNull {
+                                it.name == "getView" && it.parameterCount == 0
+                            }?.invoke(page) as? View
+                        root?.let { watchRows(it, feature, predicate) }
+                    }.onFailure { WeLogger.w(TAG, "页面列表读取失败（$className）", it) }
+                }
+            }))
+        }.onFailure { WeLogger.w(TAG, "hook $className.$name 失败", it) }
     }
-    runCatching {
-        feature.registerUnhook(XposedBridge.hookMethod(onResume, object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                if (!feature.isEnabled) return
-                val activity = param.thisObject as? Activity ?: return
-                runCatching { hideListRows(activity, predicate) }
-                    .onFailure { WeLogger.w(TAG, "隐藏列表行失败（$className）", it) }
-            }
-        }))
-    }.onFailure { WeLogger.w(TAG, "hook $className.onResume 失败", it) }
+    install("onResume")
+    install("onViewCreated", View::class.java, Bundle::class.java)
 }
 
-/** 遍历 ListView 已渲染的子项，命中 [predicate] 的整行设为 GONE。 */
-private fun hideListRows(activity: Activity, predicate: (String) -> Boolean) {
-    val list = activity.findViewById<ViewGroup>(android.R.id.list) ?: return
-    for (index in 0 until list.childCount) {
-        val row = list.getChildAt(index) ?: continue
-        val label = firstText(row)?.trim() ?: continue
-        if (label.isNotEmpty() && predicate(label) && row.visibility != View.GONE) {
-            row.visibility = View.GONE
-            WeLogger.d(TAG, "hidden row: $label")
+private val watchingRoots = WeakHashMap<View, MutableSet<SwitchFeature>>()
+
+private fun watchRows(root: View, feature: SwitchFeature, predicate: (String) -> Boolean) {
+    if (!watchingRoots.getOrPut(root) { mutableSetOf() }.add(feature)) return
+    val changed = WeakHashMap<View, Int>()
+    var observer: ViewTreeObserver? = null
+    fun scan() {
+        val list = root.findViewById<View>(android.R.id.list) as? ListView
+            ?: findList(root) ?: return
+        for (index in 0 until list.childCount) {
+            val row = list.getChildAt(index) ?: continue
+            val label = firstText(row)?.trim().orEmpty()
+            val hide = feature.isEnabled && label.isNotEmpty() && predicate(label)
+            if (hide && row.visibility != View.GONE) {
+                changed[row] = row.visibility
+                row.visibility = View.GONE
+                WeLogger.d(TAG, "hidden row: $label")
+            } else if (!hide) {
+                changed.remove(row)?.let { if (row.visibility == View.GONE) row.visibility = it }
+            }
         }
     }
+    val listener = ViewTreeObserver.OnGlobalLayoutListener { runCatching { scan() } }
+    fun stop() {
+        observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener)
+        observer = null
+        changed.forEach { (row, original) -> if (row.visibility == View.GONE) row.visibility = original }
+        changed.clear()
+    }
+    val attach = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            observer = v.viewTreeObserver.also { it.addOnGlobalLayoutListener(listener) }
+            v.post { runCatching { scan() } }
+        }
+        override fun onViewDetachedFromWindow(v: View) {
+            stop()
+            watchingRoots[v]?.remove(feature)
+            v.removeOnAttachStateChangeListener(this)
+        }
+    }
+    root.addOnAttachStateChangeListener(attach)
+    if (root.isAttachedToWindow) attach.onViewAttachedToWindow(root)
+}
+
+private fun findList(view: View): ListView? {
+    if (view is ListView) return view
+    if (view is ViewGroup) {
+        for (i in 0 until view.childCount) findList(view.getChildAt(i))?.let { return it }
+    }
+    return null
 }
 
 private fun firstText(view: View): String? {
