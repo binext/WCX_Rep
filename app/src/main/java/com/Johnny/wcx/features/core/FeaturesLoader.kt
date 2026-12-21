@@ -37,7 +37,7 @@ object FeaturesLoader {
 
         // Load what we can from cache. Items with *some* missing keys are still partially loaded —
         // their valid delegates work immediately; only the item itself is queued for re-resolution.
-        val cacheFailedItems = loadDescriptorsFromCache(validItems)
+        val cacheFailedItems = loadDescriptorsFromCache(allDexItems)
         // 已经适配过、但锚点在本微信版本确实不存在的项：同版本不再重复弹窗（否则无限循环）
         val (suppressedItems, allBrokenItems) = (outdatedItems + cacheFailedItems).distinct()
             .partition { DexCacheManager.isSuppressed(it) }
@@ -110,42 +110,30 @@ object FeaturesLoader {
     // ---------------------------------------------------------------------------
 
     /**
-     * 逐委托从缓存恢复状态。
-     *
-     * - 某个委托的 key 缺失 → 其他委托不受影响，仍正常加载。
-     * - 有任意 key 缺失的 item 加入返回列表，等待 DexKit 重新扫描。
-     * - 缓存文件整体读取失败 → 删除损坏文件，整个 item 加入返回列表。
+     * 同哈希的部分缓存也恢复可用委托，但不因此启动未完整适配的功能。
+     * 不删除读取失败、解析失败的文件；由后续成功适配原子替换。
      */
     private fun loadDescriptorsFromCache(items: List<IResolveDex>): List<IResolveDex> {
         val failedItems = mutableListOf<IResolveDex>()
-
         for (item in items) {
-            val path = (item as BaseFeature).displayName
+            val feature = item as BaseFeature
             try {
-                val cache = DexCacheManager.loadItemCache(item)
-                if (cache == null) {
-                    WeLogger.w(TAG, "cache missing for $path")
-                    failedItems += item
-                    continue
+                val cache = DexCacheManager.readItemCache(item)
+                if (cache.status == DexCacheManager.CacheStatus.VALID ||
+                    cache.status == DexCacheManager.CacheStatus.INCOMPLETE) {
+                    val missingKeys = item.loadFromCache(cache.descriptors)
+                    if (missingKeys.isNotEmpty()) {
+                        WeLogger.w(TAG, "${feature.displayName}: missing descriptors: $missingKeys")
+                        failedItems += item
+                        continue
+                    }
                 }
-
-                // loadFromCache 逐委托加载；返回未命中的 key 集合
-                val missingKeys = item.loadFromCache(cache)
-                if (missingKeys.isNotEmpty()) {
-                    val total = item.dexDelegates.size
-                    val loaded = total - missingKeys.size
-                    WeLogger.w(TAG, "$path: loaded $loaded/$total delegates from cache, missing: $missingKeys")
-                    failedItems += item
-                    // 已命中的委托此时已经可用；hook 仍然跳过（见 loadFeatures），
-                    // 等 DexKit 把缺失的部分补齐、cache 更新后下次启动即完整。
-                }
+                if (cache.status != DexCacheManager.CacheStatus.VALID) failedItems += item
             } catch (e: Exception) {
-                WeLogger.e(TAG, "cache load failed for $path", e)
-                runCatching { DexCacheManager.deleteCache(path) }
+                WeLogger.e(TAG, "cache load failed for ${feature.displayName}", e)
                 failedItems += item
             }
         }
-
         return failedItems
     }
 

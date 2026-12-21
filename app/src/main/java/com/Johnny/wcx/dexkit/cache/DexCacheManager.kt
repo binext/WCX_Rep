@@ -7,12 +7,14 @@ import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.fs.KnownPaths
 import com.Johnny.wcx.utils.fs.createDirsSafe
-import com.Johnny.wcx.utils.unreachable
+import org.json.JSONException
 import org.json.JSONObject
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.StandardCopyOption
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
-import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -47,114 +49,92 @@ object DexCacheManager {
         WePrefs.putString(KEY_HOST_VERSION, currentVer)
     }
 
-    /**
-     * 检查 Feature 的缓存是否完整有效。
-     *
-     * 有效条件：
-     * 1. 缓存文件存在
-     * 2. methodHash 匹配（检测代码变化）
-     * 3. [item] 的每个委托 key 都有非空值
-     */
-    fun isItemCacheValid(item: IResolveDex): Boolean {
-        if (item !is BaseFeature) unreachable()
-
-        val cacheFile = getCacheFile(item.name)
-        if (!cacheFile.exists()) {
-            WeLogger.d(TAG, "cache not found for ${item.name}")
-            return false
-        }
-
-        return try {
-            val json = JSONObject(cacheFile.readText())
-
-            // hash 缺失（生成器漏注册等）时不判定为失效：降级为仅按 key 完整性校验，
-            // 绝不因 hash 异常抛错崩微信，也不进入修复循环。
-            val currentHash = calculateMethodHash(item)
-            if (currentHash != null) {
-                val cachedHash = json.optString("methodHash", "")
-                if (cachedHash != currentHash) {
-                    WeLogger.d(TAG, "resolveDex of ${item.displayName} changed: cached=$cachedHash, current=$currentHash")
-                    return false
-                }
-            }
-
-            // 每个委托对应一个 key，全部必须存在且非空
-            val missingOrEmpty = item.dexDelegates.filter { delegate ->
-                val v = json.optString(delegate.key, "")
-                v.isEmpty() || v == "null"
-            }
-
-            if (missingOrEmpty.isNotEmpty()) {
-                WeLogger.d(TAG, "cache incomplete for ${item.displayName}, missing keys: ${missingOrEmpty.map { it.key }}")
-                return false
-            }
-
-            true
-        } catch (e: Exception) {
-            WeLogger.e(TAG, "failed to read cache for: ${item.displayName}", e)
-            false
-        }
+    enum class CacheStatus {
+        VALID, MISSING, CORRUPT, READ_ERROR, HASH_CHANGED, INCOMPLETE
     }
 
+    data class CacheRead(
+        val status: CacheStatus,
+        val descriptors: Map<String, Any> = emptyMap(),
+    )
+
     /**
-     * 将 [item] 所有委托的当前描述符持久化到缓存文件。
-     * 数据来自 [IResolveDex.collectDescriptors]。
+     * 区分存储故障、定位实现变化与缺少锚点。哈希变化时绝不恢复旧描述符；
+     * 同哈希的部分缓存只恢复非空字符串委托。保留既有占位符语义。
      */
-    fun saveItemCache(item: IResolveDex) {
-        if (item !is BaseFeature) {
-            error("item is not BaseFeature")
+    fun readItemCache(item: IResolveDex): CacheRead {
+        require(item is BaseFeature)
+        val text = try {
+            getCacheFile(item.name).readText()
+        } catch (e: NoSuchFileException) {
+            WeLogger.d(TAG, "cache not found for ${item.name}")
+            return CacheRead(CacheStatus.MISSING)
+        } catch (e: Exception) {
+            WeLogger.e(TAG, "failed to read cache for ${item.displayName}", e)
+            return CacheRead(CacheStatus.READ_ERROR)
         }
 
-        val cacheFile = getCacheFile(item.name)
-        try {
+        val json = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            // 不在读取时删除：可能其他进程正完成重建，成功写入会原子替换旧文件。
+            WeLogger.e(TAG, "invalid cache JSON for ${item.displayName}", e)
+            return CacheRead(CacheStatus.CORRUPT)
+        }
+
+        val currentHash = calculateMethodHash(item)
+        if (currentHash != null && json.opt("methodHash") != currentHash) {
+            WeLogger.d(TAG, "resolveDex of ${item.displayName} changed")
+            return CacheRead(CacheStatus.HASH_CHANGED)
+        }
+
+        val descriptors = buildMap<String, Any> {
+            for (delegate in item.dexDelegates) {
+                val value = json.opt(delegate.key) as? String ?: continue
+                if (value.isNotBlank() && value != "null") put(delegate.key, value)
+            }
+        }
+        val missing = item.dexDelegates.map { it.key }.filterNot(descriptors::containsKey)
+        if (missing.isNotEmpty()) {
+            WeLogger.d(TAG, "cache incomplete for ${item.displayName}, missing keys: $missing")
+            return CacheRead(CacheStatus.INCOMPLETE, descriptors)
+        }
+        return CacheRead(CacheStatus.VALID, descriptors)
+    }
+
+    fun isItemCacheValid(item: IResolveDex): Boolean =
+        readItemCache(item).status == CacheStatus.VALID
+
+    /**
+     * 在同一目录写独占临时文件，再原子替换目标。失败时保留旧文件，
+     * 不把 I/O 故障当作已完成适配。不同进程不会共用临时文件名。
+     */
+    fun saveItemCache(item: IResolveDex): Boolean {
+        require(item is BaseFeature)
+        var temporary: Path? = null
+        return try {
+            val cacheFile = getCacheFile(item.name)
             val json = JSONObject()
-            // hash 缺失时跳过该字段而不是抛错：委托描述符照常持久化，
-            // 下次启动按 key 完整性校验（见 isItemCacheValid），item 可正常启用。
             calculateMethodHash(item)?.let { json.put("methodHash", it) }
             json.put("timestamp", System.currentTimeMillis())
+            item.collectDescriptors().forEach { (key, value) -> json.put(key, value) }
 
-            item.collectDescriptors().forEach { (key, value) ->
-                json.put(key, value)
-            }
-
-            cacheFile.writeText(json.toString(2))
+            val staged = Files.createTempFile(cacheFile.parent, ".dex-", ".tmp")
+            temporary = staged
+            staged.writeText(json.toString(2))
+            Files.move(staged, cacheFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             WeLogger.d(TAG, "cache saved for: ${item.displayName}")
+            true
         } catch (e: Exception) {
             WeLogger.e(TAG, "failed to save cache for: ${item.displayName}", e)
+            false
+        } finally {
+            temporary?.let { runCatching { it.deleteIfExists() } }
         }
-    }
-
-    /**
-     * 从缓存文件加载原始 Map（不包含元数据 key）。
-     * 由 [IResolveDex.loadFromCache] 消费，后者负责逐委托分发。
-     */
-    fun loadItemCache(item: IResolveDex): Map<String, Any>? {
-        if (item !is BaseFeature) {
-            error("item is not BaseFeature")
-        }
-
-        val cacheFile = getCacheFile(item.name)
-        if (!cacheFile.exists()) return null
-
-        return try {
-            val json = JSONObject(cacheFile.readText())
-            buildMap {
-                for (key in json.keys()) {
-                    if (key !in META_KEYS) put(key, json.get(key))
-                }
-            }
-        } catch (e: Exception) {
-            WeLogger.e(TAG, "failed to load cache for: ${item.displayName}", e)
-            null
-        }
-    }
-
-    fun deleteCache(path: String) {
-        getCacheFile(path).deleteIfExists()
     }
 
     fun clearAllCache() {
-        cacheDir.listDirectoryEntries().forEach { path ->
+        cacheDir.listDirectoryEntries("*$CACHE_FILE_SUFFIX").forEach { path ->
             path.deleteIfExists()
         }
         clearSuppressed()
@@ -209,8 +189,6 @@ object DexCacheManager {
         items.filter { !isItemCacheValid(it) }
 
     // ---------------------------------------------------------------------------
-
-    private val META_KEYS = setOf("methodHash", "timestamp")
 
     private fun getCacheFile(path: String): Path =
         cacheDir / (path.replace("/", "_") + CACHE_FILE_SUFFIX)

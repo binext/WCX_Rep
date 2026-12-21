@@ -1,6 +1,7 @@
 package com.Johnny.wcx.dexkit.abc
 
 import com.Johnny.wcx.dexkit.dsl.BaseDexDelegate
+import com.Johnny.wcx.utils.WeLogger
 import org.luckypray.dexkit.DexKitBridge
 
 /**
@@ -40,9 +41,14 @@ interface IResolveDex {
         val missingKeys = mutableSetOf<String>()
         for (delegate in dexDelegates) {
             val value = cache[delegate.key] as? String
-            if (!value.isNullOrEmpty()) {
+            if (value.isNullOrBlank() || value == "null") {
+                missingKeys += delegate.key
+                continue
+            }
+            try {
                 delegate.loadDescriptor(value)
-            } else {
+            } catch (e: Exception) {
+                WeLogger.e("DexCacheManager", "failed to load descriptor for ${javaClass.name}:${delegate.key}", e)
                 missingKeys += delegate.key
             }
         }
