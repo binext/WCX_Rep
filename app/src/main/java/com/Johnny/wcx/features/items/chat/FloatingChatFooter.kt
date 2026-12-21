@@ -333,6 +333,9 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         private class InputHint(val native: ColorStateList, val applied: ColorStateList)
         private val inputHints = java.util.WeakHashMap<EditText, InputHint>()
         private val pressFeedback = java.util.WeakHashMap<View, RippleDrawable>()
+        private data class SpeechTint(val original: ColorFilter?, val applied: ColorFilter, val dark: Boolean)
+        private val speechTints = java.util.WeakHashMap<ImageView, SpeechTint>()
+        private val sharedInputSurfaces = java.util.WeakHashMap<ViewGroup, Pair<Boolean, Drawable>>()
         private val panelBackgroundImages = java.util.WeakHashMap<ImageView, Drawable>()
         var isTranslucent = false
             private set
@@ -404,6 +407,8 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             dark: Boolean,
             hasQuote: Boolean,
         ) {
+            // Only merge the border if edit and speech controls really share a compact field.
+            val shared = if (!inPanel && parentTop < toolbarHeight) sharedSpeechField(group, dark) else null
             for (index in 0 until group.childCount) {
                 val view = group.getChildAt(index)
                 if (view.visibility != View.VISIBLE || view.width == 0 || view.height == 0) continue
@@ -446,6 +451,13 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                         }
                     }
                 } else if (top < toolbarHeight) {
+                    if (view.javaClass.name == "com.tencent.mm.pluginsdk.ui.SpeechInputLayout") {
+                        if (shared != null) nativeSurface.updateBackground(view, null)
+                        else nativeSurface.restore(view)
+                        // Preserve native recording animation, state changes and touch target.
+                        tintSpeechIcons(view, dark)
+                        continue
+                    }
                     if (view is Button && ChatFooterHooks.isSendButton(view)) {
                         applySendSurface(view, dark, glassEnabled)
                         continue
@@ -462,7 +474,7 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                         val background = when {
                             view is EditText -> {
                                 if (glassEnabled) applyInputHint(view, dark) else restoreInputHint(view)
-                                inputSurface(view, dark, voiceButton = false)
+                                if (shared != null) null else inputSurface(view, dark, voiceButton = false)
                             }
                             view is TextView && isVoiceRecordButton(view) -> inputSurface(view, dark, voiceButton = true)
                             control && view.isClickable -> {
@@ -477,7 +489,9 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                             }
                             else -> null
                         }
-                        nativeSurface.updateBackground(view, background)
+                        if (view !is ViewGroup || sharedInputSurfaces[view] == null) {
+                            nativeSurface.updateBackground(view, background)
+                        }
                         nativeSurface.clearForeground(view)
                     }
                     if (view is ViewGroup) {
@@ -485,6 +499,43 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
                     }
                 }
             }
+        }
+
+        private fun sharedSpeechField(group: ViewGroup, dark: Boolean): ViewGroup? {
+            val children = (0 until group.childCount).map(group::getChildAt)
+                .filter { it.visibility == View.VISIBLE && it.width > 0 }
+            val edit = children.filterIsInstance<EditText>().singleOrNull()
+            val speech = children.singleOrNull { it.javaClass.name == "com.tencent.mm.pluginsdk.ui.SpeechInputLayout" }
+            if (edit == null || speech == null || children.size != 2 ||
+                group.height > 80 * group.resources.displayMetrics.density ||
+                edit.right > speech.right || speech.left - edit.right > 10 * group.resources.displayMetrics.density) {
+                sharedInputSurfaces.remove(group)?.let { nativeSurface.restore(group) }
+                return null
+            }
+            val cached = sharedInputSurfaces[group]
+            val drawable = if (cached?.first == dark) cached.second else {
+                fieldShape(group, if (dark) 0x52242424 else 0x6AFFFFFF,
+                    if (dark) 0x2AFFFFFF else 0x18000000).also { sharedInputSurfaces[group] = dark to it }
+            }
+            nativeSurface.updateBackground(group, drawable)
+            return group
+        }
+
+        private fun tintSpeechIcons(root: View, dark: Boolean) {
+            if (root is ImageView && root.alpha > 0f && root.visibility == View.VISIBLE && root.drawable != null) {
+                val old = speechTints[root]
+                val current = root.colorFilter
+                if (old == null || old.dark != dark || current !== old.applied) {
+                    val original = if (old != null && current === old.applied) old.original else current
+                    val applied = android.graphics.PorterDuffColorFilter(
+                        if (dark) 0xFFF3F3F3.toInt() else 0xFF353535.toInt(),
+                        android.graphics.PorterDuff.Mode.SRC_IN,
+                    )
+                    root.colorFilter = applied
+                    speechTints[root] = SpeechTint(original, applied, dark)
+                }
+            }
+            if (root is ViewGroup) for (i in 0 until root.childCount) tintSpeechIcons(root.getChildAt(i), dark)
         }
 
         private fun isQuotePreview(view: ViewGroup, hasQuote: Boolean): Boolean {
@@ -666,6 +717,11 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
             panelBackgroundImages.clear()
             pressFeedback.clear()
             inputSurfaces.clear()
+            sharedInputSurfaces.clear()
+            speechTints.forEach { (view, state) ->
+                if (view.colorFilter === state.applied) view.colorFilter = state.original
+            }
+            speechTints.clear()
             inputHints.keys.toList().forEach(::restoreInputHint)
             quoteSurfaces.clear()
             sendSurfaces.keys.toList().forEach(::restoreSendSurface)
