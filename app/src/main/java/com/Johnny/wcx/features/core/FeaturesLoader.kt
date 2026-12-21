@@ -37,10 +37,13 @@ object FeaturesLoader {
 
         // Load what we can from cache. Items with *some* missing keys are still partially loaded —
         // their valid delegates work immediately; only the item itself is queued for re-resolution.
-        val cacheFailedItems = loadDescriptorsFromCache(allDexItems)
+        val cacheFailures = loadDescriptorsFromCache(allDexItems)
         // 已经适配过、但锚点在本微信版本确实不存在的项：同版本不再重复弹窗（否则无限循环）
-        val (suppressedItems, allBrokenItems) = (outdatedItems + cacheFailedItems).distinct()
-            .partition { DexCacheManager.isSuppressed(it) }
+        val (suppressedItems, allBrokenItems) = (outdatedItems + cacheFailures.keys).distinct()
+            .partition {
+                cacheFailures[it] == DexCacheManager.CacheStatus.INCOMPLETE &&
+                    DexCacheManager.isSuppressed(it)
+            }
         if (suppressedItems.isNotEmpty()) {
             WeLogger.i(
                 TAG,
@@ -48,7 +51,7 @@ object FeaturesLoader {
                     suppressedItems.joinToString { (it as BaseFeature).displayName }
             )
         }
-        val suppressedNames = suppressedItems.mapNotNull { (it as? BaseFeature)?.displayName }.toSet()
+        val suppressedSet = suppressedItems.toSet()
 
         if (allBrokenItems.isNotEmpty())
             handleBrokenItems(allBrokenItems)
@@ -72,7 +75,7 @@ object FeaturesLoader {
                 }
 
                 // 已适配过但仍有缺失的项：跳过启动，也不再弹适配窗（部分能力本就不可用）
-                if (feature is BaseFeature && feature.displayName in suppressedNames) {
+                if (feature is IResolveDex && feature in suppressedSet) {
                     WeLogger.i(TAG, "skipping ${feature.name} — 本微信版本缺少锚点，重复适配过，跳过且不再提示")
                     return@forEach
                 }
@@ -113,8 +116,8 @@ object FeaturesLoader {
      * 同哈希的部分缓存也恢复可用委托，但不因此启动未完整适配的功能。
      * 不删除读取失败、解析失败的文件；由后续成功适配原子替换。
      */
-    private fun loadDescriptorsFromCache(items: List<IResolveDex>): List<IResolveDex> {
-        val failedItems = mutableListOf<IResolveDex>()
+    private fun loadDescriptorsFromCache(items: List<IResolveDex>): Map<IResolveDex, DexCacheManager.CacheStatus> {
+        val failedItems = mutableMapOf<IResolveDex, DexCacheManager.CacheStatus>()
         for (item in items) {
             val feature = item as BaseFeature
             try {
@@ -124,14 +127,20 @@ object FeaturesLoader {
                     val missingKeys = item.loadFromCache(cache.descriptors)
                     if (missingKeys.isNotEmpty()) {
                         WeLogger.w(TAG, "${feature.displayName}: missing descriptors: $missingKeys")
-                        failedItems += item
+                        // 缺失键与已存在但无法恢复的描述符需区分；
+                        // 后者属于异常缓存，不沿用缺锚点的适配抑制。
+                        failedItems[item] = if (missingKeys.any(cache.descriptors::containsKey)) {
+                            DexCacheManager.CacheStatus.CORRUPT
+                        } else {
+                            DexCacheManager.CacheStatus.INCOMPLETE
+                        }
                         continue
                     }
                 }
-                if (cache.status != DexCacheManager.CacheStatus.VALID) failedItems += item
+                if (cache.status != DexCacheManager.CacheStatus.VALID) failedItems[item] = cache.status
             } catch (e: Exception) {
                 WeLogger.e(TAG, "cache load failed for ${feature.displayName}", e)
-                failedItems += item
+                failedItems[item] = DexCacheManager.CacheStatus.READ_ERROR
             }
         }
         return failedItems

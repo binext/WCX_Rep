@@ -132,7 +132,7 @@ fun DexResolver(
             // 逐委托容错会把「锚点在本版本彻底失效」也当成解析成功，缓存里依旧缺 key；
             // 这里自检一次，仍不完整的记入抑制表，避免下次启动重复弹窗、点重启再弹。
             when (DexCacheManager.readItemCache(item).status) {
-                DexCacheManager.CacheStatus.VALID -> Unit
+                DexCacheManager.CacheStatus.VALID -> DexCacheManager.clearItemSuppression(item)
                 DexCacheManager.CacheStatus.INCOMPLETE -> DexCacheManager.suppressItem(item)
                 else -> error("DEX 缓存写入后校验失败: $displayName")
             }

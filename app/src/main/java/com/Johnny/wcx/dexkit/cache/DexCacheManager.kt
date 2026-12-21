@@ -1,5 +1,6 @@
 package com.Johnny.wcx.dexkit.cache
 
+import com.Johnny.wcx.BuildConfig
 import com.Johnny.wcx.constants.Preferences
 import com.Johnny.wcx.dexkit.abc.IResolveDex
 import com.Johnny.wcx.features.core.BaseFeature
@@ -141,49 +142,60 @@ object DexCacheManager {
         WeLogger.i(TAG, "all cache cleared")
     }
 
-    // ── 「已经适配过、但锚点在本微信版本确实不存在」抑制表 ────────────────────
-    // resolveInlineDex 是逐委托容错的：某个锚点彻底失效时它不会抛异常，DexResolver
-    // 会把这个 item 记成「成功」并写缓存，但缓存里仍然缺这个 key → 下次启动又判
-    // outdated → 又弹「DEX 适配」→ 用户点重启 → 又弹，无限循环。
-    // 记录「功能名@微信版本」，同版本不再重复弹窗（版本一变 clearAllCache 会清空重试）。
+    // 旧版只有 displayName，缺少定位代码版本，不能安全迁移为有效抑制。
+    // 保留原键供旧版本兼容，新键只在当前适配版本及定位实现一致时生效。
     private const val KEY_SUPPRESSED_ITEMS = "dex_adapt_suppressed_items"
     private const val KEY_SUPPRESSED_VERSION = "dex_adapt_suppressed_version"
+    private const val KEY_SUPPRESSED_V2 = "dex_adapt_suppressed_v2"
 
+    private fun suppressionKey(item: IResolveDex): String {
+        val version = WePrefs.getString(KEY_HOST_VERSION).orEmpty()
+        val hash = calculateMethodHash(item)?.let { "hash:$it" }
+            ?: "build:${BuildConfig.VERSION_NAME}:${BuildConfig.VERSION_CODE}"
+        return "$version\t${item.javaClass.name}\t$hash"
+    }
+
+    // DexResolver 并行适配多个功能；串行化同进程的读/改/写，避免覆盖其他记录。
+    @Synchronized
     fun suppressItem(item: IResolveDex) {
         if (item !is BaseFeature) return
-        val name = item.displayName
-        val version = WePrefs.getString(KEY_HOST_VERSION).orEmpty()
-        val items = readSuppressed(version)
-        if (!items.add(name)) return
-        WePrefs.putString(KEY_SUPPRESSED_VERSION, version)
-        WePrefs.putString(KEY_SUPPRESSED_ITEMS, items.joinToString("\n"))
-        WeLogger.w(
-            TAG,
-            "adapted but still incomplete: [$name] (host $version) — will not prompt again until host changes",
-        )
+        val key = suppressionKey(item)
+        if (key.startsWith("\t")) return
+        val prefix = key.substringBeforeLast('\t') + "\t"
+        val versionPrefix = key.substringBefore('\t') + "\t"
+        val items = readSuppressed().filterTo(mutableSetOf()) {
+            it.startsWith(versionPrefix) && !it.startsWith(prefix)
+        }
+        items.add(key)
+        WePrefs.putString(KEY_SUPPRESSED_V2, items.joinToString("\n"))
+        WeLogger.w(TAG, "adapted but still incomplete: ${item.displayName} ($key)")
     }
 
-    fun isSuppressed(item: IResolveDex): Boolean {
-        if (item !is BaseFeature) return false
-        val version = WePrefs.getString(KEY_HOST_VERSION).orEmpty()
-        return item.displayName in readSuppressed(version)
+    @Synchronized
+    fun isSuppressed(item: IResolveDex): Boolean =
+        item is BaseFeature && suppressionKey(item) in readSuppressed()
+
+    @Synchronized
+    fun clearItemSuppression(item: IResolveDex) {
+        val prefix = suppressionKey(item).substringBeforeLast('\t') + "\t"
+        val items = readSuppressed()
+        if (items.removeAll { it.startsWith(prefix) }) {
+            WePrefs.putString(KEY_SUPPRESSED_V2, items.joinToString("\n"))
+        }
     }
 
+    @Synchronized
     fun clearSuppressed() {
         runCatching {
             WePrefs.putString(KEY_SUPPRESSED_ITEMS, "")
             WePrefs.putString(KEY_SUPPRESSED_VERSION, "")
+            WePrefs.putString(KEY_SUPPRESSED_V2, "")
         }.onFailure { WeLogger.w(TAG, "clearSuppressed failed", it) }
     }
 
-    private fun readSuppressed(version: String): MutableSet<String> {
-        if (version.isBlank()) return mutableSetOf()
-        if (WePrefs.getString(KEY_SUPPRESSED_VERSION).orEmpty() != version) return mutableSetOf()
-        return WePrefs.getString(KEY_SUPPRESSED_ITEMS).orEmpty()
-            .split('\n')
-            .filter { it.isNotBlank() }
-            .toMutableSet()
-    }
+    private fun readSuppressed(): MutableSet<String> =
+        WePrefs.getString(KEY_SUPPRESSED_V2).orEmpty()
+            .lineSequence().filter { it.isNotBlank() }.toMutableSet()
 
     fun getOutdatedItems(items: List<IResolveDex>): List<IResolveDex> =
         items.filter { !isItemCacheValid(it) }
