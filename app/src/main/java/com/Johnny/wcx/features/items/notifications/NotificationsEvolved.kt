@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import dev.ujhhgtg.reflekt.reflekt
 import com.Johnny.wcx.constants.PackageNames
@@ -100,6 +101,7 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
 
             when (intent.action) {
                 ACTION_REPLY -> {
+                    if (!TargetProcesses.isInMain) return
                     val results = RemoteInput.getResultsFromIntent(intent) ?: return
                     val replyContent = results.getCharSequence("key_reply_content")?.toString()
 
@@ -107,15 +109,25 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
                         return
 
                     WeLogger.i(TAG, "quick replying '$replyContent' to $targetWxId")
-                    WeMessageApi.sendText(targetWxId, replyContent)
-                    if (WeConversationApi.markAsRead(targetWxId)) {
+                    val queued = runCatching { WeMessageApi.sendText(targetWxId, replyContent) }
+                        .onFailure { WeLogger.w(TAG, "quick reply failed", it) }.getOrDefault(false)
+                    if (!queued) {
+                        Toast.makeText(context, "快捷回复未发送，请打开微信重试", Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                    if (runCatching { WeConversationApi.markAsRead(targetWxId) }
+                            .onFailure { WeLogger.w(TAG, "mark read failed", it) }.getOrDefault(false)) {
+                        messageHistory.remove(targetWxId)
+                        pendingContentIntents.remove(targetWxId)
                         notificationManager.cancel(targetWxId.hashCode())
                     }
                 }
 
                 ACTION_MARK_READ -> {
+                    if (!TargetProcesses.isInMain) return
                     WeLogger.i(TAG, "marking chat as read for $targetWxId")
-                    if (!WeConversationApi.markAsRead(targetWxId)) return
+                    if (!runCatching { WeConversationApi.markAsRead(targetWxId) }
+                            .onFailure { WeLogger.w(TAG, "mark read failed", it) }.getOrDefault(false)) return
                     messageHistory.remove(targetWxId)
                     pendingContentIntents.remove(targetWxId)
                     notificationManager.cancel(targetWxId.hashCode())
@@ -170,9 +182,11 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
         }
 
         val filter = IntentFilter().apply {
-            addAction(ACTION_REPLY)
-            // 标已读依赖主进程的会话存储。同一个广播只交给主进程处理。
-            if (TargetProcesses.isInMain) addAction(ACTION_MARK_READ)
+            // 快捷回复及标已读都依赖主进程初始化的微信服务。
+            if (TargetProcesses.isInMain) {
+                addAction(ACTION_REPLY)
+                addAction(ACTION_MARK_READ)
+            }
             addAction(ACTION_NOTIFICATION_OPENED)
             addAction(ACTION_NOTIFICATION_DISMISSED)
         }
