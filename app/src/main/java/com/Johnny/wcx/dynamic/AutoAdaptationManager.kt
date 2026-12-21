@@ -362,7 +362,7 @@ object AutoAdaptationManager {
             }
             if (feature is IResolveDex) {
                 try {
-                    DexCacheManager.saveItemCache(feature)
+                    check(DexCacheManager.saveItemCache(feature)) { "DEX 缓存写入失败: $featureId" }
                 } catch (e: Exception) {
                     WeLogger.w(TAG, "failed to save cache for $featureId: ${e.message}")
                 }

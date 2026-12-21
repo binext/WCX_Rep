@@ -315,7 +315,7 @@ object LocalAdaptationEngine {
                 // DexKit context; splitting these calls can cause a missing-context exception.
                 if (!DexCacheManager.isItemCacheValid(item)) {
                     item.resolveAllDex(dexKit)
-                    DexCacheManager.saveItemCache(item)
+                    check(DexCacheManager.saveItemCache(item)) { "DEX 缓存写入失败: $displayName" }
                     WeLogger.d(TAG, "resolved: $displayName")
                 } else {
                     WeLogger.d(TAG, "cache hit: $displayName")

@@ -91,8 +91,14 @@ object DexCacheManager {
 
         val descriptors = buildMap<String, Any> {
             for (delegate in item.dexDelegates) {
-                val value = json.opt(delegate.key) as? String ?: continue
-                if (value.isNotBlank() && value != "null") put(delegate.key, value)
+                val raw = json.opt(delegate.key) ?: continue
+                // 缺少锚点在现有写入格式中是空字符串；非字符串属于异常缓存，
+                // 不得借用之前缺锚点的抑制记录跳过修复。
+                if (raw !is String) {
+                    WeLogger.w(TAG, "invalid descriptor type for ${item.displayName}:${delegate.key}")
+                    return CacheRead(CacheStatus.CORRUPT)
+                }
+                if (raw.isNotBlank() && raw != "null") put(delegate.key, raw)
             }
         }
         val missing = item.dexDelegates.map { it.key }.filterNot(descriptors::containsKey)
