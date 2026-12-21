@@ -85,14 +85,14 @@ private fun hookListFilter(
         return
     }
     runCatching {
-        XposedBridge.hookMethod(onResume, object : XC_MethodHook() {
+        feature.registerUnhook(XposedBridge.hookMethod(onResume, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (!feature.isEnabled) return
                 val activity = param.thisObject as? Activity ?: return
                 runCatching { hideListRows(activity, predicate) }
                     .onFailure { WeLogger.w(TAG, "隐藏列表行失败（$className）", it) }
             }
-        })
+        }))
     }.onFailure { WeLogger.w(TAG, "hook $className.onResume 失败", it) }
 }
 

@@ -121,7 +121,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
                 // 正确做法是放行它、执行完立即暂停（F()V 的日志串是 "%d pause play"）。
                 if (isPrepared) {
                     runCatching {
-                        XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                        registerUnhook(XposedBridge.hookMethod(method, object : XC_MethodHook() {
                             override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
                                 val view = param.thisObject as? View ?: return
                                 if (isPlayerPage(view.context)) return
@@ -135,7 +135,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
                                     "onPrepared 后立即暂停：${clazz.simpleName} paused=$paused",
                                 )
                             }
-                        })
+                        }))
                         installed++
                     }.onFailure { WeLogger.e(TAG, "hook ${clazz.simpleName}#onPrepared 失败", it) }
                     return@forEach
@@ -143,7 +143,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
 
                 if (!isResumePlay && !isResumeByDataGain) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                    registerUnhook(XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
                             val view = param.thisObject as? View ?: return
                             if (isPlayerPage(view.context)) {
@@ -161,7 +161,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
                                 "拦截信息流自动播放：${clazz.simpleName}#${method.name}",
                             )
                         }
-                    })
+                    }))
                     installed++
                 }.onFailure {
                     WeLogger.e(TAG, "hook ${clazz.simpleName}#${method.name} 失败", it)
@@ -200,13 +200,13 @@ object DisableVideosAutoPlay : SwitchFeature() {
                 }
             }.getOrNull() ?: return@forEach
             runCatching {
-                XposedBridge.hookMethod(pause, object : XC_MethodHook() {
+                registerUnhook(XposedBridge.hookMethod(pause, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
                         val view = param.thisObject as? View ?: return
                         if (isPlayerPage(view.context)) return
                         attachBadge(view)
                     }
-                })
+                }))
             }.onFailure { WeLogger.w(TAG, "hook ${clazz.simpleName}#F 失败", it) }
         }
     }
@@ -284,14 +284,14 @@ object DisableVideosAutoPlay : SwitchFeature() {
                     return@forEach
                 }
                 runCatching {
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                    registerUnhook(XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
                             val view = param.thisObject as? View ?: return
                             if (isPlayerPage(view.context)) return
                             if (isSnsPage(view.context) != true) return
                             probeLog("${clazz.simpleName}#${method.name}")
                         }
-                    })
+                    }))
                 }
             }
         }
@@ -318,21 +318,21 @@ object DisableVideosAutoPlay : SwitchFeature() {
     private fun hookTapSignals(classes: List<Class<*>>) {
         runCatching {
             val performClick = View::class.java.getDeclaredMethod("performClick")
-            XposedBridge.hookMethod(performClick, object : XC_MethodHook() {
+            registerUnhook(XposedBridge.hookMethod(performClick, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: XC_MethodHook.MethodHookParam) {
                     // 只在朋友圈相关页面的点击才记为「视频点击」，否则在聊天页点赞也会误放行。
                     val view = param.thisObject as? View ?: return
                     if (isSnsPage(view.context) == false) return
                     lastTapAt = SystemClock.elapsedRealtime()
                 }
-            })
+            }))
         }.onFailure { WeLogger.e(TAG, "hook View.performClick 失败", it) }
 
         classes.forEach { clazz ->
             runCatching {
                 val onTouch = clazz.getDeclaredMethod("onTouchEvent", MotionEvent::class.java)
                 onTouch.isAccessible = true
-                XposedBridge.hookMethod(onTouch, object : XC_MethodHook() {
+                registerUnhook(XposedBridge.hookMethod(onTouch, object : XC_MethodHook() {
                     private var downAt = 0L
                     private var downX = 0f
                     private var downY = 0f
@@ -357,7 +357,7 @@ object DisableVideosAutoPlay : SwitchFeature() {
                             }
                         }
                     }
-                })
+                }))
             }.onFailure {
                 // 多数版本里这几个 View 没有 override onTouchEvent（触摸由子控件 / 父类处理），
                 // 属正常情况：点击识别靠上面的 View.performClick，这里只作为补充。

@@ -133,14 +133,14 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
                 WeLogger.w(TAG, "$LOGIN_HISTORY_UI 里没找到 initView，跳过兜底")
                 return
             }
-            XposedBridge.hookMethod(initView, object : XC_MethodHook() {
+            registerUnhook(XposedBridge.hookMethod(initView, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
                     val activity = param.thisObject as? android.app.Activity ?: return
                     val decor = activity.window?.decorView ?: return
                     runCatching { revealOtherDeviceLogin(decor) }
                         .onFailure { WeLogger.w(TAG, "登录设备页兜底失败", it) }
                 }
-            })
+            }))
         }.onFailure { WeLogger.w(TAG, "hook $LOGIN_HISTORY_UI#initView 失败", it) }
     }
 
@@ -167,13 +167,13 @@ object ForceTabletMode : SwitchFeature(), IResolveDex {
         }
         candidates.forEach { method ->
             runCatching {
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                registerUnhook(XposedBridge.hookMethod(method, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
                         val root = param.args.firstOrNull { it is View } as? View ?: return
                         runCatching { revealOtherDeviceLogin(root) }
-                        runCatching { root.postDelayed({ runCatching { revealOtherDeviceLogin(root) } }, 400L) }
+                        runCatching { root.postDelayed({ if (isActive) runCatching { revealOtherDeviceLogin(root) } }, 400L) }
                     }
-                })
+                }))
                 WeLogger.i(TAG, "已 hook updateLoginAsExdevice（${method.parameterTypes.size} 参）")
             }.onFailure { WeLogger.w(TAG, "hook updateLoginAsExdevice 失败", it) }
         }

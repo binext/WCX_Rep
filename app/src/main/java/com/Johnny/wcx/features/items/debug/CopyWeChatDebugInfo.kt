@@ -31,24 +31,27 @@ object CopyWeChatDebugInfo : ClickableFeature(), IResolveDex {
                 throwable = RuntimeException("halt method")
             }
 
-        val onClickListener = methodOnClick.method.declaringClass
-            .createInstance(SettingsAboutMMHeaderPreference(context))
-        // WeChat has a check:
-        // long jCurrentTimeMillis = System.currentTimeMillis();
-        //        long j16 = this.f158935d;
-        //        if (j16 > jCurrentTimeMillis || jCurrentTimeMillis - j16 > 300) {
-        //            this.f158935d = jCurrentTimeMillis;
-        //            return;
-        //        }
-        onClickListener.reflekt()
-            .firstField {
-                type = Long::class
-            }.set(System.currentTimeMillis())
+        try {
+            val onClickListener = methodOnClick.method.declaringClass
+                .createInstance(SettingsAboutMMHeaderPreference(context))
+            // WeChat has a check:
+            // long jCurrentTimeMillis = System.currentTimeMillis();
+            //        long j16 = this.f158935d;
+            //        if (j16 > jCurrentTimeMillis || jCurrentTimeMillis - j16 > 300) {
+            //            this.f158935d = jCurrentTimeMillis;
+            //            return;
+            //        }
+            onClickListener.reflekt()
+                .firstField {
+                    type = Long::class
+                }.set(System.currentTimeMillis())
 
-        runCatching {
-            methodOnClick.method.invoke(onClickListener, View(context))
+            runCatching {
+                methodOnClick.method.invoke(onClickListener, View(context))
+            }
+        } finally {
+            unhook.unhook()
         }
-        unhook.unhook()
     }
 
     private val methodOnClick by dexMethod {

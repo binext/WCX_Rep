@@ -125,14 +125,14 @@ object FloatingChatFooter : ClickableFeature(), ILateAttach {
         try {
             ChatFooter::class.java.declaredConstructors.forEach { ctor ->
                 runCatching {
-                    XposedBridge.hookMethod(
+                    registerUnhook(XposedBridge.hookMethod(
                         ctor,
                         object : XC_MethodHook() {
                             override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
                                 (param.thisObject as? ChatFooter)?.let(::applyDrawingStyle)
                             }
                         },
-                    )
+                    ))
                 }.onSuccess {
                     hookedConstructors++
                 }.onFailure {

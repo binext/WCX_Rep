@@ -24,7 +24,11 @@ object SplitGroupChats : ClickableFeature() {
     @Volatile
     private var lastFakeChatroomId: String? = null
 
+    private var cleanupHookInstalled = false
+
+    @Synchronized
     override fun onEnable() {
+        if (cleanupHookInstalled) return
         WeLogger.i(TAG, "SplitGroupChats enabled, setting up ChattingUI cleanup hook")
 
         // Hook ChattingUI.onDestroy: 当假群聊界面关闭时自动清理数据库残留
@@ -48,6 +52,7 @@ object SplitGroupChats : ClickableFeature() {
                     callback()
                 }
             })
+            cleanupHookInstalled = true
         } catch (e: Exception) {
             WeLogger.w(TAG, "failed to hook ChattingUI.onDestroy, cleanup will be deferred", e)
         }

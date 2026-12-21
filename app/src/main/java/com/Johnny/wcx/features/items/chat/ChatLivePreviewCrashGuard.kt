@@ -78,7 +78,7 @@ object ChatLivePreviewCrashGuard : SwitchFeature() {
             return
         }
 
-        XposedBridge.hookMethod(runMethod, object : XC_MethodReplacement() {
+        registerUnhook(XposedBridge.hookMethod(runMethod, object : XC_MethodReplacement() {
             override fun replaceHookedMethod(param: XC_MethodHook.MethodHookParam): Any? {
                 return try {
                     param.invokeOriginal()
@@ -94,7 +94,7 @@ object ChatLivePreviewCrashGuard : SwitchFeature() {
                     }
                 }
             }
-        })
+        }))
 
         WeLogger.i(TAG, "聊天直播浮窗崩溃防御已安装（iq0.run，仅豁免该已知崩溃）")
     }

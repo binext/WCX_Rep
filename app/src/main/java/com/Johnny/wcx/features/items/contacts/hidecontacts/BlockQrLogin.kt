@@ -47,7 +47,7 @@ object BlockQrLogin : SwitchFeature() {
                 } ?: return@forEach
 
             runCatching {
-                XposedBridge.hookMethod(onCreate, object : XC_MethodHook() {
+                registerUnhook(XposedBridge.hookMethod(onCreate, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         // 必须在 after 里 finish：before 阶段跳过 onCreate 会触发
                         // SuperNotCalledException，整个进程崩掉。
@@ -57,7 +57,7 @@ object BlockQrLogin : SwitchFeature() {
                         runCatching { activity.finish() }
                         runCatching { showToast("已拦截一次扫码登录") }
                     }
-                })
+                }))
                 hooked++
             }.onFailure { ex ->
                 WeLogger.w(TAG, "hook $className 失败", ex)

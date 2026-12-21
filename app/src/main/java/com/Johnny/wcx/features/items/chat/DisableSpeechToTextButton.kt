@@ -40,9 +40,9 @@ object DisableSpeechToTextButton : SwitchFeature() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val footer = param.thisObject as? ViewGroup ?: return
                     // 构造期还没 addView 完，post 到下一帧再找
-                    footer.post { runCatching { hideSpeechButton(footer) } }
+                    footer.post { if (isActive) runCatching { hideSpeechButton(footer) } }
                 }
-            })
+            }).forEach(::registerUnhook)
             WeLogger.i(TAG, "已安装（$CHAT_FOOTER）")
         }.onFailure {
             WeLogger.w(TAG, "安装失败：${it.message}")

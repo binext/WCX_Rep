@@ -24,7 +24,6 @@ import com.Johnny.wcx.features.api.core.WeMessageApi
 import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.features.core.SwitchFeature
 import com.Johnny.wcx.utils.HostInfo
-import com.Johnny.wcx.utils.hookBeforeDirectly
 import com.Johnny.wcx.utils.TargetProcesses
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.getSystemService
@@ -139,6 +138,8 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
 
     private val MESSAGE_REGEX = Regex("""^(\[\d+条])?(.+?)?: (.*)$""", RegexOption.DOT_MATCHES_ALL)
 
+    private var receiverRegistered = false
+
     override fun onEnable() {
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
@@ -175,10 +176,13 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
             addAction(ACTION_NOTIFICATION_OPENED)
             addAction(ACTION_NOTIFICATION_DISMISSED)
         }
-        ContextCompat.registerReceiver(
-            HostInfo.application, notificationReceiver, filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(
+                HostInfo.application, notificationReceiver, filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            receiverRegistered = true
+        }
 
         // Capture the exact talker wxid before WeChat builds the notification.
         // x.d → m0.a → e0.b → Notification.Builder.build() all run synchronously on
@@ -349,6 +353,15 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
         hookNotifyIdMerge()
     }
 
+    override fun onDisable() {
+        if (receiverRegistered) {
+            HostInfo.application.unregisterReceiver(notificationReceiver)
+            receiverRegistered = false
+        }
+        currentTalker.remove()
+        synchronized(notifyIdMap) { notifyIdMap.clear() }
+    }
+
     // ==================== 通知合并：同一会话的通知 id 统一为会话哈希 ====================
     // 微信原始 notify id -> convWxId 映射：微信已读消息时用原始 id 调 NotificationManager.cancel()，
     // 需经该映射转换成合并后的 id 才能真正取消，并同步清空该会话的 MessagingStyle history，
@@ -360,7 +373,7 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
         val nmCls = android.app.NotificationManager::class.java
         runCatching {
             nmCls.getMethod("notify", Int::class.javaPrimitiveType, notifCls)
-                .hookBeforeDirectly {
+                .hookBefore {
                     val convWxId = currentTalker.get()
                     if (convWxId != null) {
                         val n = args[1] as? Notification
@@ -376,7 +389,7 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
         }.onFailure { WeLogger.w(TAG, "hook notify(int) failed", it) }
         runCatching {
             nmCls.getMethod("notify", String::class.java, Int::class.javaPrimitiveType, notifCls)
-                .hookBeforeDirectly {
+                .hookBefore {
                     val convWxId = currentTalker.get()
                     if (convWxId != null) {
                         val n = args[2] as? Notification
@@ -395,7 +408,7 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
         // 并清空该会话 history，避免已读消息在下一条通知里被带出。
         runCatching {
             nmCls.getMethod("cancel", Int::class.javaPrimitiveType)
-                .hookBeforeDirectly {
+                .hookBefore {
                     val origId = args[0] as Int
                     synchronized(notifyIdMap) {
                         val convWxId = notifyIdMap.remove(origId)
@@ -411,7 +424,7 @@ object NotificationsEvolved : SwitchFeature(), IResolveDex {
         }.onFailure { WeLogger.w(TAG, "hook cancel(int) failed", it) }
         runCatching {
             nmCls.getMethod("cancel", String::class.java, Int::class.javaPrimitiveType)
-                .hookBeforeDirectly {
+                .hookBefore {
                     val origId = args[1] as Int
                     synchronized(notifyIdMap) {
                         val convWxId = notifyIdMap.remove(origId)

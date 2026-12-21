@@ -342,6 +342,10 @@ object ConversationAggregation : ClickableFeature(),
     private var refreshHandler: Handler? = null
 
     override fun onEnable() {
+        tintGeneration++
+        hookedTextClasses.clear()
+        hookedTextMethods.clear()
+        hookedItemDrawMethods.clear()
         WeDatabaseListenerApi.addListener(this)
         WeStartActivityApi.addListener(this)
         WeConversationContextMenuApi.addProvider(this)
@@ -387,6 +391,10 @@ object ConversationAggregation : ClickableFeature(),
     }
 
     override fun onDisable() {
+        tintGeneration++
+        hookedTextClasses.clear()
+        hookedTextMethods.clear()
+        hookedItemDrawMethods.clear()
         WeDatabaseListenerApi.removeListener(this)
         WeStartActivityApi.removeListener(this)
         WeConversationContextMenuApi.removeProvider(this)
@@ -790,11 +798,12 @@ object ConversationAggregation : ClickableFeature(),
         runCatching {
             val guard = object : XC_MethodHook() {
                 override fun afterHookedMethod(param: XC_MethodHook.MethodHookParam) {
+                    if (!isActive) return
                     disableMemberTransition(param.thisObject as? Activity ?: return)
                 }
             }
-            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "onPause", guard)
-            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "finish", guard)
+            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "onPause", guard).forEach(::registerUnhook)
+            de.robv.android.xposed.XposedBridge.hookAllMethods(Activity::class.java, "finish", guard).forEach(::registerUnhook)
             WeLogger.i(TAG, "activity transition guard installed")
         }.onFailure { WeLogger.w(TAG, "activity transition guard failed", it) }
 
@@ -1147,7 +1156,7 @@ object ConversationAggregation : ClickableFeature(),
                 tintMentionLabels(root, "getView")
                 markVirtualRow(root)
                 tintFolderTitleByText(root)
-                root.post {
+                root.postTint {
                     tintMentionLabels(root, "getView-post")
                     markVirtualRow(root)
                     tintFolderTitleByText(root)
@@ -1160,7 +1169,7 @@ object ConversationAggregation : ClickableFeature(),
                 tintMentionLabels(root, "getView")
                 markVirtualRow(root)
                 tintFolderTitleByText(root)
-                root.post {
+                root.postTint {
                     tintMentionLabels(root, "getView-post")
                     markVirtualRow(root)
                     tintFolderTitleByText(root)
@@ -1191,22 +1200,62 @@ object ConversationAggregation : ClickableFeature(),
             WeLogger.d(TAG, "RecyclerView binding signature unavailable in $packageName")
         }
         methods.forEach { method ->
-            runCatching { method.hookAfterDirectly { tintHolder() } }
+            runCatching { method.hookTintAfter { tintHolder() } }
                 .onFailure { WeLogger.w(TAG, "failed to hook RecyclerView binding in $packageName", it) }
         }
     }
 
 
+    @Volatile private var tintGeneration = 0L
+
+    private fun java.lang.reflect.Method.hookTintBefore(action: com.Johnny.wcx.utils.HookAction) {
+        synchronized(unhooks) {
+            if (!isActive) return
+            registerUnhook(hookBeforeDirectly {
+                if (isActive) action(this)
+            })
+        }
+    }
+
+    private fun java.lang.reflect.Method.hookTintAfter(action: com.Johnny.wcx.utils.HookAction) {
+        synchronized(unhooks) {
+            if (!isActive) return
+            registerUnhook(hookAfterDirectly {
+                if (isActive) action(this)
+            })
+        }
+    }
+
+    private fun View.postTint(action: () -> Unit) {
+        val generation = tintGeneration
+        post {
+            if (isActive && generation == tintGeneration) action()
+        }
+    }
+
     private val hookedTextClasses = java.util.Collections.synchronizedSet(java.util.HashSet<Class<*>>())
+    private val hookedTextMethods = java.util.Collections.synchronizedSet(java.util.HashSet<java.lang.reflect.Method>())
+
+    // getMethod can return the same inherited method for several concrete View classes.
+    private fun java.lang.reflect.Method.hookTextTintAfter(action: com.Johnny.wcx.utils.HookAction) {
+        if (!hookedTextMethods.add(this)) return
+        try {
+            hookTintAfter(action)
+        } catch (error: Throwable) {
+            hookedTextMethods.remove(this)
+            throw error
+        }
+    }
 
     /** hook 微信具体 TextView 类的 setText(CharSequence) —— 微信 digest 是 override setText 的自定义类，
      *  不走基类；绑定到 Item 行内每个 TextView 的具体类，一次注册全部生效 */
     private fun hookTextViewClass(v: TextView) {
+        if (!isActive) return
         val cls = v.javaClass
         if (!hookedTextClasses.add(cls)) return
         runCatching {
-            cls.getMethod("setText", java.lang.CharSequence::class.java).hookAfterDirectly {
-                val tv = thisObject as? TextView ?: return@hookAfterDirectly
+            cls.getMethod("setText", java.lang.CharSequence::class.java).hookTextTintAfter {
+                val tv = thisObject as? TextView ?: return@hookTextTintAfter
                 val s = tv.text?.toString().orEmpty()
                 val tinted = tintMention(s, tv.context)
                 if (tinted != null) setTextSpanDirect(tv, tinted)
@@ -1214,8 +1263,8 @@ object ConversationAggregation : ClickableFeature(),
         }.onFailure { WeLogger.w(TAG, "clsSetText failed: ${cls.name}", it) }
         runCatching {
             val bufType = Class.forName("android.widget.TextView\$BufferType", false, ClassLoaders.HOST)
-            cls.getMethod("setText", java.lang.CharSequence::class.java, bufType).hookAfterDirectly {
-                val tv = thisObject as? TextView ?: return@hookAfterDirectly
+            cls.getMethod("setText", java.lang.CharSequence::class.java, bufType).hookTextTintAfter {
+                val tv = thisObject as? TextView ?: return@hookTextTintAfter
                 val s = tv.text?.toString().orEmpty()
                 val tinted = tintMention(s, tv.context)
                 if (tinted != null) {
@@ -1259,21 +1308,18 @@ object ConversationAggregation : ClickableFeature(),
         runCatching {
             val nmtCls = Class.forName("com.tencent.mm.ui.base.NoMeasuredTextView")
             nmtCls.declaredMethods.filter { it.name == "setText" }.forEach { m ->
-                m.apply { isAccessible = true }.hookBeforeDirectly {
-                    val text = args.getOrNull(0)?.toString() ?: return@hookBeforeDirectly
+                m.apply { isAccessible = true }.hookTintBefore {
+                    val text = args.getOrNull(0)?.toString() ?: return@hookTintBefore
                     if (folderTitleNames().contains(text.trim())) {
                         if (folderTitleEnabled) {
                         args[0] = android.text.SpannableString(text).apply {
                             setSpan(android.text.style.ForegroundColorSpan(MENTION_TITLE_BLUE), 0, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                         }
                         }
-                        return@hookBeforeDirectly
+                        return@hookTintBefore
                     }
                     if (isAggSummary(text)) {
                         args[0] = tintAggSummary(text, (thisObject as? View)?.context)
-                    }
-                    if (CHAT_COUNT_REGEX.containsMatchIn(text)) {
-                        tintFolderTitle(thisObject as? View, text)
                     }
                     if (CHAT_COUNT_REGEX.containsMatchIn(text)) {
                         tintFolderTitle(thisObject as? View, text)
@@ -1314,17 +1360,7 @@ object ConversationAggregation : ClickableFeature(),
     /** Hook WeChat conversation list dispatchDraw: tint folder-title rows every frame (idempotent) */
     private fun hookConversationListDraw() {
         runCatching {
-            val cls = Class.forName("com.tencent.mm.ui.conversation.ConversationListView")
-            cls.getMethod("dispatchDraw", android.graphics.Canvas::class.java).hookAfterDirectly {
-                val list = thisObject as? ViewGroup ?: return@hookAfterDirectly
-                runCatching {
-                    for (i in 0 until list.childCount) {
-                        val row = list.getChildAt(i)
-                        if (row is ViewGroup) tintFolderTitleByText(row)
-                    }
-                }
-            }
-            WeLogger.i(TAG, "ConversationList dispatchDraw hooked")
+            ensureItemDispatchDrawHook(Class.forName("com.tencent.mm.ui.conversation.ConversationListView"))
         }.onFailure {
             WeLogger.w(TAG, "ConversationList dispatchDraw hook fail", it)
         }
@@ -1489,8 +1525,8 @@ object ConversationAggregation : ClickableFeature(),
         val fullText: String
     )
 
-    /** 已 hook dispatchDraw 的 Item 根类（去重） */
-    private val hookedItemDrawClasses = java.util.Collections.synchronizedSet(java.util.HashSet<Class<*>>())
+    /** 已 hook 的实际 dispatchDraw 方法（包括继承同一实现的多个 View 类）。 */
+    private val hookedItemDrawMethods = java.util.Collections.synchronizedSet(java.util.HashSet<java.lang.reflect.Method>())
 
     /**
      * bind 阶段（getView 后）识别归拢虚拟行：找内部 NoMeasuredTextView 摘要控件，
@@ -1544,16 +1580,23 @@ object ConversationAggregation : ClickableFeature(),
 
     /** 首次遇到某 Item 根类时 hook 其 dispatchDraw(after)：子 View（含灰色摘要）画完后叠加彩色 */
     private fun ensureItemDispatchDrawHook(cls: Class<*>) {
-        if (!hookedItemDrawClasses.add(cls)) return
+        if (!isActive) return
         runCatching {
-            cls.getMethod("dispatchDraw", android.graphics.Canvas::class.java).hookAfterDirectly {
-                val list = thisObject as? ViewGroup ?: return@hookAfterDirectly
-                runCatching {
-                    for (i in 0 until list.childCount) {
-                        val row = list.getChildAt(i)
-                        if (row is ViewGroup) tintFolderTitleByText(row)
+            val method = cls.getMethod("dispatchDraw", android.graphics.Canvas::class.java)
+            if (!hookedItemDrawMethods.add(method)) return
+            try {
+                method.hookTintAfter {
+                    val list = thisObject as? ViewGroup ?: return@hookTintAfter
+                    runCatching {
+                        for (i in 0 until list.childCount) {
+                            val row = list.getChildAt(i)
+                            if (row is ViewGroup) tintFolderTitleByText(row)
+                        }
                     }
                 }
+            } catch (error: Throwable) {
+                hookedItemDrawMethods.remove(method)
+                throw error
             }
             WeLogger.i(TAG, "ItemDispatchDraw hook: ${cls.name}")
         }.onFailure {
@@ -1571,7 +1614,7 @@ object ConversationAggregation : ClickableFeature(),
         val root = itemView as? ViewGroup ?: return
         tintMentionLabels(root, "bind")
         markVirtualRow(root)
-        root.post {
+        root.postTint {
             tintMentionLabels(root, "post")
             markVirtualRow(root)
         }
@@ -1661,9 +1704,9 @@ object ConversationAggregation : ClickableFeature(),
                 m.declaringClass.isInterface
             ) return@forEach
             runCatching {
-                m.hookBeforeDirectly {
-                    val a = args ?: return@hookBeforeDirectly
-                    val text = a.getOrNull(0) as? CharSequence ?: return@hookBeforeDirectly
+                m.hookTintBefore {
+                    val a = args ?: return@hookTintBefore
+                    val text = a.getOrNull(0) as? CharSequence ?: return@hookTintBefore
                     val s0 = text.toString()
                     if (folderTitleNames().contains(s0)) {
                         if (folderTitleEnabled) {
@@ -1674,7 +1717,7 @@ object ConversationAggregation : ClickableFeature(),
                                 )
                             }
                         }
-                        return@hookBeforeDirectly
+                        return@hookTintBefore
                     }
                     val tinted = tintMention(s0, (thisObject as? View)?.context)
                     if (tinted != null) a[0] = tinted
@@ -1692,9 +1735,9 @@ object ConversationAggregation : ClickableFeature(),
         runCatching {
             val baseSetText = android.widget.TextView::class.java
                 .getMethod("setText", java.lang.CharSequence::class.java)
-            baseSetText.hookBeforeDirectly {
-                val a = args ?: return@hookBeforeDirectly
-                val text = a.getOrNull(0) as? CharSequence ?: return@hookBeforeDirectly
+            baseSetText.hookTintBefore {
+                val a = args ?: return@hookTintBefore
+                val text = a.getOrNull(0) as? CharSequence ?: return@hookTintBefore
                 val tinted = tintMention(text.toString(), (thisObject as? View)?.context)
                 if (tinted != null) {
                     a[0] = tinted

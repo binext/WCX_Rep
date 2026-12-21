@@ -85,6 +85,7 @@ abstract class BaseFeature {
     }
 
     /** Whether this feature's hooks are currently installed (runtime truth). */
+    @Volatile
     var isActive: Boolean = false
         private set
 
@@ -142,12 +143,14 @@ abstract class BaseFeature {
 
     internal val unhooks = mutableListOf<XC_MethodHook.Unhook>()
     internal fun registerUnhook(u: XC_MethodHook.Unhook) {
-        unhooks += u
+        synchronized(unhooks) { unhooks += u }
     }
 
     internal fun unhookAll() {
-        unhooks.forEach { it.unhook() }
-        unhooks.clear()
+        synchronized(unhooks) {
+            unhooks.forEach { it.unhook() }
+            unhooks.clear()
+        }
     }
 
     // --- hookBefore ---
