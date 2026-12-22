@@ -40,6 +40,7 @@ import android.widget.Toast
 import android.widget.VideoView
 import h.Hchat.BuildConfig
 import com.Johnny.wcx.R
+import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.activity.RedPacketStatsActivity
 import com.Johnny.wcx.features.items.payment.stats.RedPacketStatsManager
 import h.Hchat.crash.CrashReportRuntime
@@ -5156,6 +5157,14 @@ internal fun UnsupportedFeaturePage(provider: FeatureSettingsProvider, onBack: (
     }
 }
 
+/** Only the two WCX rule pages opt in; other Hchat pages keep their existing presentation. */
+internal val LocalWcxRuleStyle = staticCompositionLocalOf { false }
+
+@Composable
+internal fun WcxRulePage(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalWcxRuleStyle provides true, content = content)
+}
+
 @Composable
 internal fun PageScaffold(
     title: String,
@@ -5175,7 +5184,7 @@ internal fun PageScaffold(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.background)
+            .background(if (LocalWcxRuleStyle.current) WxPalette.pageBackground() else MiuixTheme.colorScheme.background)
     ) {
         Box(
             modifier = Modifier
@@ -5235,11 +5244,18 @@ internal fun SettingsCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        cornerRadius = 18.dp
-    ) {
-        content()
+    if (LocalWcxRuleStyle.current) {
+        Column(
+            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(WxPalette.cardBackground())
+                .border(1.dp, WxPalette.divider(), RoundedCornerShape(24.dp))
+        ) { content() }
+    } else {
+        Card(
+            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            cornerRadius = 18.dp
+        ) { content() }
     }
 }
 
@@ -7382,7 +7398,7 @@ internal fun BottomActionBar(
     RegisterSettingsBackHandler(backAction)
     Row(
         modifier = Modifier.fillMaxWidth()
-            .background(MiuixTheme.colorScheme.background.copy(alpha = 0.92f))
+            .background(if (LocalWcxRuleStyle.current) WxPalette.pageBackground() else MiuixTheme.colorScheme.background.copy(alpha = 0.92f))
             .padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -7452,6 +7468,25 @@ internal fun isGestureNavigationMode(context: Context): Boolean {
 
 @Composable
 internal fun BottomBarButton(text: String, modifier: Modifier, filled: Boolean, onClick: () -> Unit) {
+    if (LocalWcxRuleStyle.current) {
+        if (filled) {
+            com.Johnny.wcx.ui.content.Button(
+                onClick = onClick, modifier = modifier,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = WxPalette.Primary, contentColor = Color.White
+                )
+            ) { androidx.compose.material3.Text(text) }
+        } else {
+            com.Johnny.wcx.ui.content.TextButton(
+                onClick = onClick, modifier = modifier,
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                    containerColor = WxPalette.cardBackground(), contentColor = WxPalette.textPrimary()
+                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, WxPalette.divider())
+            ) { androidx.compose.material3.Text(text) }
+        }
+        return
+    }
     val bg = if (filled) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryVariant
     val fg = if (filled) Color.White else MiuixTheme.colorScheme.onSecondaryVariant
     Text(

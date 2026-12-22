@@ -4570,7 +4570,7 @@ internal fun FeatureSettingsPage(
     onOpenScriptPluginManager: () -> Unit = {}
 ) {
     when (provider.featureId()) {
-        AutoRedPacketFeature.ID -> RedPacketMiuixPage(context, provider, onBack)
+        AutoRedPacketFeature.ID -> WcxRulePage { RedPacketMiuixPage(context, provider, onBack) }
         AutoGiftFeature.ID -> GiftMiuixPage(context, provider, onBack)
         AutoTransferFeature.ID -> AutoTransferMiuixPage(context, provider, onBack)
         FakeWalletBalanceFeature.ID -> FakeWalletBalanceMiuixPage(context, provider, onBack)
@@ -4665,7 +4665,7 @@ internal fun FeatureSettingsPage(
         CustomFriendAvatarFeature.ID -> CustomFriendAvatarMiuixPage(context, provider, onBack)
         MessageBlockFeature.ID -> MessageBlockMiuixPage(context, provider, onBack)
         GroupChatLabelFeature.ID -> GroupChatLabelMiuixPage(context, provider, onBack)
-        GroupLeaveMonitorFeature.ID -> GroupLeaveMonitorMiuixPage(context, provider, onBack)
+        GroupLeaveMonitorFeature.ID -> WcxRulePage { GroupLeaveMonitorMiuixPage(context, provider, onBack) }
         GroupRenameMonitorFeature.ID -> GroupRenameMonitorMiuixPage(context, provider, onBack)
         MomentsAutoLikeFeature.ID -> MomentsAutoLikeMiuixPage(context, provider, onBack)
         MomentsAutoCommentFeature.ID -> MomentsAutoCommentPage(context, provider, onBack)
