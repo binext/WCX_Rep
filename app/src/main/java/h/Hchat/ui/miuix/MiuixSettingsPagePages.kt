@@ -8675,6 +8675,10 @@ internal fun describeRedPacketTemplate(template: RedPacketRuleTemplate): String 
             )
     )
     val notify = describeRedPacketTemplateNotify(template)
+    if (template.inheritFields.isNotEmpty()) {
+        val names = mapOf("grab" to "领取方式", "delay" to "延迟", "filter" to "过滤", "reply" to "回复", "notify" to "通知")
+        return "$state · 继承 " + template.inheritFields.sorted().mapNotNull { names[it] }.joinToString("、")
+    }
     return listOfNotNull(
         state,
         mode,

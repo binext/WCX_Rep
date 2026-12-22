@@ -57,7 +57,8 @@ data class RedPacketRuleTemplate(
     val notifyFailedText: String,
     val notifyFailedToastText: String,
     val announceEnabled: Boolean,
-    val announceText: String
+    val announceText: String,
+    val inheritFields: Set<String> = emptySet()
 )
 
 data class RedPacketRuleBinding(
@@ -190,7 +191,10 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
             } else {
                 templates.firstOrNull { it.id == binding.templateId }
             }
-            if (rule != null) return rule.toEffective(binding.label.ifBlank { rule.name }, legacy)
+            if (rule != null) {
+                val effective = rule.toEffective(binding.label.ifBlank { rule.name }, legacy)
+                return effective.inheritFrom(scopedDefault(), rule.inheritFields)
+            }
             if (binding.templateId.isBlank()) {
                 return scopedDefault()
             }
@@ -213,6 +217,7 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
             val defaultId = settings.getString(RedPacketRuleConfig.KEY_DEFAULT_TEMPLATE_ID, "")
             val defaultTemplate = templates.firstOrNull { it.id == defaultId } ?: return legacy
             return defaultTemplate.toEffective(defaultTemplate.name.ifBlank { "默认规则" }, legacy)
+                .inheritFrom(legacy, defaultTemplate.inheritFields)
         }
 
         @JvmStatic
@@ -309,6 +314,7 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
 
 object RedPacketRuleConfig {
     @JvmField val RULE_WRITE_LOCK = Any()
+    val INHERIT_FIELDS = setOf("grab", "delay", "filter", "reply", "notify")
 
     const val KEY_TEMPLATES = "hb_rule_templates_v1"
     const val KEY_BINDINGS = "hb_rule_bindings_v1"
@@ -552,7 +558,8 @@ object RedPacketRuleConfig {
             notifyFailedText = notifyFailedText,
             notifyFailedToastText = obj.optString("notifyFailedToastText", notifyFailedText),
             announceEnabled = obj.optBoolean("announceEnabled", false),
-            announceText = obj.optString("announceText", "抢到红包 {amount} 元")
+            announceText = obj.optString("announceText", "抢到红包 {amount} 元"),
+            inheritFields = obj.optString("inheritFields").split(',').filter { it in INHERIT_FIELDS }.toSet()
         )
     }
 
@@ -581,6 +588,7 @@ object RedPacketRuleConfig {
     private fun templateJson(template: RedPacketRuleTemplate): JSONObject {
         val obj = JSONObject()
         obj.put("id", template.id)
+        obj.put("inheritFields", template.inheritFields.sorted().joinToString(","))
         obj.put("name", template.name)
         obj.put("enabled", template.enabled)
         obj.put("grabMode", template.grabMode)
@@ -622,6 +630,44 @@ object RedPacketRuleConfig {
         obj.put("announceText", template.announceText)
         return obj
     }
+}
+
+/** Existing rules have no inheritance flags; preserve their full snapshot behavior. */
+private fun RedPacketEffectiveRule.inheritFrom(default: RedPacketEffectiveRule, fields: Set<String>): RedPacketEffectiveRule {
+    if (fields.isEmpty()) return this
+    return copy(
+        grabMode = if ("grab" in fields) default.grabMode else grabMode,
+        skipSelf = if ("grab" in fields) default.skipSelf else skipSelf,
+        delayMode = if ("delay" in fields) default.delayMode else delayMode,
+        delayMs = if ("delay" in fields) default.delayMs else delayMs,
+        randomMinMs = if ("delay" in fields) default.randomMinMs else randomMinMs,
+        randomMaxMs = if ("delay" in fields) default.randomMaxMs else randomMaxMs,
+        keywordMode = if ("filter" in fields) default.keywordMode else keywordMode,
+        keywords = if ("filter" in fields) default.keywords else keywords,
+        quietEnabled = if ("filter" in fields) default.quietEnabled else quietEnabled,
+        quietStartSecond = if ("filter" in fields) default.quietStartSecond else quietStartSecond,
+        quietEndSecond = if ("filter" in fields) default.quietEndSecond else quietEndSecond,
+        replyMode = if ("reply" in fields) default.replyMode else replyMode,
+        replyText = if ("reply" in fields) default.replyText else replyText,
+        replyDelayMs = if ("reply" in fields) default.replyDelayMs else replyDelayMs,
+        replyRandom = if ("reply" in fields) default.replyRandom else replyRandom,
+        replySteps = if ("reply" in fields) default.replySteps else replySteps,
+        groupReplySteps = if ("reply" in fields) default.groupReplySteps else groupReplySteps,
+        notifySystemEnabled = if ("notify" in fields) default.notifySystemEnabled else notifySystemEnabled,
+        notifyToastEnabled = if ("notify" in fields) default.notifyToastEnabled else notifyToastEnabled,
+        notifySoundEnabled = if ("notify" in fields) default.notifySoundEnabled else notifySoundEnabled,
+        notifySoundMode = if ("notify" in fields) default.notifySoundMode else notifySoundMode,
+        notifyVibrateEnabled = if ("notify" in fields) default.notifyVibrateEnabled else notifyVibrateEnabled,
+        notifySoundUri = if ("notify" in fields) default.notifySoundUri else notifySoundUri,
+        notifyText = if ("notify" in fields) default.notifyText else notifyText,
+        notifyToastText = if ("notify" in fields) default.notifyToastText else notifyToastText,
+        notifyFailedSystemEnabled = if ("notify" in fields) default.notifyFailedSystemEnabled else notifyFailedSystemEnabled,
+        notifyFailedToastEnabled = if ("notify" in fields) default.notifyFailedToastEnabled else notifyFailedToastEnabled,
+        notifyFailedText = if ("notify" in fields) default.notifyFailedText else notifyFailedText,
+        notifyFailedToastText = if ("notify" in fields) default.notifyFailedToastText else notifyFailedToastText,
+        announceEnabled = if ("notify" in fields) default.announceEnabled else announceEnabled,
+        announceText = if ("notify" in fields) default.announceText else announceText
+    )
 }
 
 private fun RedPacketRuleTemplate.toEffective(name: String, legacy: RedPacketEffectiveRule): RedPacketEffectiveRule {

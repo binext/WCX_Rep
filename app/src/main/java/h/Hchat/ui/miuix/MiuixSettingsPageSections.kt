@@ -11360,7 +11360,7 @@ internal fun RedPacketMiuixPage(
                     onAddTemplate = {
                         templateEditor = RedPacketTemplateEditorRequest(
                             templates.size,
-                            newRedPacketTemplate(templates.size + 1, sp),
+                            newRedPacketTemplate(templates.size + 1, sp).copy(inheritFields = RedPacketRuleConfig.INHERIT_FIELDS),
                             canDelete = false
                         )
                     }
@@ -12130,6 +12130,7 @@ internal fun RedPacketTemplatePage(
     onDelete: () -> Unit
 ) {
     val sp = remember { HchatStorage.preferences(context, RedPacketSettings.PREFS_NAME) }
+    var inheritFields by remember(request) { mutableStateOf(request.template.inheritFields) }
     var name by remember(request) { mutableStateOf(request.template.name) }
     var enabled by remember(request) { mutableStateOf(request.template.enabled) }
     var grabMode by remember(request) { mutableStateOf(request.template.grabMode) }
@@ -12370,7 +12371,8 @@ internal fun RedPacketTemplatePage(
                             notifyFailedText = notifyFailedText,
                             notifyFailedToastText = notifyFailedToastText,
                             announceEnabled = announceEnabled,
-                            announceText = announceText
+                            announceText = announceText,
+                            inheritFields = inheritFields
                         )
                     )
                     Toast.makeText(context, "模板已保存", Toast.LENGTH_SHORT).show()
@@ -12404,6 +12406,17 @@ internal fun RedPacketTemplatePage(
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "抢包") }
             item {
                 SettingsCard {
+                    SwitchRow(
+                        checked = "grab" in inheritFields,
+                        title = "跟随默认设置",
+                        summary = "开启时使用当前聊天默认策略；关闭后自定义",
+                        onCheckedChange = { inheritFields = if (it) inheritFields + "grab" else inheritFields - "grab" }
+                    )
+                }
+            }
+            if ("grab" !in inheritFields) {
+            item {
+                SettingsCard {
                     PopupOptionRow(
                         title = "抢包模式",
                         summary = if (grabMode == 1) "静默抢包" else "打开红包页面",
@@ -12420,7 +12433,19 @@ internal fun RedPacketTemplatePage(
                     )
                 }
             }
+            }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "延迟") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = "delay" in inheritFields,
+                        title = "跟随默认设置",
+                        summary = "开启时使用当前聊天默认策略；关闭后自定义",
+                        onCheckedChange = { inheritFields = if (it) inheritFields + "delay" else inheritFields - "delay" }
+                    )
+                }
+            }
+            if ("delay" !in inheritFields) {
             item {
                 SettingsCard {
                     PopupOptionRow(
@@ -12441,7 +12466,19 @@ internal fun RedPacketTemplatePage(
                     }
                 }
             }
+            }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "过滤") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = "filter" in inheritFields,
+                        title = "跟随默认设置",
+                        summary = "开启时使用当前聊天默认策略；关闭后自定义",
+                        onCheckedChange = { inheritFields = if (it) inheritFields + "filter" else inheritFields - "filter" }
+                    )
+                }
+            }
+            if ("filter" !in inheritFields) {
             item {
                 SettingsCard {
                     PopupOptionRow(
@@ -12483,7 +12520,19 @@ internal fun RedPacketTemplatePage(
                     }
                 }
             }
+            }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "抢后回复") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = "reply" in inheritFields,
+                        title = "跟随默认设置",
+                        summary = "开启时使用当前聊天默认策略；关闭后自定义",
+                        onCheckedChange = { inheritFields = if (it) inheritFields + "reply" else inheritFields - "reply" }
+                    )
+                }
+            }
+            if ("reply" !in inheritFields) {
             item {
                 SettingsCard {
                     SelectRow(
@@ -12499,7 +12548,19 @@ internal fun RedPacketTemplatePage(
                     )
                 }
             }
+            }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "通知提醒") }
+            item {
+                SettingsCard {
+                    SwitchRow(
+                        checked = "notify" in inheritFields,
+                        title = "跟随默认设置",
+                        summary = "开启时使用当前聊天默认策略；关闭后自定义",
+                        onCheckedChange = { inheritFields = if (it) inheritFields + "notify" else inheritFields - "notify" }
+                    )
+                }
+            }
+            if ("notify" !in inheritFields) {
             item {
                 SettingsCard {
                     SwitchRow(
@@ -12639,6 +12700,7 @@ internal fun RedPacketTemplatePage(
                         )
                     }
                 }
+            }
             }
             if (request.canDelete) {
                 item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "操作") }
