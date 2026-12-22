@@ -136,12 +136,44 @@ data class RedPacketEffectiveRule(
     }
 }
 
+/** Empty values preserve the existing effective default, including a legacy default template. */
+data class RedPacketDefaultDelay(val mode: Int, val fixed: Long, val min: Long, val max: Long) {
+    fun applyTo(rule: RedPacketEffectiveRule) = rule.copy(
+        delayMode = mode, delayMs = if (mode == RedPacketRuleConfig.DELAY_CUSTOM) fixed else 0L,
+        randomMinMs = min, randomMaxMs = max
+    )
+
+    companion object {
+        const val PRIVATE_KEY = "hb_rule_private_default_delay_v1"
+        const val GROUP_KEY = "hb_rule_group_default_delay_v1"
+
+        fun parse(raw: String): RedPacketDefaultDelay? {
+            val values = raw.split(',').map { it.toLongOrNull() ?: return null }
+            if (values.size != 4) return null
+            val (mode, fixed, min, max) = values
+            if (mode !in 0L..2L || fixed !in 0L..10000L ||
+                min !in 0L..600000L || max !in min..600000L) return null
+            return RedPacketDefaultDelay(mode.toInt(), fixed, min, max)
+        }
+    }
+}
+
 class RedPacketRuleResolver(private val settings: RedPacketSettings) {
     fun resolve(talker: String?, sender: String?): RedPacketEffectiveRule {
         val legacy = legacyRule(settings)
         val templates = settings.ruleTemplates()
         val bindings = settings.ruleBindings()
-        if (templates.isEmpty() && bindings.isEmpty()) return legacy
+        fun scopedDefault(): RedPacketEffectiveRule {
+            val base = defaultRule(settings, templates, legacy)
+            val conversation = RedPacketParser.normalizeUsername(talker).ifBlank {
+                RedPacketParser.normalizeUsername(sender)
+            }
+            if (conversation.isBlank()) return base
+            val key = if (conversation.endsWith("@chatroom")) RedPacketDefaultDelay.GROUP_KEY
+                else RedPacketDefaultDelay.PRIVATE_KEY
+            return RedPacketDefaultDelay.parse(settings.getString(key, ""))?.applyTo(base) ?: base
+        }
+        if (templates.isEmpty() && bindings.isEmpty()) return scopedDefault()
 
         val binding = bindings.firstOrNull {
             RedPacketRuleConfig.targetMatches(it.targetId, talker, sender)
@@ -160,7 +192,7 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
             }
             if (rule != null) return rule.toEffective(binding.label.ifBlank { rule.name }, legacy)
             if (binding.templateId.isBlank()) {
-                return defaultRule(settings, templates, legacy)
+                return scopedDefault()
             }
             return legacy.copy(
                 sourceName = binding.label.ifBlank { "未绑定模板" },
@@ -168,7 +200,7 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
             )
         }
 
-        return defaultRule(settings, templates, legacy)
+        return scopedDefault()
     }
 
     companion object {

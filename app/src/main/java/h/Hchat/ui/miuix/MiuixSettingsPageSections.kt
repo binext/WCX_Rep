@@ -375,6 +375,7 @@ import h.Hchat.hooks.items.multirecall.MultiRecallSettings
 import h.Hchat.hooks.items.payment.core.AutoRedPacketFeature
 import h.Hchat.hooks.items.payment.core.PaymentTemplateTimeFormatter
 import h.Hchat.hooks.items.payment.core.RedPacketReplyStep
+import h.Hchat.hooks.items.payment.core.RedPacketDefaultDelay
 import h.Hchat.hooks.items.payment.core.RedPacketRuleBinding
 import h.Hchat.hooks.items.payment.core.RedPacketRuleConfig
 import h.Hchat.hooks.items.payment.core.RedPacketRuleTemplate
@@ -11063,6 +11064,41 @@ internal fun FakeScanCameraMiuixPage(
     }
 }
 
+private data class ScopedDelayDraft(
+    val mode: Int = -1,
+    val fixed: String = "0",
+    val min: String = "0",
+    val max: String = "0"
+) {
+    fun encode() = "$mode,$fixed,$min,$max"
+    fun valid() = mode == -1 || RedPacketDefaultDelay.parse(encode()) != null
+}
+
+private fun scopedDelayDraft(raw: String, fallback: ScopedDelayDraft): ScopedDelayDraft {
+    val stored = RedPacketDefaultDelay.parse(raw) ?: return fallback.copy(mode = -1)
+    return ScopedDelayDraft(stored.mode, stored.fixed.toString(), stored.min.toString(), stored.max.toString())
+}
+
+@Composable
+private fun ScopedDelayRows(title: String, draft: ScopedDelayDraft, update: (ScopedDelayDraft) -> Unit) {
+    PopupOptionRow(
+        title = title,
+        summary = if (draft.mode == -1) "跟随共享默认规则" else redPacketDelayModeLabel(draft.mode),
+        options = listOf(OptionItem("跟随共享默认规则", -1)) + redPacketDelayModeOptions(true),
+        currentValue = draft.mode,
+        onValueChanged = { update(draft.copy(mode = it)) }
+    )
+    if (draft.mode == RedPacketRuleConfig.DELAY_CUSTOM) {
+        InsetDivider()
+        NumberInputRow("固定延迟", "单位 ms", draft.fixed) { update(draft.copy(fixed = it)) }
+    } else if (draft.mode == RedPacketRuleConfig.DELAY_RANDOM) {
+        InsetDivider()
+        NumberInputRow("最小延迟", "单位 ms", draft.min) { update(draft.copy(min = it)) }
+        InsetDivider()
+        NumberInputRow("最大延迟", "单位 ms，不小于最小值", draft.max) { update(draft.copy(max = it)) }
+    }
+}
+
 @Composable
 internal fun RedPacketMiuixPage(
     context: Context,
@@ -11142,6 +11178,9 @@ internal fun RedPacketMiuixPage(
     var grabDelayMode by remember {
         mutableStateOf(redPacketDelayModeFromPrefs(sp))
     }
+    val delayFallback = ScopedDelayDraft(-1, grabDelay, grabRandomMinDelay, grabRandomMaxDelay)
+    var privateDelay by remember { mutableStateOf(scopedDelayDraft(sp.getString(RedPacketDefaultDelay.PRIVATE_KEY, "").orEmpty(), delayFallback)) }
+    var groupDelay by remember { mutableStateOf(scopedDelayDraft(sp.getString(RedPacketDefaultDelay.GROUP_KEY, "").orEmpty(), delayFallback)) }
     var picker by remember { mutableStateOf<ContactPickerRequest?>(null) }
     var bindingPicker by remember { mutableStateOf<MessageBlockContactPickerRequest?>(null) }
     var optionPicker by remember { mutableStateOf<OptionPickerRequest?>(null) }
@@ -11398,6 +11437,10 @@ internal fun RedPacketMiuixPage(
             BottomActionBar(
                 primaryText = "保存设置",
                 onPrimaryClick = save@{
+                    if (!privateDelay.valid() || !groupDelay.valid()) {
+                        Toast.makeText(context, "请检查私聊或群聊延迟范围", Toast.LENGTH_SHORT).show()
+                        return@save
+                    }
                     if (!PaymentTemplateTimeFormatter.isValidPattern(timeFormat)) {
                         Toast.makeText(context, "时间格式无效", Toast.LENGTH_SHORT).show()
                         return@save
@@ -11436,6 +11479,8 @@ internal fun RedPacketMiuixPage(
                         .putString(RedPacketSettings.KEY_ANNOUNCE_TEXT, announceText)
                         .putString(RedPacketSettings.KEY_TIME_FORMAT, normalizedTimeFormat)
                         .putString(RedPacketSettings.KEY_NOTIFY_SOUND_URI, notifySoundUri.trim())
+                        .putString(RedPacketDefaultDelay.PRIVATE_KEY, if (privateDelay.mode == -1) "" else privateDelay.encode())
+                        .putString(RedPacketDefaultDelay.GROUP_KEY, if (groupDelay.mode == -1) "" else groupDelay.encode())
                         .putInt(RedPacketSettings.KEY_DELAY_MODE, grabDelayMode)
                         .putInt(
                             RedPacketSettings.KEY_DELAY_VALUE,
@@ -11497,7 +11542,7 @@ internal fun RedPacketMiuixPage(
                     SwitchRow(sp, RedPacketSettings.KEY_AUTO_CLOSE, "自动关闭页面", "抢完或失败后自动收起红包页", false)
                     InsetDivider()
                     PopupOptionRow(
-                        title = "抢包延迟",
+                        title = "共享默认延迟",
                         summary = redPacketDelayModeLabel(grabDelayMode),
                         options = redPacketDelayModeOptions(includeRandom = true),
                         currentValue = grabDelayMode,
@@ -11515,6 +11560,14 @@ internal fun RedPacketMiuixPage(
                         InsetDivider()
                         NumberInputRow("最大延迟", "单位 ms，不能小于最小延迟", grabRandomMaxDelay) { grabRandomMaxDelay = it }
                     }
+                }
+            }
+            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "默认延迟（未绑定个性化规则的聊天）") }
+            item {
+                SettingsCard {
+                    ScopedDelayRows("私聊红包延迟", privateDelay) { privateDelay = it }
+                    InsetDivider()
+                    ScopedDelayRows("群聊红包延迟", groupDelay) { groupDelay = it }
                 }
             }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "规则管理") }
