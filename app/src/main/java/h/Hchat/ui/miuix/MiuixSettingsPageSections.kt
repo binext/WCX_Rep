@@ -11035,7 +11035,11 @@ private data class ScopedDelayDraft(
     val min: String = "0",
     val max: String = "0"
 ) {
-    fun encode() = "$mode,$fixed,$min,$max"
+    fun encode() = when (mode) {
+        RedPacketRuleConfig.DELAY_CUSTOM -> "$mode,$fixed,0,0"
+        RedPacketRuleConfig.DELAY_RANDOM -> "$mode,0,$min,$max"
+        else -> "$mode,0,0,0"
+    }
     fun valid() = mode == -1 || RedPacketDefaultDelay.parse(encode()) != null
 }
 
@@ -11143,7 +11147,7 @@ internal fun RedPacketMiuixPage(
     var grabDelayMode by remember {
         mutableStateOf(redPacketDelayModeFromPrefs(sp))
     }
-    val delayFallback = ScopedDelayDraft(-1, grabDelay, grabRandomMinDelay, grabRandomMaxDelay)
+    val delayFallback = ScopedDelayDraft(-1, redPacketDelayMillisFromPrefs(sp).coerceIn(0L, 10000L).toString(), grabRandomMinDelay, grabRandomMaxDelay)
     var privateDelay by remember { mutableStateOf(scopedDelayDraft(sp.getString(RedPacketDefaultDelay.PRIVATE_KEY, "").orEmpty(), delayFallback)) }
     var groupDelay by remember { mutableStateOf(scopedDelayDraft(sp.getString(RedPacketDefaultDelay.GROUP_KEY, "").orEmpty(), delayFallback)) }
     var picker by remember { mutableStateOf<ContactPickerRequest?>(null) }
@@ -11154,6 +11158,10 @@ internal fun RedPacketMiuixPage(
     var showTemplateManager by remember { mutableStateOf(false) }
     var showListManager by remember { mutableStateOf(false) }
     var editingReplyStepsForGroup by remember { mutableStateOf<Boolean?>(null) }
+    var showFilters by remember { mutableStateOf(false) }
+    var showReplies by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
+    var showOther by remember { mutableStateOf(false) }
     var managedTemplateId by remember { mutableStateOf<String?>(null) }
     var persistedBindings by remember { mutableStateOf(bindings) }
     val listState = rememberLazyListState()
@@ -11454,6 +11462,16 @@ internal fun RedPacketMiuixPage(
                     val randomMinDelay = grabRandomMinDelay.toIntOrNull()?.coerceIn(0, 600000) ?: 0
                     val randomMaxDelay = grabRandomMaxDelay.toIntOrNull()?.coerceIn(randomMinDelay, 600000) ?: randomMinDelay
                     sp.edit()
+                        .putBoolean(RedPacketSettings.KEY_WISH_ENABLE, wishEnabled)
+                        .putBoolean(RedPacketSettings.KEY_REPLY_ENABLE, replyEnabled)
+                        .putBoolean(RedPacketSettings.KEY_NOTIFY_SYSTEM_ENABLE, notifySystemEnabled)
+                        .putBoolean(RedPacketSettings.KEY_NOTIFY_TOAST_ENABLE, notifyToastEnabled)
+                        .putBoolean(RedPacketSettings.KEY_NOTIFY_SOUND_ENABLE, notifySoundEnabled)
+                        .putBoolean(RedPacketSettings.KEY_ANNOUNCE_ENABLE, announceEnabled)
+                        .putBoolean(RedPacketSettings.KEY_NOTIFY_FAILED_SYSTEM_ENABLE, notifyFailedSystemEnabled)
+                        .putBoolean(RedPacketSettings.KEY_NOTIFY_FAILED_TOAST_ENABLE, notifyFailedToastEnabled)
+                        .putInt(RedPacketSettings.KEY_MODE, listMode)
+                        .putInt(RedPacketSettings.KEY_KW_MODE, keywordMode)
                         .putString(RedPacketSettings.KEY_KEYWORDS, if (keywordMode == 0) "" else keywords)
                         .putString(RedPacketSettings.KEY_WHITELIST, whitelist)
                         .putString(RedPacketSettings.KEY_BLACKLIST, blacklist)
@@ -11518,7 +11536,7 @@ internal fun RedPacketMiuixPage(
             item { SmallTitle(text = "核心功能") }
             item {
                 SettingsCard {
-                    SwitchRow(sp, RedPacketSettings.KEY_ENABLE, "自动抢红包", "开启后自动识别并抢红包", false)
+                    SwitchRow(sp, RedPacketSettings.KEY_ENABLE, "自动抢红包", "总开关即时生效；其他设置请保存", false)
                     InsetDivider()
                     OptionRow(
                         sp = sp,
@@ -11621,24 +11639,28 @@ internal fun RedPacketMiuixPage(
                     )
                 }
             }
+            item {
+                SettingsCard {
+                    ActionRow("过滤规则", if (showFilters) "收起" else "展开设置") { showFilters = !showFilters }
+                }
+            }
+            if (showFilters) {
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "过滤规则") }
             item {
                 SettingsCard {
-                    OptionRow(
-                        sp = sp,
-                        key = RedPacketSettings.KEY_MODE,
+                    PopupOptionRow(
                         title = "过滤模式",
+                        summary = when (listMode) { 1 -> "白名单"; 2 -> "黑名单"; else -> "全部抢" },
                         options = optionItems("全部抢" to 0, "白名单（只抢指定人）" to 1, "黑名单（不抢指定人）" to 2),
-                        defaultValue = 0,
+                        currentValue = listMode,
                         onValueChanged = { listMode = it }
                     )
                     InsetDivider()
-                    OptionRow(
-                        sp = sp,
-                        key = RedPacketSettings.KEY_KW_MODE,
+                    PopupOptionRow(
                         title = "关键词过滤",
+                        summary = when (keywordMode) { 1 -> "只抢关键词"; 2 -> "屏蔽关键词"; else -> "无限制" },
                         options = optionItems("无限制" to 0, "只抢含关键词的" to 1, "屏蔽含关键词的" to 2),
-                        defaultValue = 0,
+                        currentValue = keywordMode,
                         onValueChanged = {
                             keywordMode = it
                             if (it == 0) keywords = ""
@@ -11675,6 +11697,13 @@ internal fun RedPacketMiuixPage(
                     }
                 }
             }
+            }
+            item {
+                SettingsCard {
+                    ActionRow("领取后回复与变量", if (showReplies) "收起" else "展开设置") { showReplies = !showReplies }
+                }
+            }
+            if (showReplies) {
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "模板变量") }
             item {
                 SettingsCard {
@@ -11690,7 +11719,6 @@ internal fun RedPacketMiuixPage(
                 SettingsCard {
                     SwitchRow(wishEnabled, "自动发送祝福语", "抢到红包后发送祝福语") {
                         wishEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_WISH_ENABLE, it).apply()
                     }
                     if (wishEnabled) {
                         InsetDivider()
@@ -11705,7 +11733,6 @@ internal fun RedPacketMiuixPage(
                 SettingsCard {
                     SwitchRow(replyEnabled, "抢到后自动回复", "发送到红包所在会话") {
                         replyEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_REPLY_ENABLE, it).apply()
                     }
                     if (replyEnabled) {
                         InsetDivider()
@@ -11723,12 +11750,18 @@ internal fun RedPacketMiuixPage(
                     }
                 }
             }
+            }
+            item {
+                SettingsCard {
+                    ActionRow("通知与播报", if (showNotifications) "收起" else "展开设置") { showNotifications = !showNotifications }
+                }
+            }
+            if (showNotifications) {
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "通知提醒") }
             item {
                 SettingsCard {
                     SwitchRow(notifySystemEnabled, "通知栏提醒", "抢到红包时提醒") {
                         notifySystemEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_NOTIFY_SYSTEM_ENABLE, it).apply()
                     }
                     if (notifySystemEnabled) {
                         InsetDivider()
@@ -11743,7 +11776,6 @@ internal fun RedPacketMiuixPage(
                     InsetDivider()
                     SwitchRow(notifyToastEnabled, "浮窗提醒", "抢到红包时短暂提示") {
                         notifyToastEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_NOTIFY_TOAST_ENABLE, it).apply()
                     }
                     if (notifyToastEnabled) {
                         InsetDivider()
@@ -11758,7 +11790,6 @@ internal fun RedPacketMiuixPage(
                     InsetDivider()
                     SwitchRow(notifySoundEnabled, "通知铃声", "开启后播放通知铃声") {
                         notifySoundEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_NOTIFY_SOUND_ENABLE, it).apply()
                     }
                     if (notifySoundEnabled) {
                         InsetDivider()
@@ -11813,7 +11844,6 @@ internal fun RedPacketMiuixPage(
                     InsetDivider()
                     SwitchRow(announceEnabled, "抢到红包播报", "抢到后用系统语音播报") {
                         announceEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_ANNOUNCE_ENABLE, it).apply()
                     }
                     if (announceEnabled) {
                         InsetDivider()
@@ -11828,7 +11858,6 @@ internal fun RedPacketMiuixPage(
                     InsetDivider()
                     SwitchRow(notifyFailedSystemEnabled, "未抢到提醒", "未抢到红包时通知") {
                         notifyFailedSystemEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_NOTIFY_FAILED_SYSTEM_ENABLE, it).apply()
                     }
                     if (notifyFailedSystemEnabled) {
                         InsetDivider()
@@ -11843,7 +11872,6 @@ internal fun RedPacketMiuixPage(
                     InsetDivider()
                     SwitchRow(notifyFailedToastEnabled, "未抢到浮窗", "未抢到红包时短暂提示") {
                         notifyFailedToastEnabled = it
-                        sp.edit().putBoolean(RedPacketSettings.KEY_NOTIFY_FAILED_TOAST_ENABLE, it).apply()
                     }
                     if (notifyFailedToastEnabled) {
                         InsetDivider()
@@ -11857,6 +11885,13 @@ internal fun RedPacketMiuixPage(
                     }
                 }
             }
+            }
+            item {
+                SettingsCard {
+                    ActionRow("其他高级选项", if (showOther) "收起" else "展开设置") { showOther = !showOther }
+                }
+            }
+            if (showOther) {
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "假红包兼容") }
             item {
                 SettingsCard {
@@ -11864,7 +11899,8 @@ internal fun RedPacketMiuixPage(
                     InsetDivider()
                     SwitchRow(sp, RedPacketSettings.KEY_FAKE_PACKET_RECEIVE_ENABLE, "领取假红包", "收到异常群 ID 红包时尝试修正", false)
                 }
-            }
+            }            }
+
         }
     }
         }
