@@ -6394,6 +6394,18 @@ internal fun groupRenameGroupBindingSummary(
     return "$groupId · ${template.name.ifBlank { template.id }}"
 }
 
+private fun previewGroupNotice(value: String): String {
+    val examples = mapOf(
+        "%displayName%" to "张三", "%groupNickname%" to "张三", "%userName%" to "张三",
+        "%remarkName%" to "同事", "%userWxid%" to "wxid_example",
+        "%inviterName%" to "李四", "%inviterGroupNickname%" to "李四",
+        "%inviterWxid%" to "wxid_inviter", "%inviteeName%" to "张三",
+        "%inviteeGroupNickname%" to "张三", "%inviteeWxid%" to "wxid_invitee",
+        "%inviteCount%" to "3", "%groupName%" to "示例群", "%time%" to "19:30"
+    )
+    return examples.entries.fold(value) { text, (token, sample) -> text.replace(token, sample) }
+}
+
 @Composable
 internal fun GroupLeaveMonitorMiuixPage(
     context: Context,
@@ -6413,6 +6425,7 @@ internal fun GroupLeaveMonitorMiuixPage(
     var showGroupManager by remember { mutableStateOf(false) }
     var showTemplateManager by remember { mutableStateOf(false) }
     var showBatchTemplateBinding by remember { mutableStateOf(false) }
+    var managedGroupTemplateId by remember { mutableStateOf<String?>(null) }
     var groupEditor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var templateEditor by remember { mutableStateOf<GroupLeaveTemplateEditorRequest?>(null) }
     var replyTemplates by remember {
@@ -6535,7 +6548,7 @@ internal fun GroupLeaveMonitorMiuixPage(
     val innerBack: (() -> Unit)? = when {
         templateEditor != null -> ({ templateEditor = null })
         groupEditor != null -> ({ groupEditor = null })
-        showBatchTemplateBinding -> ({ showBatchTemplateBinding = false })
+        showBatchTemplateBinding -> ({ showBatchTemplateBinding = false; managedGroupTemplateId = null })
         showTemplateManager -> ({ showTemplateManager = false })
         favoritePicker != null -> ({ favoritePicker = null })
         groupPicker != null -> ({ groupPicker = null })
@@ -6641,6 +6654,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                 GroupLeaveTemplateListPage(
                     templates = replyTemplates,
                     bindings = replyTemplateBindings,
+                    onManageGroups = { id -> managedGroupTemplateId = id; showBatchTemplateBinding = true },
                     onBack = { showTemplateManager = false },
                     onOpenTemplate = { index, template ->
                         templateEditor = GroupLeaveTemplateEditorRequest(index, template, canDelete = true)
@@ -6660,15 +6674,20 @@ internal fun GroupLeaveMonitorMiuixPage(
                     listenGroups = listenGroups,
                     templates = replyTemplates,
                     bindings = replyTemplateBindings,
-                    onBack = { showBatchTemplateBinding = false },
+                    managedTemplateId = managedGroupTemplateId,
+                    onBack = { showBatchTemplateBinding = false; managedGroupTemplateId = null },
                     onSave = { additions ->
-                        val next = upsertGroupLeaveTemplateBindings(replyTemplateBindings, additions)
+                        val selected = additions.mapTo(hashSetOf()) { it.groupId }
+                        val base = if (managedGroupTemplateId == null) replyTemplateBindings else
+                            replyTemplateBindings.filterNot { it.templateId == managedGroupTemplateId && it.groupId !in selected }
+                        val next = upsertGroupLeaveTemplateBindings(base, additions)
                         replyTemplateBindings = next
                         sp.edit()
                             .putString(GroupLeaveMonitorSettings.KEY_REPLY_TEMPLATE_BINDINGS, GroupLeaveMonitorSettings.encodeBindings(next))
                             .apply()
                         Toast.makeText(context, "模板已套用到 ${additions.size} 个群", Toast.LENGTH_SHORT).show()
                         showBatchTemplateBinding = false
+                        managedGroupTemplateId = null
                     }
                 )
             }
@@ -6785,7 +6804,6 @@ internal fun GroupLeaveMonitorMiuixPage(
                     SwitchRow(inviteNoticeEnabled, "进群邀请详情", "显示邀请者和被邀请者") { inviteNoticeEnabled = it }
                     if (leaveNoticeEnabled || inviteNoticeEnabled) {
                         InsetDivider()
-                    if (leaveNoticeEnabled || inviteNoticeEnabled) {
                         PopupChoiceRow(
                             title = "系统消息适用群聊",
                             summary = systemNoticeScopeLabel(noticeScope, GroupLeaveMonitorSettings.NOTICE_SCOPE_SPECIFIC),
@@ -6808,7 +6826,6 @@ internal fun GroupLeaveMonitorMiuixPage(
                                 )
                             }
                         }
-                    }
                         InsetDivider()
                         ActionRow("消息样式", if (showNoticeStyle) "收起" else "编辑模板、链接颜色") { showNoticeStyle = !showNoticeStyle }
                     }
@@ -6825,6 +6842,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                             groupLeaveNoticeVariables,
                             minLines = 3
                         ) { leaveNoticeText = it }
+                        InfoRow("本地预览", previewGroupNotice(leaveNoticeText))
                         InsetDivider()
                     }
                     if (inviteNoticeEnabled) {
@@ -6835,6 +6853,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                             groupInviteNoticeVariables,
                             minLines = 4
                         ) { inviteNoticeText = it }
+                        InfoRow("本地预览", previewGroupNotice(inviteNoticeText))
                         InsetDivider()
                     }
                     ColorPickerRow(
@@ -7177,6 +7196,7 @@ internal fun GroupMemberGroupManagerPage(
 internal fun GroupLeaveTemplateListPage(
     templates: List<GroupLeaveReplyTemplate>,
     bindings: List<GroupLeaveReplyTemplateBinding>,
+    onManageGroups: (String) -> Unit,
     onBack: () -> Unit,
     onOpenTemplate: (Int, GroupLeaveReplyTemplate) -> Unit,
     onAddTemplate: () -> Unit
@@ -7217,6 +7237,7 @@ internal fun GroupLeaveTemplateListPage(
                                 summary = "${describeGroupLeaveTemplate(template)} · 已绑定 $count 个群",
                                 onClick = { onOpenTemplate(index, template) }
                             )
+                            ActionRow("管理适用群聊", "查看及修改此规则的监听群") { onManageGroups(template.id) }
                             if (index < templates.lastIndex) InsetDivider()
                         }
                     }
@@ -7233,14 +7254,18 @@ internal fun GroupLeaveBatchTemplateBindingPage(
     templates: List<GroupLeaveReplyTemplate>,
     bindings: List<GroupLeaveReplyTemplateBinding>,
     onBack: () -> Unit,
-    onSave: (List<GroupLeaveReplyTemplateBinding>) -> Unit
+    onSave: (List<GroupLeaveReplyTemplateBinding>) -> Unit,
+    managedTemplateId: String? = null
 ) {
     var loading by remember(listenGroups) { mutableStateOf(true) }
     var error by remember(listenGroups) { mutableStateOf("") }
     var groups by remember(listenGroups) { mutableStateOf(emptyList<ContactOption>()) }
     var query by remember { mutableStateOf("") }
-    var selectedTemplateId by remember(templates) { mutableStateOf(templates.firstOrNull()?.id.orEmpty()) }
-    var selectedGroups by remember(listenGroups) { mutableStateOf(parseIds(listenGroups)) }
+    var selectedTemplateId by remember(templates, managedTemplateId) { mutableStateOf(managedTemplateId ?: templates.firstOrNull()?.id.orEmpty()) }
+    var selectedGroups by remember(listenGroups, managedTemplateId) {
+        mutableStateOf(if (managedTemplateId == null) parseIds(listenGroups) else
+            bindings.filter { it.templateId == managedTemplateId }.mapTo(linkedSetOf()) { it.groupId }.intersect(parseIds(listenGroups)))
+    }
     val selectedIds = remember(listenGroups) { parseIds(listenGroups).toList() }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -7267,18 +7292,18 @@ internal fun GroupLeaveBatchTemplateBindingPage(
     val visibleIds = visible.map { it.id }.toSet()
     val visibleAllSelected = visibleIds.isNotEmpty() && visibleIds.all { selectedGroups.contains(it) }
     PageScaffold(
-        title = "批量套用模板",
-        largeTitle = "批量套用模板",
+        title = if (managedTemplateId == null) "批量套用模板" else "管理适用群聊",
+        largeTitle = if (managedTemplateId == null) "批量套用模板" else "管理适用群聊",
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = "套用模板",
+                primaryText = if (managedTemplateId == null) "套用模板" else "保存绑定",
                 onPrimaryClick = {
                     if (templates.isEmpty()) {
                         Toast.makeText(context, "请先新增模板", Toast.LENGTH_SHORT).show()
                     } else if (selectedTemplateId.isBlank()) {
                         Toast.makeText(context, "请先选择模板", Toast.LENGTH_SHORT).show()
-                    } else if (selectedGroups.isEmpty()) {
+                    } else if (selectedGroups.isEmpty() && managedTemplateId == null) {
                         Toast.makeText(context, "请先选择群", Toast.LENGTH_SHORT).show()
                     } else {
                         val labels = groups.associate { it.id to it.label.ifBlank { it.id } }
@@ -7327,6 +7352,9 @@ internal fun GroupLeaveBatchTemplateBindingPage(
                 SettingsCard {
                     if (templates.isEmpty()) {
                         EmptyText("暂无模板。先进入“回复模板管理”新增模板。")
+                    } else if (managedTemplateId != null) {
+                        InfoRow("当前规则", templates.firstOrNull { it.id == managedTemplateId }?.name ?: managedTemplateId)
+                        InfoRow("已选监听群", "${selectedGroups.size} 个；取消选中将恢复群专属/默认回复")
                     } else {
                         PopupChoiceRow(
                             title = "选择模板",
@@ -8194,7 +8222,7 @@ internal fun groupLeaveGroupBindingSummary(
 ): String {
     val binding = bindings.firstOrNull { it.groupId == groupId } ?: return "未绑定模板"
     val template = templates.firstOrNull { it.id == binding.templateId } ?: return "模板已不存在"
-    return "模板：${template.name.ifBlank { binding.label.ifBlank { defaultLabel } }}"
+    return "规则：${template.name.ifBlank { binding.label.ifBlank { defaultLabel } }} · ${if (template.enabled) "进群 ${if (template.joinEnabled) "开" else "关"} / 退群 ${if (template.leftEnabled) "开" else "关"}" else "已关闭"}"
 }
 
 internal fun newGroupLeaveTemplate(index: Int, sp: SharedPreferences): GroupLeaveReplyTemplate {
@@ -12616,9 +12644,8 @@ internal fun RedPacketTemplatePage(
                 item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "操作") }
                 item {
                     SettingsCard {
-                        ActionRow("删除模板", "删除后使用该模板的聊天会变成未绑定模板") {
+                        ActionRow("删除规则", "需先切换默认规则；直接绑定的聊天将关闭领取") {
                             onDelete()
-                            Toast.makeText(context, "模板已删除", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
