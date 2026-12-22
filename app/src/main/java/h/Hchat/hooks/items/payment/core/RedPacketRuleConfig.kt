@@ -308,6 +308,8 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
 }
 
 object RedPacketRuleConfig {
+    @JvmField val RULE_WRITE_LOCK = Any()
+
     const val KEY_TEMPLATES = "hb_rule_templates_v1"
     const val KEY_BINDINGS = "hb_rule_bindings_v1"
     const val KEY_DEFAULT_TEMPLATE_ID = "hb_rule_default_template_id"

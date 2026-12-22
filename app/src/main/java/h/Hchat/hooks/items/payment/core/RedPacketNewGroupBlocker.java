@@ -101,6 +101,7 @@ public final class RedPacketNewGroupBlocker {
     private boolean addDisabledBinding(String groupId, WeChatChatroom chatroom) {
         String targetId = normalizeGroupId(groupId);
         if (TextUtils.isEmpty(targetId)) return false;
+        synchronized (RedPacketRuleConfig.RULE_WRITE_LOCK) {
         String rawBindings = settings.getString(RedPacketRuleConfig.KEY_BINDINGS, "");
         for (RedPacketRuleBinding binding : RedPacketRuleConfig.parseBindings(rawBindings)) {
             if (TextUtils.equals(RedPacketRuleConfig.bindingKey(binding.getTargetId()),
@@ -122,10 +123,10 @@ public final class RedPacketNewGroupBlocker {
         ));
         SharedPreferences prefs = settings.getHostPreferences();
         if (prefs == null) return false;
-        prefs.edit()
+        return prefs.edit()
                 .putString(RedPacketRuleConfig.KEY_BINDINGS, RedPacketRuleConfig.encodeBindings(next))
                 .commit();
-        return true;
+        }
     }
 
     private String defaultTemplateId() {

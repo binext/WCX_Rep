@@ -11189,6 +11189,8 @@ internal fun RedPacketMiuixPage(
     var showTemplateManager by remember { mutableStateOf(false) }
     var showListManager by remember { mutableStateOf(false) }
     var editingReplyStepsForGroup by remember { mutableStateOf<Boolean?>(null) }
+    var managedTemplateId by remember { mutableStateOf<String?>(null) }
+    var persistedBindings by remember { mutableStateOf(bindings) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
     fun persistRules(
@@ -11196,11 +11198,31 @@ internal fun RedPacketMiuixPage(
         nextBindings: List<RedPacketRuleBinding> = bindings,
         nextDefaultTemplateId: String = defaultTemplateId
     ) {
-        sp.edit()
-            .putString(RedPacketRuleConfig.KEY_TEMPLATES, RedPacketRuleConfig.encodeTemplates(nextTemplates))
-            .putString(RedPacketRuleConfig.KEY_BINDINGS, RedPacketRuleConfig.encodeBindings(nextBindings))
-            .putString(RedPacketRuleConfig.KEY_DEFAULT_TEMPLATE_ID, nextDefaultTemplateId)
-            .commit()
+        synchronized(RedPacketRuleConfig.RULE_WRITE_LOCK) {
+            val before = persistedBindings.associateBy { it.targetId }
+            val after = nextBindings.associateBy { it.targetId }
+            val changed = (before.keys + after.keys).filter { before[it] != after[it] }
+            val latest = RedPacketRuleConfig.parseBindings(sp.getString(RedPacketRuleConfig.KEY_BINDINGS, "").orEmpty())
+                .associateByTo(linkedMapOf()) { it.targetId }
+            changed.forEach { id ->
+                val replacement = after[id]
+                if (replacement == null) latest.remove(id) else latest[id] = replacement
+            }
+            // A removed rule must not silently enable chats, including concurrently added new groups.
+            val valid = nextTemplates.mapTo(hashSetOf()) { it.id }
+            val merged = latest.values.map {
+                if (it.templateId.isNotBlank() && it.templateId !in valid && !it.customRules)
+                    it.copy(enabled = false, templateId = "") else it
+            }
+            val ok = sp.edit()
+                .putString(RedPacketRuleConfig.KEY_TEMPLATES, RedPacketRuleConfig.encodeTemplates(nextTemplates))
+                .putString(RedPacketRuleConfig.KEY_BINDINGS, RedPacketRuleConfig.encodeBindings(merged))
+                .putString(RedPacketRuleConfig.KEY_DEFAULT_TEMPLATE_ID, nextDefaultTemplateId)
+                .commit()
+            bindings = merged
+            persistedBindings = merged
+            if (!ok) Toast.makeText(context, "规则保存失败，请重新打开并核对", Toast.LENGTH_LONG).show()
+        }
     }
 
     val route = when {
@@ -11210,8 +11232,8 @@ internal fun RedPacketMiuixPage(
         picker != null -> RedPacketRoute.ContactPicker(picker!!)
         optionPicker != null -> RedPacketRoute.OptionPicker(optionPicker!!)
         editingReplyStepsForGroup != null -> RedPacketRoute.ReplySteps
-        showTemplateManager -> RedPacketRoute.TemplateManager
         showListManager -> RedPacketRoute.ListManager
+        showTemplateManager -> RedPacketRoute.TemplateManager
         else -> RedPacketRoute.Main
     }
 
@@ -11224,8 +11246,8 @@ internal fun RedPacketMiuixPage(
         picker != null -> ({ picker = null })
         optionPicker != null -> ({ optionPicker = null })
         editingReplyStepsForGroup != null -> ({ editingReplyStepsForGroup = null })
+        showListManager -> ({ showListManager = false; managedTemplateId = null })
         showTemplateManager -> ({ showTemplateManager = false })
-        showListManager -> ({ showListManager = false })
         else -> null
     }
     RegisterSettingsBackHandler(innerRouteBack)
@@ -11250,22 +11272,26 @@ internal fun RedPacketMiuixPage(
                         }
                         val nextDefault = defaultTemplateId
                             .takeIf { id -> next.any { it.id == id } }
-                            ?: next.firstOrNull()?.id.orEmpty()
+                            ?: ""
                         templates = next
                         defaultTemplateId = nextDefault
                         persistRules(nextTemplates = next, nextDefaultTemplateId = nextDefault)
                         templateEditor = null
                     },
-                    onDelete = {
+                    onDelete = deleteTemplate@{
                         if (request.index in templates.indices) {
                             val deletedId = templates[request.index].id
+                            if (deletedId == defaultTemplateId) {
+                                Toast.makeText(context, "请先切换默认规则，再删除此规则", Toast.LENGTH_LONG).show()
+                                return@deleteTemplate
+                            }
                             val next = templates.toMutableList().also { it.removeAt(request.index) }
                             val nextBindings = bindings.map { binding ->
-                                if (binding.templateId == deletedId) binding.copy(templateId = "") else binding
+                                if (binding.templateId == deletedId) binding.copy(templateId = "", enabled = false) else binding
                             }
                             val nextDefault = defaultTemplateId
                                 .takeIf { id -> id != deletedId && next.any { it.id == id } }
-                                ?: next.firstOrNull()?.id.orEmpty()
+                                ?: ""
                             templates = next
                             bindings = nextBindings
                             defaultTemplateId = nextDefault
@@ -11329,7 +11355,9 @@ internal fun RedPacketMiuixPage(
                                 row = it,
                                 templates = templates,
                                 existing = findRedPacketBinding(bindings, it.contact.id)
-                            )
+                            ).let { binding ->
+                                managedTemplateId?.let { binding.copy(templateId = it) } ?: binding
+                            }
                         }
                         if (additions.size == 1) {
                             val binding = additions.first()
@@ -11355,6 +11383,11 @@ internal fun RedPacketMiuixPage(
             RedPacketRoute.TemplateManager -> {
                 RedPacketTemplateListPage(
                     templates = templates,
+                    bindings = bindings,
+                    onManageChats = { id ->
+                        managedTemplateId = id
+                        showListManager = true
+                    },
                     onBack = { showTemplateManager = false },
                     onOpenTemplate = { index, template ->
                         templateEditor = RedPacketTemplateEditorRequest(index, template, canDelete = true)
@@ -11372,7 +11405,8 @@ internal fun RedPacketMiuixPage(
                 RedPacketBindingListPage(
                     bindings = bindings,
                     templates = templates,
-                    onBack = { showListManager = false },
+                    filterTemplateId = managedTemplateId,
+                    onBack = { showListManager = false; managedTemplateId = null },
                     onOpenBinding = { index, binding ->
                         bindingEditor = RedPacketBindingEditorRequest(index, binding, canDelete = true)
                     },
@@ -11574,13 +11608,13 @@ internal fun RedPacketMiuixPage(
             item {
                 SettingsCard {
                     SelectRow(
-                        title = "红包模板",
+                        title = "个性化规则",
                         summary = if (templates.isEmpty()) "暂无模板，进入后添加不同群的抢包策略" else "${templates.size} 个模板，进入后新增或修改",
                         onClick = { showTemplateManager = true }
                     )
                     InsetDivider()
                     SelectRow(
-                        title = "适用聊天",
+                        title = "聊天规则管理",
                         summary = if (bindings.isEmpty()) "暂无适用聊天，未命中时走默认规则" else "${bindings.size} 个聊天，进入后分配模板",
                         onClick = { showListManager = true }
                     )
@@ -11875,6 +11909,8 @@ internal fun RedPacketMiuixPage(
 @Composable
 internal fun RedPacketTemplateListPage(
     templates: List<RedPacketRuleTemplate>,
+    bindings: List<RedPacketRuleBinding>,
+    onManageChats: (String) -> Unit,
     onBack: () -> Unit,
     onOpenTemplate: (Int, RedPacketRuleTemplate) -> Unit,
     onAddTemplate: () -> Unit
@@ -11882,8 +11918,8 @@ internal fun RedPacketTemplateListPage(
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
     PageScaffold(
-        title = "红包模板",
-        largeTitle = "红包模板",
+        title = "个性化规则",
+        largeTitle = "个性化规则",
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
@@ -11911,9 +11947,10 @@ internal fun RedPacketTemplateListPage(
                         templates.forEachIndexed { index, template ->
                             SelectRow(
                                 title = template.name.ifBlank { "模板 ${index + 1}" },
-                                summary = describeRedPacketTemplate(template),
+                                summary = describeRedPacketTemplate(template) + " · 直接绑定 " + bindings.count { it.templateId == template.id } + " 个聊天",
                                 onClick = { onOpenTemplate(index, template) }
                             )
+                            ActionRow("管理适用聊天", "查看、添加或移除绑定") { onManageChats(template.id) }
                             if (index < templates.lastIndex) InsetDivider()
                         }
                     }
@@ -11930,7 +11967,8 @@ internal fun RedPacketBindingListPage(
     onBack: () -> Unit,
     onOpenBinding: (Int, RedPacketRuleBinding) -> Unit,
     onAddBinding: () -> Unit,
-    onDeleteBindings: (List<RedPacketRuleBinding>) -> Unit
+    onDeleteBindings: (List<RedPacketRuleBinding>) -> Unit,
+    filterTemplateId: String? = null
 ) {
     val context = LocalContext.current
     var category by remember { mutableStateOf(ConversationRuleCategory.ALL) }
@@ -11943,10 +11981,12 @@ internal fun RedPacketBindingListPage(
     val lower = query.trim().lowercase(Locale.US)
     val visibleBindings = bindings.mapIndexed { index, binding -> index to binding }
         .filter { (_, binding) ->
-            conversationRuleCategoryMatches(binding, category) &&
+            (filterTemplateId == null || binding.templateId == filterTemplateId) &&
+                conversationRuleCategoryMatches(binding, category) &&
                 (lower.isEmpty() || redPacketBindingMatchesQuery(binding, templates, lower))
         }
-    val listTitle = when {
+    val scopeTitle = templates.firstOrNull { it.id == filterTemplateId }?.name ?: "聊天规则管理"
+    val listTitle = if (filterTemplateId != null) "$scopeTitle · ${visibleBindings.size} 项" else when {
         bindings.isEmpty() -> "适用聊天"
         lower.isEmpty() -> "适用聊天 · ${bindings.size} 项"
         else -> "适用聊天 · ${visibleBindings.size}/${bindings.size} 项"
@@ -11955,8 +11995,8 @@ internal fun RedPacketBindingListPage(
     val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }
     val selectedBindings = bindings.filter { it.id in selectedIds }
     PageScaffold(
-        title = "适用聊天",
-        largeTitle = "适用聊天",
+        title = scopeTitle,
+        largeTitle = scopeTitle,
         scrollBehavior = scrollBehavior,
         bottomBar = {
             if (batchDeleteMode) {
@@ -12035,7 +12075,7 @@ internal fun RedPacketBindingListPage(
                     if (bindings.isEmpty()) {
                         EmptyText("暂无适用聊天。添加群聊或好友后，再给它分配红包模板。")
                     } else if (visibleBindings.isEmpty()) {
-                        EmptyText("没有匹配结果。可按昵称、ID 或模板名搜索。")
+                        EmptyText(if (filterTemplateId != null) "此规则暂无匹配的绑定聊天" else "没有匹配结果。可按昵称、ID 或模板名搜索。")
                     } else {
                         visibleBindings.forEachIndexed { rowIndex, (index, binding) ->
                             if (batchDeleteMode) {
@@ -12077,7 +12117,7 @@ internal fun RedPacketBindingListPage(
                 Column {
                     Text(
                         text = buildString {
-                            append("将删除已选的 ${selectedBindings.size} 个适用聊天，此操作不可撤销。")
+                            append("将删除已选的 ${selectedBindings.size} 个适用聊天，删除后恢复默认配置，请确认影响范围。")
                             val names = selectedBindings.take(6).joinToString("、") {
                                 it.label.ifBlank { it.targetId }
                             }

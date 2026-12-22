@@ -8960,7 +8960,7 @@ internal fun upsertRedPacketBindings(
 ): List<RedPacketRuleBinding> {
     val result = linkedMapOf<String, RedPacketRuleBinding>()
     current.forEach { binding ->
-        val normalized = normalizedRedPacketBinding(binding)
+        val normalized = binding
         if (normalized.targetId.isNotBlank()) {
             result[RedPacketRuleConfig.bindingKey(normalized.targetId)] = normalized
         }
