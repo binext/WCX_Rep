@@ -170,7 +170,7 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
                 RedPacketParser.normalizeUsername(sender)
             }
             if (conversation.isBlank()) return base
-            val key = if (conversation.endsWith("@chatroom")) RedPacketDefaultDelay.GROUP_KEY
+            val key = if (RedPacketParser.isGroupTalker(conversation)) RedPacketDefaultDelay.GROUP_KEY
                 else RedPacketDefaultDelay.PRIVATE_KEY
             return RedPacketDefaultDelay.parse(settings.getString(key, ""))?.applyTo(base) ?: base
         }
