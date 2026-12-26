@@ -21,6 +21,10 @@ object WeDatabaseListenerApi : ApiFeature() {
         fun onInsert(table: String, values: ContentValues)
     }
 
+    fun interface ISuccessfulInsertListener {
+        fun onSuccessfulInsert(table: String, values: ContentValues)
+    }
+
     fun interface IUpdateListener {
         fun onUpdate(table: String, values: ContentValues, whereClause: String?, whereArgs: Array<String>?, conflictAlgorithm: Int)
     }
@@ -47,6 +51,7 @@ object WeDatabaseListenerApi : ApiFeature() {
     private const val TAG = "WeDatabaseListenerApi"
 
     private val insertListeners = CopyOnWriteArrayList<IInsertListener>()
+    private val successfulInsertListeners = CopyOnWriteArrayList<ISuccessfulInsertListener>()
     private val updateListeners = CopyOnWriteArrayList<IUpdateListener>()
     private val queryListeners = CopyOnWriteArrayList<IQueryListener>()
     private val insertFilters = CopyOnWriteArrayList<IInsertFilter>()
@@ -64,6 +69,7 @@ object WeDatabaseListenerApi : ApiFeature() {
         if (listener is IInsertListener) {
             insertListeners.add(listener)
         }
+        if (listener is ISuccessfulInsertListener) successfulInsertListeners.addIfAbsent(listener)
         if (listener is IUpdateListener) {
             if (modifiesUpdateValues) updateListeners.add(0, listener)
             else updateListeners.add(listener)
@@ -83,6 +89,7 @@ object WeDatabaseListenerApi : ApiFeature() {
         if (listener is IInsertListener) {
             insertListeners.remove(listener)
         }
+        if (listener is ISuccessfulInsertListener) successfulInsertListeners.remove(listener)
         if (listener is IUpdateListener) {
             updateListeners.remove(listener)
         }
@@ -108,6 +115,7 @@ object WeDatabaseListenerApi : ApiFeature() {
 
     override fun onDisable() {
         insertListeners.clear()
+        successfulInsertListeners.clear()
         updateListeners.clear()
         insertFilters.clear()
         deleteFilters.clear()
@@ -174,12 +182,18 @@ object WeDatabaseListenerApi : ApiFeature() {
         insertMethod.hookAfter {
             lastInsertDb = thisObject as? SQLiteDatabase
             try {
-                if (insertListeners.isEmpty()) return@hookAfter
+                if (insertListeners.isEmpty() && successfulInsertListeners.isEmpty()) return@hookAfter
 
                 val table = args[0] as String
                 val values = args[2] as ContentValues
 
                 logWithStack("Insert", table, args, result)
+                if (throwable == null && ((result as? Number)?.toLong() ?: -1L) >= 0L) {
+                    successfulInsertListeners.forEach { listener ->
+                        runCatching { listener.onSuccessfulInsert(table, values) }
+                            .onFailure { WeLogger.w(TAG, "Successful insert dispatch failed", it) }
+                    }
+                }
                 insertListeners.forEach { it.onInsert(table, values) }
             } catch (e: Throwable) {
                 WeLogger.e(TAG, "Insert dispatch failed", e)

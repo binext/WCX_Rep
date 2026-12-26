@@ -62,6 +62,42 @@ internal object MomentsInteractionLedger {
     private fun key(account: String) = "moments_interaction_records_$account"
     private fun counter(account: String, action: String) = "moments_${action}_daily_$account"
 
+    private fun likeKey(account: String) = "moments_like_claims_$account"
+    @Synchronized
+    fun likeState(account: String, snsId: Long): String? = runCatching {
+        JSONObject(WePrefs.getStringOrDef(likeKey(account), "{}")).optJSONObject(snsId.toString())?.optString("state")
+    }.getOrElse { "unknown" }
+
+    @Synchronized
+    fun likePending(account: String, snsId: Long): Boolean = runCatching {
+        val entry = JSONObject(WePrefs.getStringOrDef(likeKey(account), "{}")).optJSONObject(snsId.toString())
+        entry != null && entry.optString("state") == "pending" && System.currentTimeMillis() - entry.optLong("time") in 0L..20000L
+    }.getOrDefault(false)
+
+    @Synchronized
+    fun setLikeState(account: String, snsId: Long, state: String, onlyNew: Boolean = false): Boolean = runCatching {
+        val key = likeKey(account)
+        val map = JSONObject(WePrefs.getStringOrDef(key, "{}"))
+        val id = snsId.toString()
+        if (onlyNew && map.has(id)) return false
+        // 容量满时保守停止提交，清展示日志不影响去重。
+        if (!map.has(id) && map.length() >= 10000) return false
+        map.put(id, JSONObject().put("state", state).put("time", System.currentTimeMillis()))
+        val encoded = map.toString()
+        WePrefs.putString(key, encoded)
+        WePrefs.getString(key) == encoded
+    }.getOrDefault(false)
+
+    @Synchronized
+    fun removeLikeState(account: String, snsId: Long) {
+        runCatching {
+            val key = likeKey(account)
+            val map = JSONObject(WePrefs.getStringOrDef(key, "{}"))
+            map.remove(snsId.toString())
+            WePrefs.putString(key, map.toString())
+        }
+    }
+
     @Synchronized
     fun reserve(account: String, owner: String, limit: Int, action: String = "like"): String? = runCatching {
         val k = counter(account, action)
@@ -133,7 +169,9 @@ internal object MomentsInteractionLedger {
         val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
         List(arr.length()) { i ->
             val r = arr.getJSONObject(i)
-            "${fmt.format(java.util.Date(r.optLong("time")))}  ${r.optString("action")} · ${r.optString("status")}\n${r.optString("owner")}  ${r.optString("reason")}"
+            val owner = r.optString("owner")
+            val name = com.Johnny.wcx.features.api.core.WeDatabaseApi.getFriend(owner)?.displayName.orEmpty().ifBlank { owner }
+            "${fmt.format(java.util.Date(r.optLong("time")))}  ${r.optString("action")} · ${r.optString("status")}\n$name  ${r.optString("reason")}\n动态 ID：${r.optString("id")}"
         }
     }.getOrDefault(emptyList())
 
