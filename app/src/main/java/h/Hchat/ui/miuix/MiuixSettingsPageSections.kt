@@ -11287,9 +11287,9 @@ internal fun RedPacketMiuixPage(
                         val replacements = targets.map { item ->
                             normalizedRedPacketBinding(item).copy(
                                 enabled = updated.enabled,
-                                templateId = updated.templateId,
-                                customRules = if (request.batch.isEmpty()) updated.customRules else false,
-                                overrideRule = if (request.batch.isEmpty()) updated.overrideRule else null
+                                templateId = if (!updated.enabled) item.templateId else updated.templateId,
+                                customRules = if (!updated.enabled) item.customRules else if (request.batch.isEmpty()) updated.customRules else false,
+                                overrideRule = if (!updated.enabled) item.overrideRule else if (request.batch.isEmpty()) updated.overrideRule else null
                             )
                         }
                         val changedIds = replacements.mapTo(hashSetOf()) { it.targetId }
@@ -11370,10 +11370,16 @@ internal fun RedPacketMiuixPage(
                 RedPacketBindingListPage(
                     bindings = bindings,
                     templates = templates,
+                    defaultTemplateId = defaultTemplateId,
+                    globalEnabled = sp.getBoolean(RedPacketSettings.KEY_ENABLE, false),
                     filterTemplateId = managedTemplateId,
                     onBack = { showListManager = false; managedTemplateId = null },
-                    onOpenBinding = { index, binding ->
-                        bindingEditor = RedPacketBindingEditorRequest(index, binding, canDelete = true)
+                    onOpenBinding = { selection ->
+                        val first = selection.first()
+                        bindingEditor = RedPacketBindingEditorRequest(
+                            bindings.indexOfFirst { it.targetId == first.targetId },
+                            first, canDelete = false, batch = if (selection.size > 1) selection else emptyList()
+                        )
                     },
                     onAddBinding = {
                         bindingPicker = MessageBlockContactPickerRequest(
@@ -11957,195 +11963,138 @@ internal fun RedPacketTemplateListPage(
 internal fun RedPacketBindingListPage(
     bindings: List<RedPacketRuleBinding>,
     templates: List<RedPacketRuleTemplate>,
+    defaultTemplateId: String,
+    globalEnabled: Boolean,
     onBack: () -> Unit,
-    onOpenBinding: (Int, RedPacketRuleBinding) -> Unit,
+    onOpenBinding: (List<RedPacketRuleBinding>) -> Unit,
     onAddBinding: () -> Unit,
     onDeleteBindings: (List<RedPacketRuleBinding>) -> Unit,
     filterTemplateId: String? = null
 ) {
     val context = LocalContext.current
     var category by remember { mutableStateOf(ConversationRuleCategory.ALL) }
-    var query by remember { mutableStateOf("") }
-    var batchDeleteMode by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("all") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var batchMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var contacts by remember { mutableStateOf(emptyList<ContactOption>()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        loadContacts(context, ContactPickerMode.BOTH) { rows, throwable ->
+            contacts = rows
+            error = throwable?.message.orEmpty()
+            loading = false
+        }
+    }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
-    val lower = query.trim().lowercase(Locale.US)
-    val visibleBindings = bindings.mapIndexed { index, binding -> index to binding }
-        .filter { (_, binding) ->
-            (filterTemplateId == null || binding.templateId == filterTemplateId) &&
-                conversationRuleCategoryMatches(binding, category) &&
-                (lower.isEmpty() || redPacketBindingMatchesQuery(binding, templates, lower))
+    val allRows = remember(contacts, bindings) {
+        val existing = bindings.associateBy { it.targetId }
+        val rows = contacts.associateBy { it.id }.toMutableMap()
+        bindings.forEach { b ->
+            if (b.targetId !in rows) rows[b.targetId] = ContactOption(
+                b.targetId, b.label.ifBlank { b.targetId },
+                h.Hchat.hooks.items.payment.core.RedPacketParser.isGroupTalker(b.targetId), "", ""
+            )
         }
-    val scopeTitle = templates.firstOrNull { it.id == filterTemplateId }?.name ?: "聊天规则管理"
-    val listTitle = if (filterTemplateId != null) "$scopeTitle · ${visibleBindings.size} 项" else when {
-        bindings.isEmpty() -> "适用聊天"
-        lower.isEmpty() -> "适用聊天 · ${bindings.size} 项"
-        else -> "适用聊天 · ${visibleBindings.size}/${bindings.size} 项"
+        rows.values.map { contact ->
+            contact to (existing[contact.id] ?: RedPacketRuleBinding(
+                id = RedPacketRuleConfig.bindingKey(contact.id),
+                targetId = contact.id, label = contact.label, enabled = true, templateId = "",
+                customRules = false, overrideRule = null
+            ))
+        }
     }
-    val visibleIds = visibleBindings.mapTo(LinkedHashSet()) { it.second.id }
-    val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }
-    val selectedBindings = bindings.filter { it.id in selectedIds }
+    val templateMap = remember(templates) { templates.associateBy { it.id } }
+    fun stateOf(binding: RedPacketRuleBinding): String = when {
+        !binding.enabled -> "off"
+        binding.customRules && binding.overrideRule == null -> "invalid"
+        binding.customRules -> if (binding.overrideRule?.enabled == true) "custom" else "off"
+        binding.templateId.isBlank() -> "default"
+        templateMap[binding.templateId] == null -> "invalid"
+        templateMap[binding.templateId]?.enabled == false -> "off"
+        else -> "custom"
+    }
+    fun summary(binding: RedPacketRuleBinding): String {
+        val name = when {
+            binding.customRules -> "原专属规则"
+            binding.templateId.isBlank() -> "跟随默认设置"
+            else -> templateMap[binding.templateId]?.name ?: "规则已丢失"
+        }
+        val reason = when {
+            !binding.enabled -> "聊天已关闭"
+            stateOf(binding) == "invalid" -> "异常 · 禁止领取"
+            stateOf(binding) == "off" -> "规则已关闭"
+            !globalEnabled -> "总开关关闭"
+            stateOf(binding) == "default" && templateMap[defaultTemplateId]?.enabled == false -> "历史默认规则已关闭"
+            else -> "按配置领取"
+        }
+        return "$name · $reason"
+    }
+    val lower = query.trim().lowercase(Locale.US)
+    val scopedRows = allRows.filter { (_, b) -> filterTemplateId == null || b.templateId == filterTemplateId }
+    val visible = scopedRows.filter { (contact, b) ->
+        (category == ConversationRuleCategory.ALL || (category == ConversationRuleCategory.GROUP && contact.group) ||
+            (category == ConversationRuleCategory.FRIEND && !contact.group)) &&
+            (status == "all" || stateOf(b) == status) &&
+            (contact.matchesSearch(lower) || summary(b).lowercase(Locale.US).contains(lower))
+    }
+    val selection = scopedRows.map { it.second }.filter { it.targetId in selectedIds }
+    val visibleIds = visible.mapTo(hashSetOf()) { it.second.targetId }
+    val allSelected = visibleIds.isNotEmpty() && selectedIds.containsAll(visibleIds)
+    val title = templateMap[filterTemplateId]?.name ?: "聊天规则管理"
     PageScaffold(
-        title = scopeTitle,
-        largeTitle = scopeTitle,
-        scrollBehavior = scrollBehavior,
+        title = title, largeTitle = title, scrollBehavior = scrollBehavior,
         bottomBar = {
-            if (batchDeleteMode) {
-                BottomActionBar(
-                    primaryText = "删除所选（${selectedBindings.size}）",
-                    onPrimaryClick = {
-                        if (selectedBindings.isEmpty()) {
-                            Toast.makeText(context, "请先选择适用聊天", Toast.LENGTH_SHORT).show()
-                        } else {
-                            showDeleteConfirm = true
-                        }
-                    },
-                    secondaryText = "取消",
-                    onSecondaryClick = {
-                        batchDeleteMode = false
-                        selectedIds = emptySet()
-                    },
-                    middleText = if (visibleIds.isEmpty()) null else if (allVisibleSelected) "取消全选" else "全选",
-                    onMiddleClick = if (visibleIds.isEmpty()) null else {
-                        {
-                            selectedIds = if (allVisibleSelected) {
-                                selectedIds - visibleIds
-                            } else {
-                                selectedIds + visibleIds
-                            }
-                        }
-                    }
-                )
-            } else {
-                BottomActionBar(
-                    primaryText = "添加聊天",
-                    onPrimaryClick = onAddBinding,
-                    secondaryText = "返回",
-                    onSecondaryClick = onBack,
-                    middleText = if (bindings.isEmpty()) null else "批量删除",
-                    onMiddleClick = if (bindings.isEmpty()) null else {
-                        {
-                            batchDeleteMode = true
-                            selectedIds = emptySet()
-                        }
-                    }
-                )
-            }
+            if (batchMode) BottomActionBar(
+                primaryText = "设置规则（${selection.size}）",
+                onPrimaryClick = {
+                    if (selection.isEmpty()) Toast.makeText(context, "请先选择聊天", Toast.LENGTH_SHORT).show()
+                    else onOpenBinding(selection)
+                },
+                secondaryText = "取消",
+                onSecondaryClick = { batchMode = false; selectedIds = emptySet() },
+                middleText = if (allSelected) "取消全选" else "全选",
+                onMiddleClick = { selectedIds = if (allSelected) selectedIds - visibleIds else selectedIds + visibleIds }
+            ) else BottomActionBar(
+                primaryText = if (filterTemplateId == null) "批量管理" else "添加适用聊天",
+                onPrimaryClick = { if (filterTemplateId == null) batchMode = true else onAddBinding() },
+                secondaryText = "返回", onSecondaryClick = onBack,
+                middleText = if (filterTemplateId == null) null else "批量管理",
+                onMiddleClick = if (filterTemplateId == null) null else ({ batchMode = true })
+            )
         }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
             state = listState,
-            contentPadding = PaddingValues(
-                top = padding.calculateTopPadding() + 8.dp,
-                bottom = padding.calculateBottomPadding() + 84.dp
-            )
+            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 84.dp)
         ) {
             item {
                 SettingsCard {
-                    ConversationRuleCategoryTabs(
-                        selected = category,
-                        onSelected = { category = it },
-                        includeOfficial = false
-                    )
+                    ConversationRuleCategoryTabs(category, { category = it }, includeOfficial = false)
+                    InsetDivider()
+                    PopupChoiceRow("规则状态", "${visible.size} / ${scopedRows.size} 个聊天",
+                        listOf(PopupChoice("全部", "all"), PopupChoice("跟随默认", "default"),
+                            PopupChoice("个性化", "custom"), PopupChoice("已关闭", "off"), PopupChoice("异常", "invalid")),
+                        status, { status = it })
+                    InsetDivider()
+                    InputRow("搜索聊天", "昵称、备注、ID 或规则名称", query) { query = it }
                 }
             }
-            item {
-                SettingsCard {
-                    InputRow(
-                        title = "搜索聊天",
-                        summary = "昵称 / wxid / 群号 / 模板名",
-                        value = query,
-                        onValueChange = { query = it }
-                    )
-                }
-            }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = listTitle) }
-            item {
-                SettingsCard {
-                    if (bindings.isEmpty()) {
-                        EmptyText("暂无适用聊天。添加群聊或好友后，再给它分配红包模板。")
-                    } else if (visibleBindings.isEmpty()) {
-                        EmptyText(if (filterTemplateId != null) "此规则暂无匹配的绑定聊天" else "没有匹配结果。可按昵称、ID 或模板名搜索。")
-                    } else {
-                        visibleBindings.forEachIndexed { rowIndex, (index, binding) ->
-                            if (batchDeleteMode) {
-                                OptionChoiceRow(
-                                    item = OptionItem(
-                                        label = binding.label.ifBlank { binding.targetId },
-                                        value = index,
-                                        summary = describeRedPacketBinding(binding, templates)
-                                    ),
-                                    selected = binding.id in selectedIds,
-                                    onClick = {
-                                        selectedIds = if (binding.id in selectedIds) {
-                                            selectedIds - binding.id
-                                        } else {
-                                            selectedIds + binding.id
-                                        }
-                                    }
-                                )
-                            } else {
-                                SelectRow(
-                                    title = binding.label.ifBlank { binding.targetId },
-                                    summary = describeRedPacketBinding(binding, templates),
-                                    onClick = { onOpenBinding(index, binding) }
-                                )
-                            }
-                            if (rowIndex < visibleBindings.lastIndex) InsetDivider()
-                        }
+            if (loading) item { EmptyText("正在读取联系人…") }
+            if (error.isNotBlank()) item { EmptyText("联系人读取失败：$error，仍显示已保存的规则") }
+            if (!loading && visible.isEmpty()) item { EmptyText("没有匹配的聊天") }
+            items(visible, key = { it.second.targetId }) { (contact, binding) ->
+                SettingsCard(modifier = Modifier.padding(vertical = 2.dp)) {
+                    ContactRow(contact.copy(extraSummary = summary(binding)), binding.targetId in selectedIds, batchMode) {
+                        if (batchMode) selectedIds = if (binding.targetId in selectedIds) selectedIds - binding.targetId else selectedIds + binding.targetId
+                        else onOpenBinding(listOf(binding))
                     }
                 }
             }
         }
-    }
-    if (showDeleteConfirm) {
-        WindowDialog(
-            show = true,
-            title = "确认批量删除",
-            onDismissRequest = { showDeleteConfirm = false },
-            content = {
-                Column {
-                    Text(
-                        text = buildString {
-                            append("将删除已选的 ${selectedBindings.size} 个适用聊天，删除后恢复默认配置，请确认影响范围。")
-                            val names = selectedBindings.take(6).joinToString("、") {
-                                it.label.ifBlank { it.targetId }
-                            }
-                            if (names.isNotBlank()) append("\n\n$names")
-                            if (selectedBindings.size > 6) append(" 等")
-                        },
-                        color = MiuixTheme.colorScheme.onSurface,
-                        fontSize = 14.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        TextButton(
-                            text = "取消",
-                            onClick = { showDeleteConfirm = false },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
-                        )
-                        TextButton(
-                            text = "确认删除",
-                            onClick = {
-                                val targets = selectedBindings
-                                showDeleteConfirm = false
-                                batchDeleteMode = false
-                                selectedIds = emptySet()
-                                onDeleteBindings(targets)
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
-                        )
-                    }
-                }
-            }
-        )
     }
 }
 

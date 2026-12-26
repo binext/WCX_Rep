@@ -195,7 +195,7 @@ class RedPacketRuleResolver(private val settings: RedPacketSettings) {
                 val effective = rule.toEffective(binding.label.ifBlank { rule.name }, legacy)
                 return effective.inheritFrom(scopedDefault(), rule.inheritFields)
             }
-            if (binding.templateId.isBlank()) {
+            if (binding.templateId.isBlank() && !binding.customRules) {
                 return scopedDefault()
             }
             return legacy.copy(
