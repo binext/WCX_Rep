@@ -7282,22 +7282,18 @@ internal fun GroupLeaveTemplateListPage(
             )
         ) {
             item { SmallTitle(text = "模板") }
-            item {
-                SettingsCard {
-                    if (templates.isEmpty()) {
-                        EmptyText("暂无模板。模板保存一整套进退群回复配置，再批量套用到监听群。")
-                    } else {
-                        templates.forEachIndexed { index, template ->
-                            val count = bindings.count { it.templateId == template.id }
-                            SelectRow(
-                                title = template.name.ifBlank { "模板 ${index + 1}" },
-                                summary = "${describeGroupLeaveTemplate(template)} · 已绑定 $count 个群",
-                                onClick = { onOpenTemplate(index, template) }
-                            )
-                            ActionRow("管理适用群聊", "查看及修改此规则的监听群") { onManageGroups(template.id) }
-                            if (index < templates.lastIndex) InsetDivider()
-                        }
-                    }
+            if (templates.isEmpty()) item {
+                SettingsCard { EmptyText("暂无模板。新增后可分配适用群聊。") }
+            }
+            items(templates, key = { it.id }) { template ->
+                SettingsCard(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SelectRow(
+                        title = template.name.ifBlank { "未命名模板" },
+                        summary = "${describeGroupLeaveTemplate(template)} · 已绑定 ${bindings.count { it.templateId == template.id }} 个群",
+                        onClick = { onOpenTemplate(templates.indexOf(template), template) }
+                    )
+                    InsetDivider()
+                    ActionRow("管理适用群聊", "查看及修改此规则的监听群") { onManageGroups(template.id) }
                 }
             }
         }
@@ -7518,6 +7514,7 @@ internal fun GroupLeaveTemplateEditorPage(
     var videoDelay by remember(request) { mutableStateOf(request.template.videoDelayMs.coerceAtLeast(0).toString()) }
     var fileDelay by remember(request) { mutableStateOf(request.template.fileDelayMs.coerceAtLeast(0).toString()) }
     var favoriteDelay by remember(request) { mutableStateOf(request.template.favoriteDelayMs.coerceAtLeast(0).toString()) }
+    var confirmDelete by remember(request) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -7537,7 +7534,7 @@ internal fun GroupLeaveTemplateEditorPage(
             scrollBehavior = scrollBehavior,
             bottomBar = {
                 BottomActionBar(
-                    primaryText = "保存模板",
+                    primaryText = "保存",
                     onPrimaryClick = {
                         onSave(
                             GroupLeaveReplyTemplate(
@@ -7581,7 +7578,9 @@ internal fun GroupLeaveTemplateEditorPage(
                         )
                     },
                     secondaryText = "返回",
-                    onSecondaryClick = onBack
+                    onSecondaryClick = onBack,
+                    middleText = if (request.canDelete) "删除" else null,
+                    onMiddleClick = if (request.canDelete) ({ confirmDelete = true }) else null
                 )
             }
         ) { padding ->
@@ -7735,18 +7734,24 @@ internal fun GroupLeaveTemplateEditorPage(
                         }
                     }
                 }
-                if (request.canDelete) {
-                    item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "操作") }
-                    item {
-                        SettingsCard {
-                            ActionRow("删除模板", "删除后绑定关系也会移除") {
-                                onDelete()
-                            }
-                        }
+            }
+        }
+    }
+    if (confirmDelete) {
+        WindowDialog(
+            show = true,
+            title = "删除模板",
+            onDismissRequest = { confirmDelete = false },
+            content = {
+                Column {
+                    Text("删除后，将解除该模板的群聊绑定；监听群本身不会被删除。")
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(text = "取消", onClick = { confirmDelete = false }, modifier = Modifier.weight(1f))
+                        TextButton(text = "确认删除", onClick = { confirmDelete = false; onDelete() }, modifier = Modifier.weight(1f))
                     }
                 }
             }
-        }
+        )
     }
 }
 
@@ -11984,21 +11989,18 @@ internal fun RedPacketTemplateListPage(
             )
         ) {
             item { SmallTitle(text = "模板") }
-            item {
-                SettingsCard {
-                    if (templates.isEmpty()) {
-                        EmptyText("暂无模板。模板只配置抢包策略，适用聊天在“适用聊天”里分配。")
-                    } else {
-                        templates.forEachIndexed { index, template ->
-                            SelectRow(
-                                title = template.name.ifBlank { "模板 ${index + 1}" },
-                                summary = describeRedPacketTemplate(template) + " · 直接绑定 " + bindings.count { it.templateId == template.id } + " 个聊天",
-                                onClick = { onOpenTemplate(index, template) }
-                            )
-                            ActionRow("管理适用聊天", "查看、添加或移除绑定") { onManageChats(template.id) }
-                            if (index < templates.lastIndex) InsetDivider()
-                        }
-                    }
+            if (templates.isEmpty()) item {
+                SettingsCard { EmptyText("暂无模板。新增后可分配适用聊天。") }
+            }
+            items(templates, key = { it.id }) { template ->
+                SettingsCard(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SelectRow(
+                        title = template.name.ifBlank { "未命名模板" },
+                        summary = describeRedPacketTemplate(template) + " · 直接绑定 " + bindings.count { it.templateId == template.id } + " 个聊天",
+                        onClick = { onOpenTemplate(templates.indexOf(template), template) }
+                    )
+                    InsetDivider()
+                    ActionRow("管理适用聊天", "查看、添加或移除绑定") { onManageChats(template.id) }
                 }
             }
         }
@@ -12103,7 +12105,7 @@ internal fun RedPacketBindingListPage(
                 middleText = if (allSelected) "取消全选" else "全选",
                 onMiddleClick = { selectedIds = if (allSelected) selectedIds - visibleIds else selectedIds + visibleIds }
             ) else BottomActionBar(
-                primaryText = if (filterTemplateId == null) "批量管理" else "添加适用聊天",
+                primaryText = if (filterTemplateId == null) "批量管理" else "添加",
                 onPrimaryClick = { if (filterTemplateId == null) batchMode = true else onAddBinding() },
                 secondaryText = "返回", onSecondaryClick = onBack,
                 middleText = if (filterTemplateId == null) null else "批量管理",
@@ -12318,6 +12320,7 @@ internal fun RedPacketTemplatePage(
         )
     }
     var editingReplyStepsForGroup by remember(request) { mutableStateOf<Boolean?>(null) }
+    var confirmDelete by remember(request) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -12342,7 +12345,7 @@ internal fun RedPacketTemplatePage(
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = "保存规则",
+                primaryText = "保存",
                 onPrimaryClick = {
                     val customDelay = if (delayMode == RedPacketRuleConfig.DELAY_CUSTOM) {
                         delayMs.toLongOrNull()?.coerceIn(0L, 600000L) ?: 0L
@@ -12399,7 +12402,9 @@ internal fun RedPacketTemplatePage(
                     )
                 },
                 secondaryText = "返回",
-                onSecondaryClick = onBack
+                onSecondaryClick = onBack,
+                middleText = if (request.canDelete) "删除" else null,
+                onMiddleClick = if (request.canDelete) ({ confirmDelete = true }) else null
             )
         }
     ) { padding ->
@@ -12723,17 +12728,23 @@ internal fun RedPacketTemplatePage(
                 }
             }
             }
-            if (request.canDelete) {
-                item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "操作") }
-                item {
-                    SettingsCard {
-                        ActionRow("删除规则", "需先切换默认规则；直接绑定的聊天将关闭领取") {
-                            onDelete()
-                        }
+        }
+    }
+    if (confirmDelete) {
+        WindowDialog(
+            show = true,
+            title = "删除规则",
+            onDismissRequest = { confirmDelete = false },
+            content = {
+                Column {
+                    Text("删除后，使用此模板的聊天将恢复默认规则；已明确关闭的聊天仍保持关闭。")
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(text = "取消", onClick = { confirmDelete = false }, modifier = Modifier.weight(1f))
+                        TextButton(text = "确认删除", onClick = { confirmDelete = false; onDelete() }, modifier = Modifier.weight(1f))
                     }
                 }
             }
-        }
+        )
     }
 }
 
