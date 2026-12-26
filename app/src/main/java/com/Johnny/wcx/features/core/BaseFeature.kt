@@ -89,31 +89,57 @@ abstract class BaseFeature {
     var isActive: Boolean = false
         private set
 
-    fun enable() {
-        if (isActive) return
+    private val lifecycleLock = Any()
+    // 只有显式登记过的清理动作允许重试，避免失败后再次安装一套 Hook。
+    private var pendingCleanup: (() -> Unit)? = null
 
-        runCatching {
-            isActive = true
-            onEnable()
-        }.onFailure { e ->
-            WeLogger.e(TAG, "failed to enable feature $displayName", e)
-            // ensure transaction is fully discarded
-            unhookAll()
-            isActive = false
+    fun enable(): Unit = synchronized(lifecycleLock) {
+        if (isActive) return@synchronized
+        if (pendingCleanup != null || hasFailedUnhooks) {
+            if (!finishCleanup()) {
+                WeLogger.e(TAG, "feature cleanup incomplete, refusing to re-enable $displayName")
+                return@synchronized
+            }
         }
+
+        isActive = true // 保持既有启动期回调时序
+        try {
+            onEnable()
+        } catch (e: Throwable) {
+            isActive = false
+            WeLogger.e(TAG, "failed to enable feature $displayName", e)
+            pendingCleanup = ::onEnableFailed
+            finishCleanup()
+        }
+        Unit
     }
 
-    fun disable() {
-        if (!isActive) return
-
-        runCatching {
+    fun disable(): Unit = synchronized(lifecycleLock) {
+        if (!isActive && pendingCleanup == null && !hasFailedUnhooks) return@synchronized
+        if (isActive) {
             isActive = false
-            unhookAll()
-            onDisable()
-        }.onFailure { e ->
-            WeLogger.e(TAG, "failed to disable feature $displayName", e)
-            isActive = true
+            pendingCleanup = ::onDisable
         }
+        // 注销失败不阻止其他句柄及功能资源清理；也不将状态伪装为已开启。
+        finishCleanup()
+        Unit
+    }
+
+    /** 部分初始化后的清理由功能显式实现；不能假定所有 onDisable 均支持半初始化。 */
+    protected open fun onEnableFailed() {}
+
+    private fun finishCleanup(): Boolean {
+        val hooksReleased = unhookAll()
+        val cleanup = pendingCleanup
+        if (cleanup != null) {
+            try {
+                cleanup()
+                pendingCleanup = null
+            } catch (e: Throwable) {
+                WeLogger.e(TAG, "failed to clean up feature $displayName", e)
+            }
+        }
+        return hooksReleased && pendingCleanup == null
     }
 
     open fun onEnable() {}
@@ -146,11 +172,21 @@ abstract class BaseFeature {
         synchronized(unhooks) { unhooks += u }
     }
 
-    internal fun unhookAll() {
-        synchronized(unhooks) {
-            unhooks.forEach { it.unhook() }
-            unhooks.clear()
+    private var hasFailedUnhooks = false
+
+    internal fun unhookAll(): Boolean = synchronized(unhooks) {
+        val iterator = unhooks.iterator()
+        while (iterator.hasNext()) {
+            val handle = iterator.next()
+            try {
+                handle.unhook()
+                iterator.remove()
+            } catch (e: Throwable) {
+                WeLogger.e(TAG, "failed to unhook feature $displayName", e)
+            }
         }
+        hasFailedUnhooks = unhooks.isNotEmpty()
+        !hasFailedUnhooks
     }
 
     // --- hookBefore ---

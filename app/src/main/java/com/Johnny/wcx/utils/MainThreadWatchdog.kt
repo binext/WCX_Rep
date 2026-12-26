@@ -12,7 +12,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 主线程卡死取证看门狗。
+ * 主线程心跳延迟取证看门狗。
  *
  * 背景：用户反馈「在主界面点某个会话，一下卡住，划任务栏也卡，最后强杀重启」。
  * 微信进程主线程一旦进入死锁 / 死循环 / 超长同步 IO，模块自己的日志也写不出来
@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 现在改为「心跳」方案：
  * - 主线程每 [BEAT_MS] 投递一次心跳，更新 [lastBeatAt]（一次赋值，几乎零开销）；
  * - 独立后台线程每 [POLL_MS] 检查心跳时间，超过 [BLOCK_WARN_MS] 没有任何心跳
- *   就判定主线程卡死，抓主线程堆栈落盘；
+ *   就记录心跳延迟，抓主线程堆栈落盘；不直接判定 ANR。
  * - 抓栈放在**新起的临时线程**里，避免检测线程自己被 `Thread.getStackTrace()`
  *   的 suspend 卡住；
  * - 卡死恢复后补记一条「恢复」，能算出这次卡了多久（区分「卡 3 秒」和「卡 40 秒」）。
@@ -38,7 +38,7 @@ object MainThreadWatchdog {
     /** 心跳间隔：主线程每 500ms 更新一次时间戳。 */
     private const val BEAT_MS = 500L
 
-    /** 心跳超过该时长未更新即判定主线程卡死。 */
+    /** 心跳超过该时长未更新即记录可疑延迟。 */
     private const val BLOCK_WARN_MS = 3_000L
 
     /** 检测线程轮询间隔。 */
@@ -79,14 +79,11 @@ object MainThreadWatchdog {
     @Volatile
     private var lastReportAt = 0L
 
-    /** 主线程最近处理的消息描述（仅用于报告，不参与判定）。 */
-    @Volatile
-    private var msgDesc = ""
-
     private var beatHandler: Handler? = null
 
     private val beating = AtomicBoolean(false)
 
+    @Synchronized
     fun install() {
         if (installed) return
         installed = true
@@ -94,13 +91,7 @@ object MainThreadWatchdog {
             val mainLooper = Looper.getMainLooper()
             val mainThread = mainLooper.thread
 
-            // 只记录「当前在处理哪条消息」，不参与卡死判定：startsWith 两次 + 一次引用赋值。
-            runCatching {
-                mainLooper.setMessageLogging { line ->
-                    if (!line.isNullOrEmpty() && line.startsWith(">>>")) msgDesc = line
-                }
-            }
-
+            // 不接管 Looper 的全局消息日志，避免覆盖宿主自己的诊断回调。
             lastBeatAt = SystemClock.uptimeMillis()
             beatHandler = Handler(mainLooper)
             startBeating()
@@ -144,14 +135,19 @@ object MainThreadWatchdog {
                 val total = now - blockStartAt
                 inBlock = false
                 snapshots = 0
-                runCatching { record("主线程恢复，本次卡住 ${total}ms") }
-                // 心跳可能因积压丢失，重新拉起。
-                beating.set(false)
-                startBeating()
+                runCatching { record("主线程心跳恢复，观察窗口约 ${total}ms（非 ANR 判定）") }
+                // 原心跳任务仍在自调度；不要再次启动第二条心跳链。
             }
             return
         }
 
+        val importance = processImportance()
+        if (importance != null && importance > IMPORTANCE_MAX_SUSPICIOUS) {
+            // 后台冻结、调度延迟不视作前台卡顿，也不记录虚假的恢复事件。
+            inBlock = false
+            snapshots = 0
+            return
+        }
         if (!inBlock) {
             inBlock = true
             blockStartAt = now - silent
@@ -163,16 +159,8 @@ object MainThreadWatchdog {
         lastReportAt = now
         snapshots++
 
-        val desc = msgDesc
         val no = snapshots
-        // 只在微信处于前台/可见时才当成可疑卡死：importance>200（后台服务/缓存态）时
-        // 心跳停摆是系统冻结或调度压制，不是主线程死锁，报出来全是误报。
-        val importance = processImportance()
-        if (importance != null && importance > IMPORTANCE_MAX_SUSPICIOUS) {
-            // 本次不再抓栈：把额度一次性用掉，避免后台冻结期间反复进出判定。
-            if (snapshots == 0) snapshots = MAX_SNAPSHOT_PER_BLOCK
-            return
-        }
+        val sampledBeat = lastBeatAt
 
         // 抓栈放到临时线程：Thread.getStackTrace 需要 suspend 目标线程，
         // 目标卡在 native 时可能一起挂住，不能拖住检测线程。
@@ -180,12 +168,14 @@ object MainThreadWatchdog {
             runCatching {
                 val stack = mainThread.stackTrace
                 val sb = StringBuilder()
-                sb.append("主线程卡死 ≥").append(silent).append("ms（第 ").append(no).append(" 次快照）")
-                if (desc.isNotEmpty()) sb.append("，最近消息：").append(desc.take(120))
+                val resumed = sampledBeat != lastBeatAt
+                sb.append("主线程心跳延迟 ≥").append(silent).append("ms（第 ").append(no).append(" 次快照，非 ANR 判定）")
+                sb.append("，抓栈时").append(if (resumed) "心跳已恢复" else "尚未观察到心跳恢复")
+                sb.append("，线程状态=").append(mainThread.state)
                 sb.append('\n')
                 stack.take(30).forEach { sb.append("  at ").append(it).append('\n') }
                 record(sb.toString().trimEnd())
-                WeLogger.e(TAG, sb.toString().trimEnd())
+                WeLogger.w(TAG, sb.toString().trimEnd())
             }
         }, "WCX-MainWatchdogDump-$no").apply { isDaemon = true }.start()
     }

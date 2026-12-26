@@ -11,29 +11,38 @@ object JavaCrashHandler : Thread.UncaughtExceptionHandler {
 
     private const val TAG = "JavaCrashHandler"
 
-    private val defaultHandler: Thread.UncaughtExceptionHandler? =
-        Thread.getDefaultUncaughtExceptionHandler()
+    @Volatile
+    private var defaultHandler: Thread.UncaughtExceptionHandler? = null
 
+    private var installed = false
     private val isHandling = AtomicBoolean(false)
+    private val delegating = ThreadLocal<Boolean>()
 
+    @Synchronized
     fun install() {
+        if (installed) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous === this) return
+        defaultHandler = previous
         Thread.setDefaultUncaughtExceptionHandler(this)
+        installed = true
     }
 
+    @Synchronized
     fun uninstall() {
-        if (defaultHandler != null) {
+        if (!installed) return
+        // 不覆盖宿主或其他框架之后安装的处理器。
+        if (Thread.getDefaultUncaughtExceptionHandler() === this) {
             Thread.setDefaultUncaughtExceptionHandler(defaultHandler)
+            installed = false
         }
     }
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
+        // 上游 handler 若回调当前 handler，必须停止递归。
+        if (delegating.get() == true) exitProcess(1)
         if (!isHandling.compareAndSet(false, true)) {
-            WeLogger.e(
-                TAG,
-                "recursive crash detected, delegating to default handler"
-            )
-            runCatching { WeLogger.flush() }
-            defaultHandler?.uncaughtException(thread, throwable)
+            delegate(thread, throwable)
             return
         }
 
@@ -66,96 +75,28 @@ object JavaCrashHandler : Thread.UncaughtExceptionHandler {
         } catch (e: Throwable) {
             WeLogger.e(TAG, "error while handling crash", e)
         } finally {
-            isHandling.set(false)
-
-            // 调用默认处理器，让应用正常崩溃
-            if (defaultHandler != null) {
-                WeLogger.i(TAG, "delegating to default handler")
-            } else {
-                // 如果没有默认处理器，手动终止进程
-                WeLogger.e(TAG, "no default handler, killing process")
+            // 未捕获异常意味着该线程的执行已中断，日志不能证明已恢复。
+            // 不根据异常消息或线程名称吞掉宿主异常，保留 Android 默认退出语义。
+            try {
+                runCatching { WeLogger.flush() }
+                delegate(thread, throwable)
+            } finally {
+                isHandling.set(false)
             }
+        }
+    }
 
-            // The logger is asynchronous; make the crash details durable before the process exits.
-            runCatching { WeLogger.flush() }
-
-            // 宿主 RecyclerView 的 "Inconsistency detected" 由微信自己在布局过程中改数据触发：
-            // 重进页面即可恢复，但主线程抛出去会把整个微信带走（用户看到的是「用着用着就闪退」）。
-            // 这里记录一条 W 后让宿主继续跑。
-            if (isHostRecyclerInconsistency(throwable)) {
-                WeLogger.w(
-                    TAG,
-                    "host RecyclerView inconsistency suppressed, main thread kept alive: " +
-                        throwable.message.orEmpty().take(160),
-                )
-                return
-            }
-
-            // 模块自己的后台线程/协程抛异常时只记录、不结束宿主进程。
-            // Android 上任意线程的未捕获异常都会结束整个进程，用户看到的就是「微信像被强行停止」。
-            if (isModuleBackgroundCrash(thread, throwable)) {
-                WeLogger.e(
-                    TAG,
-                    "module background thread crashed, host process kept alive: " + thread.name,
-                )
-                return
-            }
-
-            if (defaultHandler != null) {
-                defaultHandler.uncaughtException(thread, throwable)
+    private fun delegate(thread: Thread, throwable: Throwable) {
+        delegating.set(true)
+        try {
+            val previous = defaultHandler
+            if (previous != null && previous !== this) {
+                previous.uncaughtException(thread, throwable)
             } else {
                 exitProcess(1)
             }
+        } finally {
+            delegating.remove()
         }
-    }
-
-    /**
-     * 判定是否为「宿主 RecyclerView 布局不一致」。
-     *
-     * 典型信息：`Inconsistency detected. Invalid view holder adapter positionViewHolder{...}`，
-     * 异常类型是 IndexOutOfBoundsException，栈里全是 androidx.recyclerview 与微信自己的
-     * LayoutManager —— 说明微信在一次布局过程中改了数据，重进页面即可恢复。
-     */
-    private fun isHostRecyclerInconsistency(throwable: Throwable): Boolean {
-        var current: Throwable? = throwable
-        var depth = 0
-        while (current != null && depth < 6) {
-            if (current is IndexOutOfBoundsException &&
-                current.message.orEmpty().contains("Inconsistency detected")
-            ) {
-                return true
-            }
-            current = current.cause
-            depth++
-        }
-        return false
-    }
-
-    private val MODULE_PACKAGE_PREFIXES = arrayOf(
-        "com.Johnny.wcx", "h.Hchat", "me.hd.wauxv", "bsh.", "org.luckypray.dexkit",
-    )
-
-    /**
-     * 判定是否为「模块自身后台线程」的崩溃。
-     *
-     * 只拦截同时满足以下条件的崩溃（仅记录、不杀进程）：
-     * 1) 不是主线程——主线程崩溃仍交给宿主，避免掩盖真正的启动失败；
-     * 2) 堆栈里出现模块/脚本运行时的包名；
-     * 3) 线程是 daemon，或线程名属于模块命名规范。
-     */
-    private fun isModuleBackgroundCrash(thread: Thread, throwable: Throwable): Boolean {
-        if (thread === android.os.Looper.getMainLooper()?.thread) return false
-        val involvesModule = throwable.stackTrace.any { element ->
-            MODULE_PACKAGE_PREFIXES.any { prefix -> element.className.startsWith(prefix) }
-        }
-        if (!involvesModule) return false
-        val name = thread.name
-        return thread.isDaemon ||
-            name.startsWith("WCX") ||
-            name.startsWith("Hchat") ||
-            name.startsWith("hchat") ||
-            name.startsWith("WeKit") ||
-            name.startsWith("DefaultDispatcher") ||
-            name.startsWith("kotlinx.coroutines")
     }
 }
