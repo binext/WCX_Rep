@@ -1,0 +1,121 @@
+package com.Johnny.wcx.features.items.moments
+
+import com.Johnny.wcx.features.api.net.models.protobuf.TimelineObjectProto
+import com.Johnny.wcx.preferences.WePrefs
+import h.Hchat.hooks.api.sns.SnsContentKind
+import h.Hchat.hooks.api.sns.SnsContentTypes
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.Locale
+
+/** 空筛选条件保持现有点赞行为，屏蔽词优先。 */
+internal data class MomentsInteractionRules(
+    val blocked: String, val allowed: String, val types: Set<String>,
+    val start: String, val end: String, val ageHours: Int, val dailyLimit: Int
+) {
+    private fun words(s: String) = s.split(Regex("[\\r\\n,，;；]+"))
+        .map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.distinct()
+    val needsProto get() = blocked.isNotBlank() || allowed.isNotBlank() || types.isNotEmpty() || ageHours > 0
+
+    fun skip(proto: TimelineObjectProto?, like: Boolean, now: LocalTime, seconds: Long): String? {
+        if (start.isNotBlank() || end.isNotBlank()) {
+            val a = parseTime(start) ?: return "生效时段无效"
+            val b = parseTime(end) ?: return "生效时段无效"
+            if (!(if (a == b) true else if (a < b) now >= a && now < b else now >= a || now < b))
+                return "不在生效时段"
+        }
+        if (ageHours > 0) {
+            val created = proto?.createTime?.toLong() ?: 0
+            if (created <= 0 || created > seconds) return "发布时间未知"
+            if (seconds - created > ageHours * 3600L) return "超过有效期"
+        }
+        if (types.isNotEmpty()) {
+            val raw = proto?.contentObj?.type ?: return "类型未知"
+            if (SnsContentTypes.classify(raw).name !in types) return "类型不匹配"
+        }
+        val block = words(blocked)
+        val allow = if (like) words(allowed) else emptyList()
+        if (block.isNotEmpty() || allow.isNotEmpty()) {
+            if (proto == null) return "正文解析失败"
+            val text = listOfNotNull(proto.contentDesc, proto.contentObj?.title).joinToString("\n").lowercase(Locale.ROOT)
+            if (block.any { it in text }) return "命中屏蔽关键词"
+            if (allow.isNotEmpty() && allow.none { it in text }) return "未命中点赞关键词"
+        }
+        return null
+    }
+
+    companion object {
+        val typeOptions = SnsContentKind.entries
+        private fun parseTime(v: String): LocalTime? = runCatching {
+            if (!Regex("[0-2]\\d:[0-5]\\d").matches(v)) return null
+            LocalTime.parse(v)
+        }.getOrNull()
+        fun validRange(a: String, b: String) =
+            (a.isBlank() && b.isBlank()) || (parseTime(a) != null && parseTime(b) != null)
+    }
+}
+
+/** 当前账号当日预算与展示日志分别持久化；清记录不清预算。 */
+internal object MomentsInteractionLedger {
+    private fun key(account: String) = "moments_interaction_records_$account"
+    private fun counter(account: String) = "moments_like_daily_$account"
+
+    @Synchronized
+    fun reserve(account: String, owner: String, limit: Int): String? = runCatching {
+        val k = counter(account)
+        val date = LocalDate.now().toString()
+        val old = JSONObject(WePrefs.getStringOrDef(k, "{}"))
+        val counts = if (old.optString("date") == date) old.getJSONObject("counts") else JSONObject()
+        val n = counts.optInt(owner)
+        if (limit > 0 && n >= limit) return null
+        counts.put(owner, n + 1)
+        val encoded = JSONObject().put("date", date).put("counts", counts).toString()
+        WePrefs.putString(k, encoded)
+        if (WePrefs.getString(k) == encoded) date else null
+    }.getOrNull()
+
+    @Synchronized
+    fun release(account: String, owner: String, date: String) {
+        runCatching {
+            val k = counter(account)
+            val old = JSONObject(WePrefs.getStringOrDef(k, "{}"))
+            if (old.optString("date") != date) return
+            val counts = old.getJSONObject("counts")
+            val n = counts.optInt(owner)
+            if (n <= 1) counts.remove(owner) else counts.put(owner, n - 1)
+            WePrefs.putString(k, old.toString())
+        }
+    }
+
+    @Synchronized
+    fun record(account: String, id: String, owner: String, action: String, status: String, reason: String) {
+        if (account.isBlank()) return
+        runCatching {
+            val arr = JSONArray(WePrefs.getStringOrDef(key(account), "[]"))
+            if (status == "跳过") for (i in 0 until arr.length()) {
+                val r = arr.getJSONObject(i)
+                if (r.optString("id") == id && r.optString("action") == action &&
+                    r.optString("status") == status && r.optString("reason") == reason) return
+            }
+            val out = JSONArray().put(JSONObject().put("time", System.currentTimeMillis())
+                .put("id", id).put("owner", owner).put("action", action).put("status", status).put("reason", reason))
+            for (i in 0 until minOf(arr.length(), 299)) out.put(arr.get(i))
+            WePrefs.putString(key(account), out.toString())
+        }
+    }
+
+    @Synchronized
+    fun records(account: String): List<String> = runCatching {
+        val arr = JSONArray(WePrefs.getStringOrDef(key(account), "[]"))
+        val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        List(arr.length()) { i ->
+            val r = arr.getJSONObject(i)
+            "${fmt.format(java.util.Date(r.optLong("time")))}  ${r.optString("action")} · ${r.optString("status")}\n${r.optString("owner")}  ${r.optString("reason")}"
+        }
+    }.getOrDefault(emptyList())
+
+    @Synchronized
+    fun clear(account: String) { WePrefs.remove(key(account)) }
+}

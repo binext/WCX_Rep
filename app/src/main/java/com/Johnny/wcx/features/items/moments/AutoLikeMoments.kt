@@ -46,7 +46,13 @@ import com.Johnny.wcx.ui.utils.showComposeDialog
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.showToast
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.concurrent.thread
+import java.time.LocalTime
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.Row
 
 @Feature(
     name = "自动点赞",
@@ -71,6 +77,31 @@ object AutoLikeMoments : AutoMomentsBase(),
     private val handledSnsIds = ConcurrentHashMap.newKeySet<String>()
     private val lastAttemptAt = ConcurrentHashMap<String, Long>()
     private val actionLock = Any()
+    private val generation = AtomicLong()
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val worker = ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
+        ArrayBlockingQueue<Runnable>(128), { r -> Thread(r, "AutoLikeMomentWorker") }).apply {
+        allowCoreThreadTimeOut(true)
+    }
+    private fun rules() = MomentsInteractionRules(blockedWords, allowedWords, contentTypes,
+        activeStart, activeEnd, maxAgeHours, dailyLimit)
+    private fun enqueue(key: String, block: () -> Unit) {
+        val account = WeApi.selfWxId
+        val token = generation.get()
+        val fullKey = "$account:$token:$key"
+        if (!isActive || !isEnabled || account.isBlank() || !pending.add(fullKey)) return
+        try {
+            worker.execute {
+                try {
+                    if (isActive && isEnabled && token == generation.get() && WeApi.selfWxId == account) block()
+                } catch (e: Exception) {
+                    WeLogger.w(TAG, "auto like task failed", e)
+                } finally { pending.remove(fullKey) }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            pending.remove(fullKey)
+        }
+    }
 
     @Volatile
     private var lastActionSentAt = 0L
@@ -99,6 +130,9 @@ object AutoLikeMoments : AutoMomentsBase(),
     }
 
     override fun onDisable() {
+        generation.incrementAndGet()
+        handledSnsIds.clear()
+        lastAttemptAt.clear()
         WeDatabaseListenerApi.removeListener(this)
         AutoRefresh.removeListener(this)
         AutoRefresh.removeCandidateProvider(candidateProvider)
@@ -121,6 +155,13 @@ object AutoLikeMoments : AutoMomentsBase(),
             var whitelistCount by remember { mutableStateOf(momentsWhitelist.size) }
             var blacklistCount by remember { mutableStateOf(momentsBlacklist.size) }
             var optimistic by remember { mutableStateOf(optimisticEnabled) }
+            var blocked by remember { mutableStateOf(blockedWords) }
+            var allowed by remember { mutableStateOf(allowedWords) }
+            var types by remember { mutableStateOf(contentTypes) }
+            var start by remember { mutableStateOf(activeStart) }
+            var end by remember { mutableStateOf(activeEnd) }
+            var age by remember { mutableStateOf(maxAgeHours.toString()) }
+            var limit by remember { mutableStateOf(dailyLimit.toString()) }
 
             AlertDialogContent(
                 title = { Text("自动点赞") },
@@ -216,6 +257,33 @@ object AutoLikeMoments : AutoMomentsBase(),
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
+                        AppearanceSettingsSection("内容筛选") {
+                            TextField(blocked, { blocked = it }, label = { Text("屏蔽关键词（逗号或换行分隔）") },
+                                modifier = Modifier.fillMaxWidth())
+                            TextField(allowed, { allowed = it }, label = { Text("仅点赞关键词（空为不限）") },
+                                modifier = Modifier.fillMaxWidth())
+                            Text("朋友圈类型（不选为不限）")
+                            MomentsInteractionRules.typeOptions.forEach { kind ->
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    types = if (kind.name in types) types - kind.name else types + kind.name
+                                }) {
+                                    Checkbox(kind.name in types, null)
+                                    Text(kind.label, Modifier.padding(top = 12.dp))
+                                }
+                            }
+                        }
+                        AppearanceSettingsSection("时间与频率") {
+                            TextField(start, { start = it.take(5) }, label = { Text("开始时刻 HH:mm（空为不限）") },
+                                singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(end, { end = it.take(5) }, label = { Text("结束时刻 HH:mm（支持跨午夜）") },
+                                singleLine = true, modifier = Modifier.fillMaxWidth())
+                            TextField(age, { age = it.filter(Char::isDigit).take(5) }, label = { Text("朋友圈有效期（小时，0 不限）") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                            TextField(limit, { limit = it.filter(Char::isDigit).take(5) }, label = { Text("单人每日点赞上限（0 不限）") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                            AppearanceSettingsEntry(title = "自动互动记录", description = "提交、失败及跳过原因",
+                                onClick = { showRecords(context) })
+                        }
                         TextField(
                             value = delayInput,
                             onValueChange = { delayInput = it.filter { c -> c.isDigit() }.take(6) },
@@ -233,6 +301,18 @@ object AutoLikeMoments : AutoMomentsBase(),
                 confirmButton = {
                     Button(
                         onClick = {
+                            if (!MomentsInteractionRules.validRange(start, end)) {
+                                showToast("请输入完整且有效的开始与结束时刻")
+                                return@Button
+                            }
+                            generation.incrementAndGet()
+                            blockedWords = blocked
+                            allowedWords = allowed
+                            contentTypes = types
+                            activeStart = start
+                            activeEnd = end
+                            maxAgeHours = age.toIntOrNull() ?: 0
+                            dailyLimit = limit.toIntOrNull() ?: 0
                             momentsUseWhitelist = useWhitelist
                             // 只有用户主动从「刷到时即时处理」切回后台模式才重算水位；改其它参数不动。
                             val switchedToAllLoaded = mode == MODE_ALL_LOADED && currentMode != MODE_ALL_LOADED
@@ -310,7 +390,9 @@ object AutoLikeMoments : AutoMomentsBase(),
 
     private fun scanCachedTargetMoments() {
         if (momentsUseWhitelist && momentsWhitelist.isEmpty()) return
-        thread(name = "ScanMomentsToAutoLikeThread") {
+        enqueue("scan") {
+            val token = generation.get()
+            val account = WeApi.selfWxId
             val snsIds = runCatching {
                 queryCachedTargetSnsIds()
             }.onFailure {
@@ -319,6 +401,7 @@ object AutoLikeMoments : AutoMomentsBase(),
 
             WeLogger.d(TAG, "scanCachedTargetMoments: found ${snsIds.size} cached moments")
             for (snsId in snsIds) {
+                if (!isActive || !isEnabled || token != generation.get() || account != WeApi.selfWxId) break
                 val snsInfo = WeMomentsApi.getSnsInfoBySnsId(snsId) ?: run {
                     WeLogger.w(TAG, "scanCachedTargetMoments: failed to get snsInfo for snsId=$snsId")
                     continue
@@ -466,6 +549,9 @@ object AutoLikeMoments : AutoMomentsBase(),
     }
 
     private fun processSnsInfo(snsInfo: Any, source: String) {
+        val account = WeApi.selfWxId
+        val token = generation.get()
+        if (!isActive || !isEnabled || account.isEmpty()) return
         val owner = WeMomentsApi.getOwnerWxId(snsInfo)?.trim().orEmpty()
         // 库里还躺着「推荐/陌生人」动态（userName 形如 v3_xxx@stranger）：微信不接受对它们的点赞，
         // 每轮都会回一条「点赞发送失败」。这条过滤和「主库 no such table」都是 dev 基线上另补的修复。
@@ -505,7 +591,20 @@ object AutoLikeMoments : AutoMomentsBase(),
             return
         }
 
-        val snsId = snsTableId.removePrefix("sns_table_").toLongOrNull()
+        val snsId = WeMomentsApi.getSnsNumericId(snsInfo) ?: snsTableId.removePrefix("sns_table_").toLongOrNull()
+        val actionName = if (currentAction == ACTION_LIKE) "点赞" else "取消点赞"
+        fun recordSkip(reason: String) = MomentsInteractionLedger.record(account, snsTableId, owner, actionName, "跳过", reason)
+        val rule = rules()
+        val proto = if (rule.needsProto || currentMode == MODE_ALL_LOADED) WeMomentsApi.getTimelineProto(snsInfo) else null
+        if (currentMode == MODE_ALL_LOADED) {
+            val watermark = ensureWatermark()
+            val created = proto?.createTime?.toLong() ?: 0L
+            if (watermark <= 0 || created <= watermark || created > System.currentTimeMillis() / 1000) return
+        }
+        rule.skip(proto, currentAction == ACTION_LIKE, LocalTime.now(), System.currentTimeMillis() / 1000)?.let {
+            recordSkip(it)
+            return
+        }
         if (skipInterceptedMoment(snsId, snsInfo)) {
             return
         }
@@ -513,49 +612,65 @@ object AutoLikeMoments : AutoMomentsBase(),
 
         // 会话级去重只保留给可见项路径；后台增量不再永久去重：
         // likeFlag 本身即判重依据，失败行被下次刷新覆盖回 0 后自然重试（30s 节流防狂刷）。
-        if (source == "visible" && snsTableId in handledSnsIds) return
+        val accountSnsKey = "$account:$snsTableId"
+        if (handledSnsIds.size >= 4096) handledSnsIds.clear()
+        if (source == "visible" && accountSnsKey in handledSnsIds) return
         val action = currentAction
         val liked = WeMomentsApi.isLiked(snsInfo)
         if (action == ACTION_LIKE && liked) {
-            if (source == "visible") handledSnsIds.add(snsTableId)
+            if (source == "visible") handledSnsIds.add(accountSnsKey)
+            recordSkip("已点赞")
             return
         }
         if (action == ACTION_UNLIKE && !liked) {
-            if (source == "visible") handledSnsIds.add(snsTableId)
+            if (source == "visible") handledSnsIds.add(accountSnsKey)
             return
         }
-        if (!canAttempt(snsTableId)) return
+        if (!canAttempt(accountSnsKey)) return
 
         val result = sendWithDelay {
-            val latestSnsInfo = snsId?.let { WeMomentsApi.getSnsInfoBySnsId(it) }
-            if (skipInterceptedMoment(snsId, latestSnsInfo ?: snsInfo)) return@sendWithDelay null
-
-            val latestOwner = WeMomentsApi.getOwnerWxId(snsInfo)?.trim().orEmpty()
-            if (!isTarget(latestOwner) || latestOwner == WeApi.selfWxId) {
-                WeMomentsApi.ActionResult(success = true, sent = false, message = "target skipped")
-            } else if (source == "visible" && WeMomentsApi.isDeleted(snsInfo)) {
-                WeMomentsApi.ActionResult(success = true, sent = false, message = "deleted/recalled")
-            } else {
-                val latestLiked = WeMomentsApi.isLiked(snsInfo)
-                when {
-                    action == ACTION_LIKE && latestLiked ->
-                        WeMomentsApi.ActionResult(success = true, sent = false, message = "already liked")
-
-                    action == ACTION_UNLIKE && !latestLiked ->
-                        WeMomentsApi.ActionResult(success = true, sent = false, message = "already unliked")
-
-                    action == ACTION_UNLIKE ->
-                        WeMomentsApi.unlike(snsInfo)
-
-                    currentMode == MODE_ALL_LOADED && optimisticEnabled ->
-                        optimisticLike(snsInfo)
-
-                    else -> WeMomentsApi.like(snsInfo)
-                }
+            if (!isActive || !isEnabled || token != generation.get() || account != WeApi.selfWxId ||
+                action != currentAction) return@sendWithDelay null
+            val latest = snsId?.let { WeMomentsApi.getSnsInfoBySnsId(it) } ?: return@sendWithDelay null
+            if (skipInterceptedMoment(snsId, latest) || WeMomentsApi.isAd(latest) ||
+                (source == "visible" && WeMomentsApi.isDeleted(latest)) || WeMomentsApi.isWaitPost(latest)) return@sendWithDelay null
+            val latestOwner = WeMomentsApi.getOwnerWxId(latest)?.trim().orEmpty()
+            if (latestOwner != owner || !isTarget(latestOwner) || latestOwner == account) return@sendWithDelay null
+            val latestRule = rules()
+            val latestProto = if (latestRule.needsProto || currentMode == MODE_ALL_LOADED) WeMomentsApi.getTimelineProto(latest) else null
+            if (currentMode == MODE_ALL_LOADED) {
+                val created = latestProto?.createTime?.toLong() ?: 0L
+                val watermark = ensureWatermark()
+                if (watermark <= 0 || created <= watermark || created > System.currentTimeMillis() / 1000 ||
+                    WeMomentsApi.isDieItem(latest) || !WeMomentsApi.isSourceExist(latest, 2)) return@sendWithDelay null
             }
+            latestRule.skip(latestProto, action == ACTION_LIKE, LocalTime.now(), System.currentTimeMillis() / 1000)?.let {
+                recordSkip(it)
+                return@sendWithDelay null
+            }
+            val latestLiked = WeMomentsApi.isLiked(latest)
+            if (action == ACTION_LIKE && latestLiked || action == ACTION_UNLIKE && !latestLiked) {
+                recordSkip(if (latestLiked) "已点赞" else "未点赞")
+                return@sendWithDelay null
+            }
+            val reservation = if (action == ACTION_LIKE) {
+                MomentsInteractionLedger.reserve(account, owner, latestRule.dailyLimit) ?: run {
+                    recordSkip("每日点赞上限或预算保存失败")
+                    return@sendWithDelay null
+                }
+            } else null
+            val dispatched = when {
+                action == ACTION_UNLIKE -> WeMomentsApi.unlike(latest)
+                currentMode == MODE_ALL_LOADED && optimisticEnabled -> optimisticLike(latest)
+                else -> WeMomentsApi.like(latest)
+            }
+            if (!dispatched.sent && reservation != null) MomentsInteractionLedger.release(account, owner, reservation)
+            dispatched
         }
         if (result == null) return
-        if (source == "visible" && result.success) handledSnsIds.add(snsTableId)
+        MomentsInteractionLedger.record(account, snsTableId, owner, actionName,
+            if (result.sent) "已提交" else if (result.success) "跳过" else "失败", result.message)
+        if (source == "visible" && result.success) handledSnsIds.add(accountSnsKey)
         // 日志只记事实三态，不把 success 当服务端受理判据（原生方法是 void，返回 null 不代表失败）。
         WeLogger.i(TAG, "al.act $source action=${actionLabel(action)} sent=${result.sent} msg=${result.message}")
         if (!result.success) {
@@ -597,14 +712,18 @@ object AutoLikeMoments : AutoMomentsBase(),
             val now = System.currentTimeMillis()
             val last = lastAttemptAt[snsTableId] ?: 0L
             if (now - last < RETRY_INTERVAL_MS) return false
+            if (lastAttemptAt.size >= 4096) lastAttemptAt.entries.removeIf { now - it.value >= RETRY_INTERVAL_MS }
+            if (lastAttemptAt.size >= 4096 && !lastAttemptAt.containsKey(snsTableId)) return false
             lastAttemptAt[snsTableId] = now
             return true
         }
     }
 
     private fun processSnsInfoAsync(snsInfo: Any, source: String) {
-        thread(name = "AutoLikeMomentThread") {
-            processSnsInfo(snsInfo, source)
+        val id = WeMomentsApi.getSnsNumericId(snsInfo) ?: return
+        enqueue("moment:$id") {
+            val fresh = WeMomentsApi.getSnsInfoBySnsId(id) ?: return@enqueue
+            processSnsInfo(fresh, source)
         }
     }
 
@@ -635,6 +754,30 @@ object AutoLikeMoments : AutoMomentsBase(),
         if (wxId.isBlank()) return false
         return if (momentsUseWhitelist) wxId in momentsWhitelist else wxId !in momentsBlacklist
     }
+
+    private fun showRecords(context: ComponentActivity) {
+        showComposeDialog(context) {
+            val account = WeApi.selfWxId
+            var entries by remember { mutableStateOf(MomentsInteractionLedger.records(account)) }
+            AlertDialogContent(title = { Text("自动互动记录") },
+                text = {
+                    DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
+                        if (entries.isEmpty()) Text("暂无记录")
+                        entries.forEach { Text(it); HorizontalDivider() }
+                    }
+                },
+                dismissButton = { TextButton({ MomentsInteractionLedger.clear(account); entries = emptyList() }) { Text("清空") } },
+                confirmButton = { Button(onClick = onDismiss) { Text("关闭") } })
+        }
+    }
+
+    private var blockedWords by WePrefs.prefOption("moments_like_blocked_words", "")
+    private var allowedWords by WePrefs.prefOption("moments_like_allowed_words", "")
+    private var contentTypes by WePrefs.prefOption("moments_like_content_types", emptySet())
+    private var activeStart by WePrefs.prefOption("moments_like_active_start", "")
+    private var activeEnd by WePrefs.prefOption("moments_like_active_end", "")
+    private var maxAgeHours by WePrefs.prefOption("moments_like_max_age_hours", 0)
+    private var dailyLimit by WePrefs.prefOption("moments_like_daily_limit", 0)
 
     private var currentMode by WePrefs.prefOption("moments_auto_like_mode", MODE_WHEN_SEEN)
     private var currentAction by WePrefs.prefOption("moments_auto_like_action", ACTION_LIKE)
