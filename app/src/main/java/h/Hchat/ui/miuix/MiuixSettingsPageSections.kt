@@ -11291,7 +11291,8 @@ internal fun RedPacketMiuixPage(
     fun persistRules(
         nextTemplates: List<RedPacketRuleTemplate> = templates,
         nextBindings: List<RedPacketRuleBinding> = bindings,
-        nextDefaultTemplateId: String = defaultTemplateId
+        nextDefaultTemplateId: String = defaultTemplateId,
+        deletedTemplateId: String? = null
     ): Boolean {
         return synchronized(RedPacketRuleConfig.RULE_WRITE_LOCK) {
             val before = persistedBindings.associateBy { it.targetId }
@@ -11303,11 +11304,17 @@ internal fun RedPacketMiuixPage(
                 val replacement = after[id]
                 if (replacement == null) latest.remove(id) else latest[id] = replacement
             }
-            // A removed rule must not silently enable chats, including concurrently added new groups.
+            // 主动删除模板时仅解除该模板的绑定；明确关闭的聊天（含新群保护）保持关闭。
+            // 非主动删除导致的缺失模板仍按异常处理。
             val valid = nextTemplates.mapTo(hashSetOf()) { it.id }
             val merged = latest.values.map {
-                if (it.templateId.isNotBlank() && it.templateId !in valid && !it.customRules)
-                    it.copy(enabled = false, templateId = "") else it
+                when {
+                    !it.customRules && deletedTemplateId != null && it.templateId == deletedTemplateId ->
+                        it.copy(templateId = "")
+                    it.templateId.isNotBlank() && it.templateId !in valid && !it.customRules ->
+                        it.copy(enabled = false, templateId = "")
+                    else -> it
+                }
             }
             val ok = sp.edit()
                 .putString(RedPacketRuleConfig.KEY_TEMPLATES, RedPacketRuleConfig.encodeTemplates(nextTemplates))
@@ -11388,18 +11395,19 @@ internal fun RedPacketMiuixPage(
                     onDelete = deleteTemplate@{
                         if (request.index in templates.indices) {
                             val deletedId = templates[request.index].id
-                            if (deletedId == defaultTemplateId) {
-                                Toast.makeText(context, "请先切换默认规则，再删除此规则", Toast.LENGTH_LONG).show()
-                                return@deleteTemplate
-                            }
                             val next = templates.toMutableList().also { it.removeAt(request.index) }
-                            val nextBindings = bindings.map { binding ->
-                                if (binding.templateId == deletedId) binding.copy(templateId = "", enabled = false) else binding
-                            }
-                            val nextDefault = defaultTemplateId
-                                .takeIf { id -> id != deletedId && next.any { it.id == id } }
-                                ?: ""
-                            if (!persistRules(nextTemplates = next, nextBindings = nextBindings, nextDefaultTemplateId = nextDefault)) return@deleteTemplate
+                            // 历史默认策略可能仍引用普通模板；保留策略快照，不改变其他默认聊天的行为。
+                            val nextDefault = if (deletedId == defaultTemplateId) {
+                                val snapshot = templates[request.index].copy(
+                                    id = "wcx_default_snapshot_" + System.currentTimeMillis(),
+                                    name = "默认抢包设置"
+                                )
+                                next.add(snapshot)
+                                snapshot.id
+                            } else defaultTemplateId
+                            if (!persistRules(nextTemplates = next, nextDefaultTemplateId = nextDefault,
+                                    deletedTemplateId = deletedId)) return@deleteTemplate
+                            Toast.makeText(context, "规则已删除，原绑定聊天跟随默认设置", Toast.LENGTH_SHORT).show()
                         }
                         templateEditor = null
                     }
