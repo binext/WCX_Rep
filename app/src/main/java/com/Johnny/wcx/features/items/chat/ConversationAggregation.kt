@@ -1364,12 +1364,19 @@ object ConversationAggregation : ClickableFeature(),
             val queue = java.util.ArrayDeque<View>()
             queue.add(root)
             var guard = 0
+            // 一次遍历内复用名称及颜色，避免每个文本控件重复读配置、转换暗色 HSV。
+            var names: Set<String>? = null
+            var titleColor: Int? = null
             while (queue.isNotEmpty() && guard++ < 200) {
                 val v = queue.removeFirst()
                 if (v is TextView) {
                     val t = v.text?.toString()?.trim().orEmpty()
-                    if (t.isNotEmpty() && folderTitleNames().contains(t) && v.currentTextColor != adaptNight(root.context, MENTION_TITLE_BLUE)) {
-                        v.setTextColor(adaptNight(root.context, MENTION_TITLE_BLUE))
+                    if (t.isNotEmpty()) {
+                        val folderNames = names ?: folderTitleNames().also { names = it }
+                        if (t in folderNames) {
+                            val color = titleColor ?: adaptNight(root.context, MENTION_TITLE_BLUE).also { titleColor = it }
+                            if (v.currentTextColor != color) v.setTextColor(color)
+                        }
                     }
                 }
                 if (v is ViewGroup) for (i in 0 until v.childCount) queue.addLast(v.getChildAt(i))
@@ -1421,8 +1428,10 @@ object ConversationAggregation : ClickableFeature(),
                     if (title == null) continue
                     val t = title.text?.toString() ?: continue
                     if (!folderTitleNames().contains(t)) continue
-                    title.setTextColor(MENTION_TITLE_BLUE)
-                    if (folderTitleEnabled) title.setTextColor(adaptNight(summaryView.context, MENTION_TITLE_BLUE))
+                    // 保持原有最终颜色（包括关闭标题适配时的原路径），只写入一次。
+                    val configuredColor = MENTION_TITLE_BLUE
+                    val color = if (folderTitleEnabled) adaptNight(summaryView.context, configuredColor) else configuredColor
+                    if (title.currentTextColor != color || title.textColors.isStateful) title.setTextColor(color)
                     return@runCatching
                 }
             }
@@ -1566,11 +1575,12 @@ object ConversationAggregation : ClickableFeature(),
                 if (v is TextView) {
                     val t = v.text?.toString().orEmpty()
                     // 标题：非摘要、含文字（排除未读数角标等纯数字/时间控件）、字号最大的 TextView
-                    if (!isAggSummary(t) && t.any { it.isLetter() } && (titleTv == null || v.textSize > titleTv.textSize)) {
+                    val isSummary = isAggSummary(t)
+                    if (!isSummary && t.any { it.isLetter() } && (titleTv == null || v.textSize > titleTv.textSize)) {
                         titleTv = v
                     }
                     // 归拢摘要标记命中即识别（摘要控件不限于 NoMeasuredTextView）
-                    if (isAggSummary(t) && summaryTv == null) {
+                    if (isSummary && summaryTv == null) {
                         summaryTv = v
                         fullText = t
                     }
