@@ -109,11 +109,12 @@ import java.text.Collator
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.Path
 import kotlin.io.path.div
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import java.lang.reflect.Modifier as JavaModifier
 
 @Feature(name = "对话归拢", categories = ["聊天"], description = "将多个对话归拢在一个文件夹内\n设置对话头像需同时启用「自定义好友本地头像」")
@@ -306,6 +307,8 @@ object ConversationAggregation : ClickableFeature(),
     @Volatile
     private var folderSchemaReady: Boolean? = null
 
+    private val foldersLock = Any()
+
     @Volatile
     private var foldersCache: List<ChatFolder>? = null
 
@@ -429,9 +432,11 @@ object ConversationAggregation : ClickableFeature(),
         WeLogger.i(TAG, "account/database switched, re-syncing folders to new database")
         runCatching {
             // 配置按账号隔离：db 变化说明账号已切换，清缓存按新账号重新加载
-            foldersCache = null
-            foldersCacheWxid = null
-            folderMembersCache.clear()
+            synchronized(foldersLock) {
+                foldersCache = null
+                foldersCacheWxid = null
+                folderMembersCache.clear()
+            }
             if (WeDatabaseApi.isReady && isFolderSchemaReady()) {
                 syncFoldersToDatabase()
                 WeConversationApi.reloadConversations()
@@ -446,8 +451,9 @@ object ConversationAggregation : ClickableFeature(),
         runCatching {
             withQueryRewriteSuppressed {
                 if (!isFolderSchemaReady()) return@withQueryRewriteSuppressed
+                val account = currentAccountWxid()
                 val folders = loadFolders()
-                persistChangedPinFlags(folders, readStoredFolderRows().mapValues { it.value.flag })
+                persistChangedPinFlags(folders, readStoredFolderRows().mapValues { it.value.flag }, account)
                 WeDatabaseApi.transaction { clearStaleFolderMappings() }
                 membersByFolder = emptyMap()
                 folderByMember = emptyMap()
@@ -544,11 +550,12 @@ object ConversationAggregation : ClickableFeature(),
      * folder is missing or in an auto mode (members are computed, not hand-picked).
      */
     fun addToFolder(folderId: String, talker: String): Boolean {
-        val folder = folderById(folderId) ?: return false
-        if (folder.type != FolderType.MANUAL) return false
+        val account = currentAccountWxid()
+        val current = loadFolders()
+        val folder = current.firstOrNull { it.id == folderId && it.type == FolderType.MANUAL } ?: return false
         if (talker !in folder.members) {
             val updated = folder.copy(members = (folder.members + talker).distinct().sorted())
-            saveFolders(loadFolders().map { if (it.id == updated.id) updated else it })
+            if (!saveFolders(current.map { if (it.id == updated.id) updated else it }, current, account)) return false
             syncFoldersToDatabase()
         }
         return true
@@ -560,13 +567,17 @@ object ConversationAggregation : ClickableFeature(),
      * talker isn't actually a member.
      */
     private fun removeMemberFromFolder(folderId: String, talker: String) {
-        val folder = folderById(folderId) ?: return
+        val account = currentAccountWxid()
+        val current = loadFolders()
+        val folder = current.firstOrNull { it.id == folderId } ?: return
         if (folder.type != FolderType.MANUAL || talker !in folder.members) {
             showToast("该对话不在此手动文件夹中!")
             return
         }
-        val updated = folder.copy(members = folder.members.filterNot { it == talker })
-        saveFolders(loadFolders().map { if (it.id == updated.id) updated else it })
+        if (!saveFolders(current.map { if (it.id == folder.id) it.copy(members = it.members - talker) else it }, current, account)) {
+            showToast("文件夹保存失败，请重试")
+            return
+        }
         syncFoldersToDatabase()
         showToast("已移出「${folder.name}」")
     }
@@ -581,6 +592,7 @@ object ConversationAggregation : ClickableFeature(),
             showToast("没有其他手动文件夹可移入!")
             return
         }
+        val account = currentAccountWxid()
         showAggregationFolderPicker(context, "移到文件夹", targets.map { it.toFolderChoice() }) { target ->
             val current = loadFolders()
             if (current.none { it.id == target.id && it.type == FolderType.MANUAL } ||
@@ -595,7 +607,10 @@ object ConversationAggregation : ClickableFeature(),
                     else -> it
                 }
             }
-            saveFolders(finalList)
+            if (!saveFolders(finalList, current, account)) {
+                showToast("文件夹已变化或保存失败，请重试")
+                return@showAggregationFolderPicker
+            }
             syncFoldersToDatabase()
             showToast("已移到「${target.name}」")
         }
@@ -1835,7 +1850,14 @@ object ConversationAggregation : ClickableFeature(),
         val handler = refreshHandler ?: return
         handler.removeCallbacksAndMessages(RECONCILE_TASK_TOKEN)
         handler.postAtTime(
-            { reconcileFolders(loadFolders()) },
+            {
+                val account = currentAccountWxid()
+                val folders = synchronized(foldersLock) {
+                    if (account.isNullOrBlank()) null else loadFoldersLocked(account)
+                }
+                if (folders != null) reconcileFolders(folders)
+                else WeLogger.w(TAG, "folder reconciliation skipped: config or account unavailable")
+            },
             RECONCILE_TASK_TOKEN,
             SystemClock.uptimeMillis()
         )
@@ -1843,6 +1865,8 @@ object ConversationAggregation : ClickableFeature(),
 
     private fun reconcileFolders(folders: List<ChatFolder>) {
         if (!WeDatabaseApi.isReady) return
+        val account = currentAccountWxid()
+        if (account.isNullOrBlank() || synchronized(foldersLock) { loadFoldersLocked(account) } != folders) return
         val startedAt = SystemClock.elapsedRealtime()
         var databaseChanged = false
         runCatching {
@@ -1854,7 +1878,7 @@ object ConversationAggregation : ClickableFeature(),
                 val currentOwners = readCurrentMemberOwners()
                 val storedRows = readStoredFolderRows()
                 val liveFlags = storedRows.mapValues { it.value.flag }
-                persistChangedPinFlags(folders, liveFlags)
+                persistChangedPinFlags(folders, liveFlags, account)
 
                 val desiredFolderIds = folders.mapTo(linkedSetOf()) { it.id }
                 val storedFolderIds = readStoredFolderIds()
@@ -1887,6 +1911,7 @@ object ConversationAggregation : ClickableFeature(),
                         folders.any { it.id !in storedRows || existingContacts[it.id] != it.name } ||
                         desiredFolderIds.any { it !in existingAvatarRows }
 
+                if (account != currentAccountWxid()) return@withQueryRewriteSuppressed
                 if (databaseChanged) {
                     WeDatabaseApi.transaction {
                         deleteEmptyPlaceholderRows(removedMembers)
@@ -2034,7 +2059,7 @@ object ConversationAggregation : ClickableFeature(),
         return result
     }
 
-    private fun persistChangedPinFlags(folders: List<ChatFolder>, liveFlags: Map<String, Long>) {
+    private fun persistChangedPinFlags(folders: List<ChatFolder>, liveFlags: Map<String, Long>, account: String?) {
         var changed = false
         val updated = folders.map { folder ->
             val liveHigh = liveFlags[folder.id]?.and(FLAG_HIGH_MASK) ?: return@map folder
@@ -2042,7 +2067,7 @@ object ConversationAggregation : ClickableFeature(),
             changed = true
             folder.copy(pinFlag = liveHigh)
         }
-        if (changed) saveFolders(updated)
+        if (changed) saveFolders(updated, folders, account)
     }
 
     private fun clearStaleFolderMappings() {
@@ -2614,7 +2639,7 @@ object ConversationAggregation : ClickableFeature(),
                         folderTitleEnabled = titleEnabled
                         mentionSelfEnabled = selfEnabled
                         mentionMemberEnabled = memberEnabled
-                        saveFolders(folders)
+                        // 文件夹编辑在各子弹窗已保存；这里仅保存颜色设置，避免旧快照覆盖新配置。
                         syncFoldersToDatabase()
                         showToast(context, "已保存, 重启微信生效")
                         onDismiss()
@@ -2629,17 +2654,19 @@ object ConversationAggregation : ClickableFeature(),
         initialMember: String? = null,
         onFolderCreated: () -> Unit,
     ) {
+        val account = currentAccountWxid()
         showComposeDialog(context) {
             FolderEditorDialog(
                 title = "新建文件夹",
                 folder = null,
+                account = account,
                 initialMember = initialMember,
                 onDismiss = onDismiss,
                 onSave = { folder ->
-                    val currentFolders = loadFolders()
-                    saveFolders(currentFolders + folder)
-                    onFolderCreated()
-                    onDismiss()
+                    if (updateFolders(account) { it + folder }) {
+                        onFolderCreated()
+                        onDismiss()
+                    } else showToast(context, "文件夹保存失败，请重试")
                 }
             )
         }
@@ -2651,23 +2678,27 @@ object ConversationAggregation : ClickableFeature(),
         onFolderUpdated: () -> Unit,
         onFolderDeleted: () -> Unit
     ) {
+        val account = currentAccountWxid()
         showComposeDialog(context) {
             FolderEditorDialog(
                 title = "编辑文件夹",
                 folder = folder,
+                account = account,
                 onDismiss = onDismiss,
                 onDelete = {
-                    val currentFolders = loadFolders()
-                    saveFolders(currentFolders.filterNot { it.id == folder.id })
-                    CustomLocalFriendAvatars.removeAvatar(folder.id)
-                    onFolderDeleted()
-                    onDismiss()
+                    if (updateFolders(account) { it.filterNot { item -> item.id == folder.id } }) {
+                        CustomLocalFriendAvatars.removeAvatar(folder.id)
+                        onFolderDeleted()
+                        onDismiss()
+                    } else showToast(context, "文件夹删除失败，请重试")
                 },
                 onSave = { updatedFolder ->
-                    val currentFolders = loadFolders()
-                    saveFolders(currentFolders.map { if (it.id == updatedFolder.id) updatedFolder else it })
-                    onFolderUpdated()
-                    onDismiss()
+                    if (updateFolders(account) { current ->
+                            current.map { if (it.id == updatedFolder.id) updatedFolder.copy(pinFlag = it.pinFlag) else it }
+                        }) {
+                        onFolderUpdated()
+                        onDismiss()
+                    } else showToast(context, "文件夹保存失败，请重试")
                 }
             )
         }
@@ -2697,6 +2728,7 @@ object ConversationAggregation : ClickableFeature(),
     private fun FolderEditorDialog(
         title: String,
         folder: ChatFolder?,
+        account: String?,
         onDismiss: () -> Unit,
         onDelete: (() -> Unit)? = null,
         initialMember: String? = null,
@@ -2886,7 +2918,10 @@ object ConversationAggregation : ClickableFeature(),
                                                                             else -> it
                                                                         }
                                                                     }
-                                                                    saveFolders(finalList)
+                                                                    if (!saveFolders(finalList, current, account)) {
+                                                                        showToast("文件夹已变化或保存失败，请重试")
+                                                                        return@showAggregationFolderPicker
+                                                                    }
                                                                     members = members - toMove
                                                                     onSave(folder.copy(members = members.sorted()))
                                                                 }
@@ -3107,25 +3142,28 @@ object ConversationAggregation : ClickableFeature(),
         }.getOrNull()
     }
 
-    private fun loadFolders(): List<ChatFolder> {
-        val wxid = currentAccountWxid()
-        if (foldersCache != null && foldersCacheWxid == wxid) return foldersCache!!
+    private fun loadFolders(): List<ChatFolder> = synchronized(foldersLock) {
+        loadFoldersLocked(currentAccountWxid()) ?: emptyList()
+    }
+
+    /** null 表示读取或迁移失败，与有效的空配置严格区分。持锁调用。 */
+    private fun loadFoldersLocked(wxid: String?): List<ChatFolder>? {
+        if (foldersCacheWxid == wxid) foldersCache?.let { return it }
         val file = foldersFileFor(wxid)
-        val folders = runCatching {
-            if (file.exists()) {
-                decodeFoldersFrom(file)
-            } else if (!wxid.isNullOrBlank() && legacyFoldersFile.exists()) {
-                // 账号首次使用：继承旧的共享配置（一次性迁移），之后各账号独立
-                decodeFoldersFrom(legacyFoldersFile)
-            } else {
-                emptyList()
+        val folders = try {
+            when {
+                !Files.notExists(file) -> decodeFoldersFrom(file)
+                !wxid.isNullOrBlank() && !Files.notExists(legacyFoldersFile) -> {
+                    val legacy = decodeFoldersFrom(legacyFoldersFile)
+                    // 即使有效配置为空，也完成迁移，避免后续反复继承共享文件。
+                    if (!saveFoldersTo(file, legacy)) return null
+                    legacy
+                }
+                else -> emptyList()
             }
-        }.onFailure {
-            WeLogger.w(TAG, "failed to decode folders config from $file", it)
-        }.getOrDefault(emptyList())
-        // 账号文件不存在但继承到了旧配置 -> 落盘到账号文件（一次性迁移）
-        if (folders.isNotEmpty() && !file.exists()) {
-            saveFoldersTo(file, folders)
+        } catch (e: Exception) {
+            WeLogger.w(TAG, "failed to decode folders config from $file; preserving existing data", e)
+            return null
         }
         foldersCache = folders
         foldersCacheWxid = wxid
@@ -3133,7 +3171,6 @@ object ConversationAggregation : ClickableFeature(),
     }
 
     private fun decodeFoldersFrom(file: Path): List<ChatFolder> {
-        if (!file.exists()) return emptyList()
         return DefaultJson.decodeFromString<List<ChatFolder>>(file.readText())
             .map { folder ->
                 folder.copy(members = folder.members.filter { it.isNotBlank() })
@@ -3141,21 +3178,55 @@ object ConversationAggregation : ClickableFeature(),
             .filter { isFolderId(it.id) && it.name.isNotBlank() }
     }
 
-    private fun saveFoldersTo(file: Path, folders: List<ChatFolder>) {
-        runCatching {
+    private fun saveFoldersTo(file: Path, folders: List<ChatFolder>): Boolean {
+        var staged: Path? = null
+        return try {
             val raw = DefaultJson.encodeToString(folders)
-            file.writeText(raw)
-        }.onFailure {
-            WeLogger.w(TAG, "failed to save folders to $file", it)
+            val tmp = Files.createTempFile(file.parent, ".chat-folders-", ".tmp")
+            staged = tmp
+            java.io.FileOutputStream(tmp.toFile()).use { stream ->
+                stream.write(raw.toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            true
+        } catch (e: Exception) {
+            WeLogger.w(TAG, "failed to save folders to $file; old config retained", e)
+            false
+        } finally {
+            staged?.let { runCatching { Files.deleteIfExists(it) } }
         }
     }
 
+    private fun updateFolders(
+        account: String? = currentAccountWxid(),
+        transform: (List<ChatFolder>) -> List<ChatFolder>,
+    ): Boolean = synchronized(foldersLock) {
+        if (account.isNullOrBlank() || account != currentAccountWxid()) return@synchronized false
+        val current = loadFoldersLocked(account) ?: return@synchronized false
+        commitFoldersLocked(account, current, transform(current))
+    }
 
-    private fun saveFolders(folders: List<ChatFolder>) {
-        foldersCache = folders
-        foldersCacheWxid = currentAccountWxid()
+    /** 乐观校验旧快照，防止后台刷新与编辑窗口相互覆盖。 */
+    private fun saveFolders(
+        folders: List<ChatFolder>,
+        expected: List<ChatFolder>,
+        account: String?,
+    ): Boolean = synchronized(foldersLock) {
+        if (account.isNullOrBlank() || account != currentAccountWxid()) return@synchronized false
+        val current = loadFoldersLocked(account) ?: return@synchronized false
+        if (current != expected) return@synchronized false
+        commitFoldersLocked(account, current, folders)
+    }
+
+    private fun commitFoldersLocked(account: String, current: List<ChatFolder>, next: List<ChatFolder>): Boolean {
+        if (account != currentAccountWxid()) return false
+        if (current == next) return true
+        if (!saveFoldersTo(foldersFileFor(account), next)) return false
+        foldersCache = next
+        foldersCacheWxid = account
         folderMembersCache.clear()
-        saveFoldersTo(foldersFileFor(foldersCacheWxid), folders)
+        return true
     }
 
 
