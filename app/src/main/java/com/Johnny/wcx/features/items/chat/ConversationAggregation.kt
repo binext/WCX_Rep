@@ -1297,15 +1297,21 @@ object ConversationAggregation : ClickableFeature(),
         }.onFailure { WeLogger.w(TAG, "clsSetText(CS,BT) failed: ${cls.name}", it) }
     }
 
+    // 框架 TextView 字段在同一进程不变；成功解析后复用，失败由 lazy 下次重试。
+    private val textSpanFields by lazy {
+        val textViewClass = TextView::class.java
+        val text = textViewClass.getDeclaredField("mText").apply { isAccessible = true }
+        val transformed = textViewClass.getDeclaredField("mTransformedText").apply { isAccessible = true }
+        text to transformed
+    }
+
     /** 反射直写 TextView 私有 mText/mTransformedText，绕过所有 setText 重载（方案 B） */
     private fun setTextSpanDirect(tv: TextView, spannable: CharSequence) {
         runCatching {
-            val f = android.widget.TextView::class.java.getDeclaredField("mText")
-            f.isAccessible = true
-            f.set(tv, spannable)
-            val tf = android.widget.TextView::class.java.getDeclaredField("mTransformedText")
-            tf.isAccessible = true
-            tf.set(tv, spannable)
+            // 两个字段均解析成功才开始写入，避免第二个字段找不到时产生部分修改。
+            val (text, transformed) = textSpanFields
+            text.set(tv, spannable)
+            transformed.set(tv, spannable)
             tv.invalidate()
             tv.requestLayout()
         }.onFailure { WeLogger.w(TAG, "setTextSpanDirect failed", it) }
