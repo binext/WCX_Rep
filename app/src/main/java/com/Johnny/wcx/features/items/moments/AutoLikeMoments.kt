@@ -664,12 +664,12 @@ object AutoLikeMoments : AutoMomentsBase(),
                 currentMode == MODE_ALL_LOADED && optimisticEnabled -> optimisticLike(latest)
                 else -> WeMomentsApi.like(latest)
             }
-            if (!dispatched.sent && reservation != null) MomentsInteractionLedger.release(account, owner, reservation)
+            if (!dispatched.sent && dispatched.error == null && reservation != null) MomentsInteractionLedger.release(account, owner, reservation)
             dispatched
         }
         if (result == null) return
         MomentsInteractionLedger.record(account, snsTableId, owner, actionName,
-            if (result.sent) "已提交" else if (result.success) "跳过" else "失败", result.message)
+            if (result.sent) "已提交" else if (result.error != null) "结果未知" else if (result.success) "跳过" else "失败", result.message)
         if (source == "visible" && result.success) handledSnsIds.add(accountSnsKey)
         // 日志只记事实三态，不把 success 当服务端受理判据（原生方法是 void，返回 null 不代表失败）。
         WeLogger.i(TAG, "al.act $source action=${actionLabel(action)} sent=${result.sent} msg=${result.message}")

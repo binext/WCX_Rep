@@ -128,7 +128,7 @@ object AutoRefresh : ClickableFeature(), IResolveDex {
         try {
             // 「仅在有候选时刷新」：只在有参与者（全量模式自动点赞）时生效；
             // 自动点赞关闭或"刷到即时"模式下，刷新行为与原来完全一致。
-            if (onlyWhenNeeded && !AutoCommentMoments.wantsRefresh()) {
+            if (onlyWhenNeeded && !AutoCommentMoments.wantsRefresh() && !MomentsNotification.wantsRefresh()) {
                 val counts = candidateProviders.map { runCatching { it.pendingCandidateCount() }.getOrDefault(-1) }
                     .filter { it >= 0 }
                 if (counts.isNotEmpty()) {

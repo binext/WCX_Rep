@@ -687,7 +687,54 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
         }
     }
 
+    /** 已核对 8.0.80/81 的普通 SNS 同步动作字段；其他版本不推断混淆字段。 */
+    data class InteractionEvent(
+        val snsId: Long, val actor: String, val type: Int, val time: Long,
+        val commentId: Long, val refActor: String?, val refCommentId: Long
+    )
+    fun interface InteractionListener { fun onInteraction(event: InteractionEvent) }
+    private val interactionListeners = CopyOnWriteArrayList<InteractionListener>()
+    internal fun addInteractionListener(listener: InteractionListener) { interactionListeners.addIfAbsent(listener) }
+    internal fun removeInteractionListener(listener: InteractionListener) { interactionListeners.remove(listener) }
+
+    private val methodNormalInteraction by dexMethod(allowFailure = true) {
+        searchPackages("com.tencent.mm.plugin.sns.model")
+        matcher {
+            paramCount = 1
+            returnType("boolean")
+            usingEqStrings("processNormalAction", "com.tencent.mm.plugin.sns.model.NetSceneSnsSync")
+        }
+    }
+
+    private fun interactionEvent(envelope: Any): InteractionEvent? = runCatching {
+        fun read(o: Any, name: String): Any? = o.reflekt().firstFieldOrNull { this.name = name }?.get()
+        val current = read(envelope, "f") ?: return null
+        val type = read(current, "h") as? Int ?: return null
+        if (type !in 1..2) return null
+        val id = read(envelope, "d") as? Long ?: return null
+        val actor = (read(current, "d") as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val time = (read(current, "m") as? Int)?.toLong()?.takeIf { it > 0 } ?: return null
+        // 普通 1/2 分支使用 p:I，扩展广告动作才走 s:J。
+        val commentId = (read(current, "p") as? Int)?.toLong() ?: return null
+        val ref = read(envelope, "g")
+        val refActor = ref?.let { read(it, "d") as? String }
+        val refId = ref?.let { (read(it, "p") as? Int)?.toLong() } ?: 0
+        if (id == 0L || id == Long.MAX_VALUE) return null
+        InteractionEvent(id, actor, type, time, commentId, refActor, refId)
+    }.getOrNull()
+
     override fun onEnable() {
+        if (HostInfo.versionCode in setOf(3220L, 3240L)) {
+            runCatching { methodNormalInteraction.method }.getOrNull()?.hookAfter {
+                if (interactionListeners.isEmpty() || throwable != null) return@hookAfter
+                // 返回值并非已验证的服务端回执，交给消费者与实际入库数据交叉验证。
+                val envelope = args.getOrNull(0) ?: return@hookAfter
+                val event = interactionEvent(envelope) ?: return@hookAfter
+                interactionListeners.forEach { listener ->
+                    runCatching { listener.onInteraction(event) }.onFailure { WeLogger.w(TAG, "朋友圈互动监听回调失败", it) }
+                }
+            }
+        }
         runCatching { methodPostStored.method }.getOrNull()?.hookAfter {
             if (postStoredListeners.isEmpty() || result != true) return@hookAfter
             val id = args.getOrNull(0) as? Long ?: return@hookAfter

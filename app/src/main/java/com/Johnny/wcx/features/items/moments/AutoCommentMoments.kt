@@ -129,7 +129,8 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
         if (FakeMomentsLikes.isActive) return false
         val obj = WeMomentsApi.readSnsObject(info) ?: return false
         return obj.LikeFlag != 0 && obj.LikeUserList.orEmpty().any { entry ->
-            entry.reflekt().firstFieldOrNull { name = "d" }?.get() == account
+            entry.reflekt().firstFieldOrNull { name = "d" }?.get() == account &&
+                ((entry.reflekt().firstFieldOrNull { name = "i" }?.get() as? Int) ?: 0) > 0
         }
     }
 
@@ -166,7 +167,12 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
         if (MomentsInteractionLedger.hasCommentClaim(account, snsId)) return
         fun skip(reason: String) = MomentsInteractionLedger.record(account, id, owner, "评论", "跳过", reason)
         val filters = MomentsInteractionRules("", "", types, start, end, ageHours, dailyLimit)
-        filters.skip(proto, false, LocalTime.now(), current)?.let { skip(it); return }
+        filters.skip(proto, false, LocalTime.now(), current)?.let { reason ->
+            // 明确在时段外观察到的动态不在稍后刷新时补发评论。
+            if (reason == "不在生效时段") MomentsInteractionLedger.claimComment(account, snsId, created, boundary)
+            skip(reason)
+            return
+        }
         val text = listOfNotNull(proto.contentDesc, proto.contentObj?.title).joinToString("\n")
         val rule = MomentsCommentRule.decode(rulesJson).firstOrNull { it.matches(text) } ?: run {
             skip("未匹配评论规则"); return
