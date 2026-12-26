@@ -6530,7 +6530,16 @@ internal fun GroupLeaveMonitorMiuixPage(
     var videoDelay by remember { mutableStateOf(sp.getInt(GroupLeaveMonitorSettings.KEY_VIDEO_DELAY_MS, GroupLeaveMonitorSettings.DEFAULT_MEDIA_DELAY_MS).toString()) }
     var fileDelay by remember { mutableStateOf(sp.getInt(GroupLeaveMonitorSettings.KEY_FILE_DELAY_MS, GroupLeaveMonitorSettings.DEFAULT_MEDIA_DELAY_MS).toString()) }
     var favoriteDelay by remember { mutableStateOf(sp.getInt(GroupLeaveMonitorSettings.KEY_FAVORITE_DELAY_MS, GroupLeaveMonitorSettings.DEFAULT_MEDIA_DELAY_MS).toString()) }
-    val listState = rememberLazyListState()
+    val detailTitle = when {
+        showNoticeStyle -> "提醒消息样式"
+        showJoinContent -> "默认进群回复"
+        showLeftContent -> "默认退群回复"
+        showReplyAdvanced -> "发送方式与延迟"
+        else -> null
+    }
+    fun closeDetail() { showNoticeStyle = false; showJoinContent = false; showLeftContent = false; showReplyAdvanced = false }
+    var addedMediaType by remember(detailTitle) { mutableStateOf("") }
+    val listState = key(detailTitle) { rememberLazyListState() }
     val groupEditorListStates = remember { mutableMapOf<String, LazyListState>() }
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -6553,6 +6562,7 @@ internal fun GroupLeaveMonitorMiuixPage(
         favoritePicker != null -> ({ favoritePicker = null })
         groupPicker != null -> ({ groupPicker = null })
         showGroupManager -> ({ showGroupManager = false })
+        detailTitle != null -> ({ closeDetail() })
         else -> null
     }
     RegisterSettingsBackHandler(innerBack)
@@ -6728,13 +6738,14 @@ internal fun GroupLeaveMonitorMiuixPage(
                 )
             }
             GroupLeaveRoute.Main -> PageScaffold(
-        title = provider.title(),
-        largeTitle = provider.title(),
+        title = detailTitle ?: provider.title(),
+        largeTitle = detailTitle ?: provider.title(),
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = "保存设置",
+                primaryText = if (detailTitle == null) "保存设置" else "完成",
                 onPrimaryClick = {
+                    if (detailTitle != null) { closeDetail() } else {
                     val cleaned = MemberTitleStore.cleanColor(wxidColor.substringBefore(','))
                         .ifEmpty { GroupLeaveMonitorSettings.DEFAULT_WXID_COLOR }
                     wxidColor = cleaned
@@ -6782,9 +6793,10 @@ internal fun GroupLeaveMonitorMiuixPage(
                         .putInt(GroupLeaveMonitorSettings.KEY_FAVORITE_DELAY_MS, favoriteDelay.toIntOrNull()?.coerceAtLeast(0) ?: GroupLeaveMonitorSettings.DEFAULT_MEDIA_DELAY_MS)
                         .apply()
                     Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 secondaryText = "返回",
-                onSecondaryClick = onBack
+                onSecondaryClick = { if (detailTitle != null) closeDetail() else onBack() }
             )
         }
     ) { padding ->
@@ -6796,6 +6808,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
+            if (detailTitle == null) {
             item { SmallTitle(text = "本地系统消息") }
             item {
                 SettingsCard {
@@ -6827,9 +6840,10 @@ internal fun GroupLeaveMonitorMiuixPage(
                             }
                         }
                         InsetDivider()
-                        ActionRow("消息样式", if (showNoticeStyle) "收起" else "编辑模板、链接颜色") { showNoticeStyle = !showNoticeStyle }
+                        SelectRow("提醒消息样式", "编辑模板、颜色及预览") { showNoticeStyle = true }
                     }
                 }
+            }
             }
             if ((leaveNoticeEnabled || inviteNoticeEnabled) && showNoticeStyle) {
                 item {
@@ -6868,56 +6882,76 @@ internal fun GroupLeaveMonitorMiuixPage(
                     }
                 }
             }
+            if (detailTitle == null) {
             item { SmallTitle(text = "群内自动回复") }
             item {
                 SettingsCard {
                     SwitchRow(replyEnabled, "启用自动回复", "仅向监听群发送实际消息，保存后生效") { replyEnabled = it }
                     if (replyEnabled) {
                         InsetDivider()
-                        ActionRow("适用群聊与专属设置", groupSelectionSummary(listenGroups)) { showGroupManager = true }
+                        SelectRow("群聊规则管理", groupSelectionSummary(listenGroups)) { showGroupManager = true }
                         InsetDivider()
-                        ActionRow("个性化回复规则", "${replyTemplates.size} 个规则") { showTemplateManager = true }
+                        SelectRow("个性化回复规则", "${replyTemplates.size} 个规则") { showTemplateManager = true }
                         InsetDivider()
-                        ActionRow("批量套用规则", groupLeaveTemplateBindingSummary(replyTemplateBindings, replyTemplates)) { showBatchTemplateBinding = true }
+                        SelectRow("默认进群回复", if (joinEnabled) "已启用" else "未启用") { showJoinContent = true }
                         InsetDivider()
-                        SwitchRow(joinEnabled, "默认进群回复", "未绑定模板的群，绑定规则可覆盖") { joinEnabled = it }
-                        ActionRow("进群回复内容", if (showJoinContent) "收起" else "文本、卡片及媒体") { showJoinContent = !showJoinContent }
+                        SelectRow("默认退群回复", if (leftEnabled) "已启用" else "未启用") { showLeftContent = true }
                         InsetDivider()
-                        SwitchRow(leftEnabled, "默认退群回复", "未绑定模板的群，绑定规则可覆盖") { leftEnabled = it }
-                        ActionRow("退群回复内容", if (showLeftContent) "收起" else "文本、卡片及媒体") { showLeftContent = !showLeftContent }
-                        InsetDivider()
-                        ActionRow("共享发送方式与延迟", if (showReplyAdvanced) "收起" else "提示类型、顺序、精细延迟") { showReplyAdvanced = !showReplyAdvanced }
+                        SelectRow("发送方式与延迟", "进退群共用顺序、延迟") { showReplyAdvanced = true }
                     }
                 }
+            }
             }
             if (replyEnabled && showJoinContent) {
                 item { SmallTitle(text = "进群回复内容") }
                 item {
                     SettingsCard {
+                        SwitchRow(joinEnabled, "启用进群回复", "仅影响默认策略；模板可覆盖") { joinEnabled = it }
+                        InsetDivider()
                         VariableInputRow("进群文本", "多个模板用 || 分隔随机选择", joinText, groupMemberTemplateVariables, minLines = 4) { joinText = it }
                         InsetDivider()
                         VariableInputRow("进群卡片标题", "支持变量", joinCardTitle, groupMemberTemplateVariables) { joinCardTitle = it }
                         InsetDivider()
                         VariableInputRow("进群卡片描述", "支持变量", joinCardDesc, groupMemberTemplateVariables, minLines = 3) { joinCardDesc = it }
                         InsetDivider()
-                    GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "进群语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "进群表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "进群视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "进群文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(
-                        context,
-                        "进群收藏",
-                        joinFavorites,
-                        RedPacketRuleConfig.REPLY_FAVORITE,
-                        onValueChange = { joinFavorites = it },
-                        onFavoritePicker = { favoritePicker = it }
-                    )
+                    }
+                }
+                item { SmallTitle(text = "媒体内容") }
+                item {
+                    SettingsCard {
+                        PopupChoiceRow("添加媒体内容", "选择需要添加或修改的类型",
+                            listOf(PopupChoice("图片", "image"), PopupChoice("语音", "voice"),
+                                PopupChoice("表情", "emoji"), PopupChoice("视频", "video"),
+                                PopupChoice("文件", "file"), PopupChoice("收藏", "favorite")),
+                            addedMediaType, { addedMediaType = it })
+                        if (addedMediaType == "image" || joinImages.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
+                        }
+                        if (addedMediaType == "voice" || joinVoices.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "进群语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
+                        }
+                        if (addedMediaType == "emoji" || joinEmojis.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "进群表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
+                        }
+                        if (addedMediaType == "video" || joinVideos.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "进群视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
+                        }
+                        if (addedMediaType == "file" || joinFiles.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "进群文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
+                        }
+                        if (addedMediaType == "favorite" || joinFavorites.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "进群收藏", joinFavorites, RedPacketRuleConfig.REPLY_FAVORITE, onFavoritePicker = { favoritePicker = it }) { joinFavorites = it }
+                        }
+                        InsetDivider()
+                        SelectRow("发送顺序与延迟", groupMediaOrderLabel(mediaOrder)) {
+                            closeDetail(); showReplyAdvanced = true
+                        }
                     }
                 }
             }
@@ -6925,30 +6959,52 @@ internal fun GroupLeaveMonitorMiuixPage(
                 item { SmallTitle(text = "退群回复内容") }
                 item {
                     SettingsCard {
+                        SwitchRow(leftEnabled, "启用退群回复", "仅影响默认策略；模板可覆盖") { leftEnabled = it }
+                        InsetDivider()
                         VariableInputRow("退群文本", "多个模板用 || 分隔随机选择", leftText, groupMemberTemplateVariables, minLines = 4) { leftText = it }
                         InsetDivider()
                         VariableInputRow("退群卡片标题", "支持变量", leftCardTitle, groupMemberTemplateVariables) { leftCardTitle = it }
                         InsetDivider()
                         VariableInputRow("退群卡片描述", "支持变量", leftCardDesc, groupMemberTemplateVariables, minLines = 3) { leftCardDesc = it }
                         InsetDivider()
-                    GroupMemberMediaRow(context, "退群图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(context, "退群文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
-                    InsetDivider()
-                    GroupMemberMediaRow(
-                        context,
-                        "退群收藏",
-                        leftFavorites,
-                        RedPacketRuleConfig.REPLY_FAVORITE,
-                        onValueChange = { leftFavorites = it },
-                        onFavoritePicker = { favoritePicker = it }
-                    )
+                    }
+                }
+                item { SmallTitle(text = "媒体内容") }
+                item {
+                    SettingsCard {
+                        PopupChoiceRow("添加媒体内容", "选择需要添加或修改的类型",
+                            listOf(PopupChoice("图片", "image"), PopupChoice("语音", "voice"),
+                                PopupChoice("表情", "emoji"), PopupChoice("视频", "video"),
+                                PopupChoice("文件", "file"), PopupChoice("收藏", "favorite")),
+                            addedMediaType, { addedMediaType = it })
+                        if (addedMediaType == "image" || leftImages.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "退群图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
+                        }
+                        if (addedMediaType == "voice" || leftVoices.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "退群语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
+                        }
+                        if (addedMediaType == "emoji" || leftEmojis.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "退群表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
+                        }
+                        if (addedMediaType == "video" || leftVideos.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "退群视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
+                        }
+                        if (addedMediaType == "file" || leftFiles.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "退群文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
+                        }
+                        if (addedMediaType == "favorite" || leftFavorites.isNotBlank()) {
+                            InsetDivider()
+                            GroupMemberMediaRow(context, "退群收藏", leftFavorites, RedPacketRuleConfig.REPLY_FAVORITE, onFavoritePicker = { favoritePicker = it }) { leftFavorites = it }
+                        }
+                        InsetDivider()
+                        SelectRow("发送顺序与延迟", groupMediaOrderLabel(mediaOrder)) {
+                            closeDetail(); showReplyAdvanced = true
+                        }
                     }
                 }
             }
@@ -6990,7 +7046,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                         }
                     )
                     InsetDivider()
-                    InputRow("媒体类型顺序", "英文逗号分隔：image,voice,emoji,video,file,favorite", mediaSequence) { mediaSequence = it }
+                    GroupMediaSequenceRows(mediaSequence) { mediaSequence = it }
                     InsetDivider()
                     NumberInputRow("提示延迟", "单位 ms", promptDelay) { promptDelay = it }
                     InsetDivider()
@@ -7588,7 +7644,7 @@ internal fun GroupLeaveTemplateEditorPage(
                                 onValueChanged = { mediaOrder = it }
                             )
                             InsetDivider()
-                            InputRow("媒体类型顺序", "英文逗号分隔：image,voice,emoji,video,file,favorite", mediaSequence) { mediaSequence = it }
+                            GroupMediaSequenceRows(mediaSequence) { mediaSequence = it }
                             InsetDivider()
                             GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
                             InsetDivider()
@@ -7978,7 +8034,7 @@ internal fun GroupMemberGroupEditorPage(
                             }
                         )
                         InsetDivider()
-                        InputRow("媒体类型顺序", "英文逗号分隔：image,voice,emoji,video,file,favorite", mediaSequence) { mediaSequence = it }
+                        GroupMediaSequenceRows(mediaSequence) { mediaSequence = it }
                         InsetDivider()
                         GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
                         InsetDivider()
@@ -8123,6 +8179,32 @@ internal fun deleteGroupMemberConfiguration(
         .filter { it.startsWith(GroupLeaveMonitorSettings.KEY_INVITE_COUNT_PREFIX + groupId + "|") }
         .forEach { key -> editor.remove(key) }
     editor.apply()
+}
+
+/** 只调整引擎已经支持的六种媒体顺序，保持原字符串存储兼容。 */
+@Composable
+internal fun GroupMediaSequenceRows(value: String, onChange: (String) -> Unit) {
+    val names = linkedMapOf("image" to "图片", "voice" to "语音", "emoji" to "表情", "video" to "视频", "file" to "文件", "favorite" to "收藏")
+    val ordered = (value.split(',').map { it.trim() }.filter { it in names } + names.keys).distinct()
+    InfoRow("媒体发送顺序", ordered.joinToString(" → ") { names[it].orEmpty() })
+    ordered.forEachIndexed { index, id ->
+        InsetDivider()
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(names[id].orEmpty(), modifier = Modifier.weight(1f))
+            if (index > 0) TextButton(text = "上移", onClick = {
+                val next = ordered.toMutableList()
+                val previous = next.removeAt(index - 1)
+                next.add(index, previous)
+                onChange(next.joinToString(","))
+            })
+            if (index < ordered.lastIndex) TextButton(text = "下移", onClick = {
+                val next = ordered.toMutableList()
+                val current = next.removeAt(index)
+                next.add(index + 1, current)
+                onChange(next.joinToString(","))
+            })
+        }
+    }
 }
 
 @Composable
