@@ -6590,6 +6590,50 @@ internal fun ConversationRuleCategoryTabs(
     }
 }
 
+/** 两个规则模块使用 WCX 通用卡片弹窗；字号和按钮不再沿用 Miuix 大号默认样式。 */
+@Composable
+internal fun WcxRuleConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    destructive: Boolean = false
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        com.Johnny.wcx.ui.content.AlertDialogContent(
+            title = {
+                androidx.compose.material3.Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    color = WxPalette.textPrimary())
+            },
+            text = {
+                androidx.compose.material3.Text(message, fontSize = 14.sp, lineHeight = 20.sp,
+                    color = WxPalette.textPrimary())
+            },
+            dismissButton = {
+                com.Johnny.wcx.ui.content.TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    androidx.compose.material3.Text("取消", fontSize = 14.sp)
+                }
+            },
+            confirmButton = {
+                com.Johnny.wcx.ui.content.Button(
+                    onClick = onConfirm,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = if (destructive) WxPalette.Danger else WxPalette.Primary,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    androidx.compose.material3.Text(confirmText, fontSize = 14.sp)
+                }
+            }
+        )
+    }
+}
+
 @Composable
 internal fun BatchDeleteConfirmDialog(
     show: Boolean,
@@ -6599,6 +6643,16 @@ internal fun BatchDeleteConfirmDialog(
     onConfirm: () -> Unit
 ) {
     if (!show) return
+    val description = buildString {
+        append(message)
+        val names = labels.filter { it.isNotBlank() }.take(6).joinToString("、")
+        if (names.isNotBlank()) append("\n\n").append(names)
+        if (labels.size > 6) append(" 等")
+    }
+    if (LocalWcxRuleStyle.current) {
+        WcxRuleConfirmDialog("确认批量删除", description, "确认删除", onDismiss, onConfirm, destructive = true)
+        return
+    }
     WindowDialog(
         show = true,
         title = "确认批量删除",
@@ -6606,12 +6660,7 @@ internal fun BatchDeleteConfirmDialog(
         content = {
             Column {
                 Text(
-                    text = buildString {
-                        append(message)
-                        val names = labels.filter { it.isNotBlank() }.take(6).joinToString("、")
-                        if (names.isNotBlank()) append("\n\n").append(names)
-                        if (labels.size > 6) append(" 等")
-                    },
+                    text = description,
                     color = MiuixTheme.colorScheme.onSurface,
                     fontSize = 14.sp
                 )

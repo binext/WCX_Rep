@@ -6394,16 +6394,49 @@ internal fun groupRenameGroupBindingSummary(
     return "$groupId · ${template.name.ifBlank { template.id }}"
 }
 
-private fun previewGroupNotice(value: String): String {
-    val examples = mapOf(
-        "%displayName%" to "张三", "%groupNickname%" to "张三", "%userName%" to "张三",
-        "%remarkName%" to "同事", "%userWxid%" to "wxid_example",
+/** 模拟微信聊天内本地系统消息的排版和链接着色；不发送消息、不打开示例资料。 */
+@Composable
+private fun GroupNoticePreview(value: String, wxidColor: String, invite: Boolean) {
+    val palette = com.Johnny.wcx.ui.style.WxPalette
+    val color = Color(MemberTitleStore.parseColor(wxidColor.substringBefore(','))
+        ?: android.graphics.Color.parseColor(GroupLeaveMonitorSettings.DEFAULT_WXID_COLOR))
+    val links = if (invite) mapOf("%inviterWxid%" to "wxid_inviter", "%inviteeWxid%" to "wxid_invitee")
+        else mapOf("%userWxid%" to "wxid_example")
+    val examples = if (invite) mapOf(
         "%inviterName%" to "李四", "%inviterGroupNickname%" to "李四",
-        "%inviterWxid%" to "wxid_inviter", "%inviteeName%" to "张三",
-        "%inviteeGroupNickname%" to "张三", "%inviteeWxid%" to "wxid_invitee",
-        "%inviteCount%" to "3", "%groupName%" to "示例群", "%time%" to "19:30"
+        "%inviteeName%" to "张三", "%inviteeGroupNickname%" to "张三", "%inviteCount%" to "3"
+    ) else mapOf(
+        "%displayName%" to "张三", "%groupNickname%" to "张三", "%userName%" to "张三",
+        "%remarkName%" to "同事"
     )
-    return examples.entries.fold(value) { text, (token, sample) -> text.replace(token, sample) }
+    val values = examples + mapOf("%groupName%" to "示例群", "%time%" to "2026-12-26 19:30:00")
+    // 与运行时相同：按完整变量一次替换，不对替换后的名称继续解释变量。
+    val tokenPattern = Regex((values.keys + links.keys).sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) })
+    val preview = buildAnnotatedString {
+        var offset = 0
+        tokenPattern.findAll(value).forEach { match ->
+            append(value.substring(offset, match.range.first))
+            val link = links[match.value]
+            if (link != null) withStyle(SpanStyle(color = color)) { append(link) }
+            else append(values[match.value].orEmpty())
+            offset = match.range.last + 1
+        }
+        append(value.substring(offset))
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("本地预览", fontSize = 12.sp, color = palette.textSecondary())
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.pageBackground()).padding(horizontal = 24.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.Text(
+                text = preview, color = palette.textSecondary(),
+                fontSize = 12.sp, lineHeight = 18.sp, textAlign = TextAlign.Center
+            )
+        }
+    }
 }
 
 @Composable
@@ -6870,7 +6903,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                             groupLeaveNoticeVariables,
                             minLines = 3
                         ) { leaveNoticeText = it }
-                        InfoRow("本地预览", previewGroupNotice(leaveNoticeText))
+                        GroupNoticePreview(leaveNoticeText, wxidColor, invite = false)
                         InsetDivider()
                     }
                     if (inviteNoticeEnabled) {
@@ -6881,7 +6914,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                             groupInviteNoticeVariables,
                             minLines = 4
                         ) { inviteNoticeText = it }
-                        InfoRow("本地预览", previewGroupNotice(inviteNoticeText))
+                        GroupNoticePreview(inviteNoticeText, wxidColor, invite = true)
                         InsetDivider()
                     }
                     ColorPickerRow(
@@ -7456,28 +7489,21 @@ internal fun GroupLeaveBatchTemplateBindingPage(
         }
     }
     if (confirm) {
-        WindowDialog(
-            show = true, title = "确认应用回复规则", onDismissRequest = { confirm = false },
-            content = {
-                Column {
-                    Text("将为选中的 ${selectedGroups.size} 个监听群分配规则。已有规则可能被覆盖；取消此规则的绑定后会恢复原专属或默认回复。")
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton(text = "取消", onClick = { confirm = false }, modifier = Modifier.weight(1f))
-                        TextButton(text = "确认", onClick = {
-                            confirm = false
-                        val labels = groups.associate { it.id to it.label.ifBlank { it.id } }
-                        onSave(
-                            selectedGroups.map { groupId ->
-                                GroupLeaveReplyTemplateBinding(
-                                    groupId = groupId,
-                                    label = labels[groupId] ?: bindings.firstOrNull { it.groupId == groupId }?.label ?: groupId,
-                                    templateId = selectedTemplateId
-                                )
-                            }
-                        )
-                        }, modifier = Modifier.weight(1f))
-                    }
-                }
+        WcxRuleConfirmDialog(
+            title = "确认应用回复规则",
+            message = "将为选中的 ${selectedGroups.size} 个监听群分配规则。已有规则可能被覆盖；取消此规则的绑定后会恢复原专属或默认回复。",
+            confirmText = "确认",
+            onDismiss = { confirm = false },
+            onConfirm = {
+                confirm = false
+                val labels = groups.associate { it.id to it.label.ifBlank { it.id } }
+                onSave(selectedGroups.map { groupId ->
+                    GroupLeaveReplyTemplateBinding(
+                        groupId = groupId,
+                        label = labels[groupId] ?: bindings.firstOrNull { it.groupId == groupId }?.label ?: groupId,
+                        templateId = selectedTemplateId
+                    )
+                })
             }
         )
     }
@@ -7750,19 +7776,13 @@ internal fun GroupLeaveTemplateEditorPage(
         }
     }
     if (confirmDelete) {
-        WindowDialog(
-            show = true,
+        WcxRuleConfirmDialog(
             title = "删除模板",
-            onDismissRequest = { confirmDelete = false },
-            content = {
-                Column {
-                    Text("删除后，将解除该模板的群聊绑定；监听群本身不会被删除。")
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton(text = "取消", onClick = { confirmDelete = false }, modifier = Modifier.weight(1f))
-                        TextButton(text = "确认删除", onClick = { confirmDelete = false; onDelete() }, modifier = Modifier.weight(1f))
-                    }
-                }
-            }
+            message = "删除后，将解除该模板的群聊绑定；监听群本身不会被删除。",
+            confirmText = "确认删除",
+            onDismiss = { confirmDelete = false },
+            onConfirm = { confirmDelete = false; onDelete() },
+            destructive = true
         )
     }
 }
@@ -12756,19 +12776,13 @@ internal fun RedPacketTemplatePage(
     }
     }
     if (confirmDelete) {
-        WindowDialog(
-            show = true,
+        WcxRuleConfirmDialog(
             title = "删除规则",
-            onDismissRequest = { confirmDelete = false },
-            content = {
-                Column {
-                    Text("删除后，使用此模板的聊天将恢复默认规则；已明确关闭的聊天仍保持关闭。")
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton(text = "取消", onClick = { confirmDelete = false }, modifier = Modifier.weight(1f))
-                        TextButton(text = "确认删除", onClick = { confirmDelete = false; onDelete() }, modifier = Modifier.weight(1f))
-                    }
-                }
-            }
+            message = "删除后，使用此模板的聊天将恢复默认规则；已明确关闭的聊天仍保持关闭。",
+            confirmText = "确认删除",
+            onDismiss = { confirmDelete = false },
+            onConfirm = { confirmDelete = false; onDelete() },
+            destructive = true
         )
     }
 }
@@ -12882,19 +12896,13 @@ internal fun RedPacketBindingPage(
         }
     }
     if (confirm) {
-        WindowDialog(
-            show = true,
+        WcxRuleConfirmDialog(
             title = "确认应用规则",
-            onDismissRequest = { confirm = false },
-            content = {
-                Column {
-                    Text(if (choice == "default") "恢复默认后，原来关闭的聊天也可能重新领取红包，请确认。" else "将更改 ${request.batch.size.coerceAtLeast(1)} 个聊天的规则，请确认。")
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton(text = "取消", onClick = { confirm = false }, modifier = Modifier.weight(1f))
-                        TextButton(text = "确认应用", onClick = { confirm = false; submit() }, modifier = Modifier.weight(1f))
-                    }
-                }
-            }
+            message = if (choice == "default") "恢复默认后，原来关闭的聊天也可能重新领取红包，请确认。"
+                else "将更改 ${request.batch.size.coerceAtLeast(1)} 个聊天的规则，请确认。",
+            confirmText = "确认应用",
+            onDismiss = { confirm = false },
+            onConfirm = { confirm = false; submit() }
         )
     }
 }

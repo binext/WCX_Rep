@@ -1060,6 +1060,9 @@ object MiuixSettingsPage {
 
         val hostTag = SettingsPageHostTag(floatingAgent)
         val owner = EmbeddedComposeOwner()
+        // WCX 直接打开功能时导航栈只有初始页，不会触发 NavDisplay 的入栈动画。
+        val animateRuleEntry = (initialPage as? DetailPage.Feature)?.provider?.featureId() in
+            setOf(AutoRedPacketFeature.ID, GroupLeaveMonitorFeature.ID)
         val detailBackStack = navBackStackOf(SettingsNavKey(initialPage))
         fun currentDetail(): DetailPage? = (detailBackStack.lastOrNull() as? SettingsNavKey)?.page
         fun openDetail(page: DetailPage?) {
@@ -1115,6 +1118,7 @@ object MiuixSettingsPage {
         fun closePage() {
             if (closed) return
             closed = true
+            page.animate().cancel()
             // 先清焦点、收键盘，再拆页面：顺序反了会在移除瞬间把焦点交给宿主输入框，
             // 系统随即重新唤起输入法。
             runCatching {
@@ -1461,8 +1465,22 @@ object MiuixSettingsPage {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+            if (animateRuleEntry) {
+                // 首帧前移出屏幕，布局完成后从右进入，避免先闪现完整页面。
+                page.translationX = decor.width.takeIf { it > 0 }?.toFloat()
+                    ?: activity.resources.displayMetrics.widthPixels.toFloat()
+            }
             decor.addView(page)
             composeView.createComposition()
+            if (animateRuleEntry) {
+                androidx.core.view.OneShotPreDrawListener.add(page) {
+                    if (!closed) {
+                        page.animate().translationX(0f).setDuration(240L)
+                            .setInterpolator(android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                            .start()
+                    }
+                }
+            }
         } catch (throwable: Throwable) {
             closePage()
             h.Hchat.utils.HLog.e(
