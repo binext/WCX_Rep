@@ -2,7 +2,10 @@
 # These MUST be kept with original names — Xposed framework loads them
 -keep class de.robv.android.xposed.** { *; }
 -keep class io.github.libxposed.** { *; }
--keep class com.Johnny.wcx.entry.** { *; }
+# 外部加载入口名称来自 assets/xposed_init 与 META-INF/xposed/java_init.list。
+-keep class com.Johnny.wcx.loader.entry.xp51.Xp51HookEntry { *; }
+-keep class com.Johnny.wcx.loader.entry.lxp.LxpHookEntry { *; }
+-keep class com.Johnny.wcx.loader.entry.lsp10x.Lsp10xUnifiedHookEntry { *; }
 -keep class com.Johnny.wcx.application.** { *; }
 
 # ─── Feature / Hook Classes ─────────────────────────────────────────
