@@ -63,7 +63,7 @@ private fun TimeWheel(state: LazyListState, count: Int, modifier: Modifier) {
 }
 
 @Composable
-fun CompactTimePickerDialog(initialHour: Int, initialMinute: Int, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+fun CompactTimePickerDialog(initialHour: Int, initialMinute: Int, onDismiss: () -> Unit, title: String = "发送时间", onConfirm: (Int, Int) -> Unit) {
     var keyboard by remember { mutableStateOf(false) }
     var hourText by remember { mutableStateOf(initialHour.toString().padStart(2, '0')) }
     var minuteText by remember { mutableStateOf(initialMinute.toString().padStart(2, '0')) }
@@ -77,7 +77,7 @@ fun CompactTimePickerDialog(initialHour: Int, initialMinute: Int, onDismiss: () 
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         AlertDialogContent(
             modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 8.dp),
-            title = { Text("发送时间") },
+            title = { Text(title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

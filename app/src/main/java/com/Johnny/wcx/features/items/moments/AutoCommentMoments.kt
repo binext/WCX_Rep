@@ -266,7 +266,7 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
             AlertDialogContent(title = { Text("自动评论") }, text = {
                 MomentsSettingsColumn {
                     MomentsSection("基础设置") {
-                        AppearanceSettingsSegments(listOf("黑名单", "白名单"), if (white) 1 else 0) { white = it == 1 }
+                        MomentsSingleChoice(listOf("黑名单", "白名单"), if (white) 1 else 0) { white = it == 1 }
                         MomentsEntry(if (white) "配置白名单" else "配置黑名单",
                             "已选 ${if (white) whites.size else blacks.size} 人") {
                             showComposeDialog(context) {
@@ -471,7 +471,7 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
                     androidx.compose.material3.OutlinedTextField(excluded, { excluded = it.take(1000) }, label = { Text("排除词") }, modifier = Modifier.fillMaxWidth())
                     }
                     androidx.compose.material3.OutlinedTextField(templates, { templates = it.take(4000) }, label = { Text("评论库（每行一条）") }, modifier = Modifier.fillMaxWidth())
-                    AppearanceSettingsSegments(listOf("随机选择", "顺序循环"), if (random) 0 else 1) { random = it == 0 }
+                    MomentsSingleChoice(listOf("随机选择", "顺序循环"), if (random) 0 else 1) { random = it == 0 }
                 }
             }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = {
                 Button(onClick = {

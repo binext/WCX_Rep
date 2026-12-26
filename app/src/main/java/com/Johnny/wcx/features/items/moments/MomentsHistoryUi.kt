@@ -65,7 +65,7 @@ internal fun showMomentsHistory(context: ComponentActivity, title: String, accou
         }
         val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
         val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-        val filters = if (interaction) listOf("全部", "点赞", "评论", "跳过", "失败") else listOf("全部", "发布动态", "点赞", "评论", "未提醒")
+        val filters = if (interaction) listOf("全部", "点赞", "评论", "跳过", "失败") else listOf("全部", "动态", "点赞", "评论", "未提醒")
         val shown = remember(rows, names, query, filter) {
             rows.filter { r ->
                 val haystack = "${names[r.actor].orEmpty()} ${r.action} ${r.status} ${r.reason} ${r.summary} ${r.legacy}"
@@ -73,7 +73,7 @@ internal fun showMomentsHistory(context: ComponentActivity, title: String, accou
                     "全部" -> true
                     "跳过" -> r.status == "跳过"
                     "失败" -> r.status == "失败" || r.status == "结果未知"
-                    "发布动态" -> "发布" in r.action
+                    "动态" -> "发布" in r.action
                     "未提醒" -> r.status !in setOf("已提交系统通知", "已请求铃声")
                     else -> filter in r.action
                 }
@@ -84,9 +84,7 @@ internal fun showMomentsHistory(context: ComponentActivity, title: String, accou
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("搜索好友、内容或原因") })
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    filters.forEach { item -> MomentsChoice(item, filter == item, Modifier.weight(1f)) { filter = item } }
-                }
+                MomentsSingleChoice(filters, filters.indexOf(filter), compact = true) { filter = filters[it] }
                 if (!ready) Text("正在加载记录…") else if (shown.isEmpty()) Text("暂无记录")
                 LazyColumn(Modifier.heightIn(max = 310.dp).fillMaxWidth()) {
                     val groups = shown.groupBy { if (it.time > 0) dateFormat.format(Date(it.time)) else "历史记录" }

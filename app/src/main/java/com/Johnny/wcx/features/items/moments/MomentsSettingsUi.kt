@@ -1,10 +1,12 @@
 package com.Johnny.wcx.features.items.moments
 
-import android.app.TimePickerDialog
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,14 +16,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.AppearanceSettingsSwitch
 import com.Johnny.wcx.ui.content.Button
+import com.Johnny.wcx.ui.content.CompactTimePickerDialog
 import com.Johnny.wcx.ui.content.TextButton
 import com.Johnny.wcx.ui.style.WxPalette
 import com.Johnny.wcx.ui.utils.showComposeDialog
@@ -88,15 +94,47 @@ internal fun MomentsTypes(selected: Set<String>, change: (Set<String>) -> Unit) 
     }
 }
 
+/** 选中态只改变颜色和边框，不插入勾号/调整字重，保证胶囊宽高稳定。 */
 @Composable
-internal fun MomentsChoice(label: String, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, click: () -> Unit) {
+internal fun MomentsChoice(label: String, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true,
+    compact: Boolean = false, singleChoice: Boolean = false, click: () -> Unit) {
     val color = MaterialTheme.colorScheme.primary
-    Surface(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).clickable(enabled = enabled, onClick = click),
-        shape = RoundedCornerShape(22.dp), color = if (selected) color.copy(alpha = .12f) else WxPalette.cardBackground(),
-        border = BorderStroke(1.dp, if (selected) color.copy(alpha = .70f) else WxPalette.textPrimary().copy(alpha = .13f))) {
-        Box(Modifier.padding(horizontal = 5.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-            Text((if (selected) "✓ " else "") + label, style = MaterialTheme.typography.labelMedium,
-                color = if (selected) color else WxPalette.textPrimary(), maxLines = 2)
+    val foreground = WxPalette.textPrimary()
+    val shape = RoundedCornerShape(50)
+    val action = if (singleChoice) Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = click)
+        else Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox, onValueChange = { click() })
+    Surface(modifier.heightIn(min = if (compact) 32.dp else 36.dp).clip(shape).then(action),
+        shape = shape, color = if (selected) color.copy(alpha = .13f) else foreground.copy(alpha = .035f),
+        border = BorderStroke(1.dp, if (selected) color.copy(alpha = .65f) else foreground.copy(alpha = .11f))) {
+        Box(Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                color = (if (selected) color else foreground).copy(alpha = if (enabled) 1f else .45f),
+                textAlign = TextAlign.Center, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 点赞/评论模式与历史筛选共用；仅在窄屏或大字体时固定分行，与当前选项无关。 */
+@Composable
+internal fun MomentsSingleChoice(options: List<String>, selectedIndex: Int, compact: Boolean = false, onSelect: (Int) -> Unit) {
+    if (options.isEmpty()) return
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        val gap = if (compact) 4.dp else 6.dp
+        val minWidth = if (compact) (36f * fontScale + 8f).dp else (52f * fontScale + 12f).dp
+        val columns = if (maxWidth >= minWidth * options.size + gap * (options.size - 1)) options.size
+            else ((maxWidth + gap) / (minWidth + gap)).toInt().coerceIn(1, options.size)
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            options.indices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { index ->
+                        MomentsChoice(options[index], index == selectedIndex, Modifier.weight(1f),
+                            compact = compact, singleChoice = true) { onSelect(index) }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -108,17 +146,21 @@ internal fun MomentsTimeEntry(context: ComponentActivity, start: String, end: St
             var a by remember { mutableStateOf(start.ifBlank { "08:00" }) }
             var b by remember { mutableStateOf(end.ifBlank { "22:00" }) }
             var all by remember { mutableStateOf(start.isBlank() && end.isBlank()) }
-            fun pick(s: String, set: (String) -> Unit) {
+            fun pick(title: String, s: String, set: (String) -> Unit) {
                 val clock = runCatching { LocalTime.parse(s) }.getOrDefault(LocalTime.NOON)
-                TimePickerDialog(context, { _, h, m -> set(LocalTime.of(h, m).format(DateTimeFormatter.ofPattern("HH:mm"))) },
-                    clock.hour, clock.minute, true).show()
+                showComposeDialog(context) {
+                    CompactTimePickerDialog(clock.hour, clock.minute, onDismiss, title = title) { h, m ->
+                        set(LocalTime.of(h, m).format(DateTimeFormatter.ofPattern("HH:mm")))
+                        onDismiss()
+                    }
+                }
             }
             AlertDialogContent(title = { Text("生效时段") }, text = {
                 Column {
                     MomentsSwitch("全天生效", all) { all = it }
                     if (!all) {
-                        MomentsEntry("开始时间", a) { pick(a) { a = it } }
-                        MomentsEntry("结束时间", b) { pick(b) { b = it } }
+                        MomentsEntry("开始时间", a) { pick("开始时间", a) { a = it } }
+                        MomentsEntry("结束时间", b) { pick("结束时间", b) { b = it } }
                         Text("结束早于开始时跨午夜；相同时全天。", style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -141,7 +183,7 @@ internal fun MomentsNumberEntry(context: ComponentActivity, title: String, value
                     presets.chunked(3).forEach { group ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             group.forEach { p ->
-                                MomentsChoice(if (p == 0L) "不限" else "$p $unit", n == p, Modifier.weight(1f)) { input = p.toString() }
+                                MomentsChoice(if (p == 0L) "不限" else "$p $unit", n == p, Modifier.weight(1f), singleChoice = true) { input = p.toString() }
                             }
                             repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
                         }

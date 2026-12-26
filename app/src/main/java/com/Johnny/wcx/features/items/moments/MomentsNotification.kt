@@ -11,7 +11,23 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import coil3.compose.AsyncImage
+import com.Johnny.wcx.ui.style.WxPalette
+import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.Add
+import com.composables.icons.materialsymbols.outlined.Chevron_right
+import com.composables.icons.materialsymbols.outlined.Search
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.OutlinedTextField
@@ -395,13 +411,22 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
             var json by remember { mutableStateOf(raw) }
             var query by remember { mutableStateOf("") }
             val contacts = remember { WeDatabaseApi.getFriends().associateBy { it.wxId } }
-            val shown = selected.sortedBy { contacts[it]?.displayName ?: it }.filter {
-                query.isBlank() || (contacts[it]?.displayName ?: it).contains(query, ignoreCase = true)
+            val policies = remember(json) { runCatching { JSONObject(json) }.getOrElse { JSONObject() } }
+            val independentCount = selected.count { policies.optJSONObject(it) != null }
+            val shown = remember(selected, contacts, query) {
+                val keyword = query.trim()
+                selected.sortedBy { contacts[it]?.displayName ?: it }.filter {
+                    keyword.isBlank() || (contacts[it]?.displayName ?: it).contains(keyword, ignoreCase = true)
+                        || it.contains(keyword, ignoreCase = true)
+                }
             }
-            AlertDialogContent(title = { Text("关注好友 · ${selected.size} 人") }, text = {
-                Column {
-                    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("搜索好友") })
-                    MomentsEntry("添加或调整关注好友", "选择") {
+            val primary = MaterialTheme.colorScheme.primary
+            val foreground = WxPalette.textPrimary()
+            val shape = RoundedCornerShape(12.dp)
+            AlertDialogContent(title = { Text("关注好友") }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 顶部概览 + 明确的选人入口；联系人选择器仍沿用项目通用组件。
+                    Surface(Modifier.fillMaxWidth().clip(shape).clickable {
                         showComposeDialog(context) {
                             ContactsSelector(title = "关注好友", contacts = contacts.values.toList(),
                                 initialSelectedWxIds = selected, confirmLabel = "确定", onDismiss = onDismiss) {
@@ -410,17 +435,67 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
                                 onDismiss()
                             }
                         }
+                    }, shape = shape, color = primary.copy(alpha = .07f),
+                        border = BorderStroke(1.dp, primary.copy(alpha = .20f))) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("已关注 ${selected.size} 人", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text("$independentCount 人使用独立规则", color = foreground.copy(alpha = .65f),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            Icon(MaterialSymbols.Outlined.Add, null, Modifier.size(18.dp), tint = primary)
+                            Text("选择好友", color = primary, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
-                    if (shown.isEmpty()) Text("暂无匹配的关注好友")
-                    LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                    if (selected.isNotEmpty()) {
+                        OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            shape = RoundedCornerShape(16.dp), placeholder = { Text("搜索已关注好友") },
+                            leadingIcon = { Icon(MaterialSymbols.Outlined.Search, null, Modifier.size(18.dp)) })
+                    }
+                    if (shown.isEmpty()) Box(Modifier.fillMaxWidth().padding(vertical = 22.dp), contentAlignment = Alignment.Center) {
+                        Text(if (selected.isEmpty()) "尚未关注好友" else "未找到匹配的好友",
+                            color = foreground.copy(alpha = .65f), style = MaterialTheme.typography.bodySmall)
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 270.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(shown, key = { it }) { id ->
-                            val name = contacts[id]?.displayName.orEmpty().ifBlank { id }
-                            val o = runCatching { JSONObject(json).optJSONObject(id) }.getOrNull()
+                            val contact = contacts[id]
+                            val name = contact?.displayName.orEmpty().ifBlank { id }
+                            val o = policies.optJSONObject(id)
                             val policy = decodePolicy(o, defaults)
-                            MomentsEntry(name, if (o == null) "默认设置" else "独立设置",
-                                if (o == null) null else "${policy.events.size} 类事件 · ${if (policy.play) "响铃" else "静音"}") {
-                                editPolicy(context, name, policy, o != null) { updated ->
+                            val own = o != null
+                            val methods = listOfNotNull(
+                                "通知栏".takeIf { policy.bar }, "铃声".takeIf { policy.play }, "振动".takeIf { policy.bar && policy.vibrate }
+                            ).joinToString("、").ifBlank { "不提醒" }
+                            val subtitle = "${policy.events.size} 类事件 · $methods"
+                            Surface(Modifier.fillMaxWidth().clip(shape).clickable {
+                                editPolicy(context, name, policy, own) { updated ->
                                     json = JSONObject(json).apply { if (updated == null) remove(id) else put(id, encodePolicy(updated)) }.toString()
+                                }
+                            }, shape = shape, color = WxPalette.cardBackground(),
+                                border = BorderStroke(1.dp, foreground.copy(alpha = .10f))) {
+                                Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 9.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+                                        Surface(Modifier.fillMaxSize(), color = primary.copy(alpha = .10f)) {
+                                            Box(contentAlignment = Alignment.Center) { Text(name.take(1), color = primary, fontWeight = FontWeight.SemiBold) }
+                                        }
+                                        if (!contact?.avatarUrl.isNullOrBlank()) AsyncImage(model = contact?.avatarUrl,
+                                            contentDescription = null, imageLoader = GlobalImageLoader,
+                                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = foreground.copy(alpha = .65f),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Surface(shape = RoundedCornerShape(50), color = if (own) primary.copy(alpha = .13f) else foreground.copy(alpha = .05f)) {
+                                        Text(if (own) "独立规则" else "默认规则", Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                            color = if (own) primary else foreground.copy(alpha = .68f),
+                                            maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Icon(MaterialSymbols.Outlined.Chevron_right, null, Modifier.size(15.dp), tint = foreground.copy(alpha = .50f))
                                 }
                             }
                         }

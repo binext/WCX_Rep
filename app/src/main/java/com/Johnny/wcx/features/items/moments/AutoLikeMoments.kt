@@ -37,7 +37,6 @@ import com.Johnny.wcx.preferences.WePrefs
 import com.Johnny.wcx.ui.content.AlertDialogContent
 import com.Johnny.wcx.ui.content.AppearanceSettingsEntry
 import com.Johnny.wcx.ui.content.AppearanceSettingsSection
-import com.Johnny.wcx.ui.content.AppearanceSettingsSegments
 import com.Johnny.wcx.ui.content.Button
 import com.Johnny.wcx.ui.content.ContactsSelector
 import com.Johnny.wcx.ui.content.DefaultColumn
@@ -170,7 +169,7 @@ object AutoLikeMoments : AutoMomentsBase(),
                 text = {
                     MomentsSettingsColumn {
                         MomentsSection("基础设置") {
-                            AppearanceSettingsSegments(listOf("黑名单", "白名单"), if (useWhitelist) 1 else 0) { useWhitelist = it == 1 }
+                            MomentsSingleChoice(listOf("黑名单", "白名单"), if (useWhitelist) 1 else 0) { useWhitelist = it == 1 }
                             MomentsEntry(if (useWhitelist) "配置白名单" else "配置黑名单",
                                 "已选 ${if (useWhitelist) whites.size else blacks.size} 人") {
                                 showComposeDialog(context) {
@@ -182,9 +181,9 @@ object AutoLikeMoments : AutoMomentsBase(),
                                 }
                             }
                             Text("操作类型", style = MaterialTheme.typography.labelMedium)
-                            AppearanceSettingsSegments(listOf("自动点赞", "取消点赞"), action) { action = it }
+                            MomentsSingleChoice(listOf("自动点赞", "取消点赞"), action) { action = it }
                             Text("处理模式", style = MaterialTheme.typography.labelMedium)
-                            AppearanceSettingsSegments(listOf("刷到时处理", "后台自动"), mode) { mode = it }
+                            MomentsSingleChoice(listOf("刷到时处理", "后台自动"), mode) { mode = it }
                             if (mode == MODE_ALL_LOADED) {
                                 Text("增量处理启用后的新动态，需启用自动刷新。", style = MaterialTheme.typography.bodySmall)
                                 MomentsSwitch("乐观置位", optimistic, description = "先本地显示已赞，再提交原生请求") { optimistic = it }
