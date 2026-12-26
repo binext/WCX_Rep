@@ -5246,10 +5246,10 @@ internal fun SettingsCard(
 ) {
     if (LocalWcxRuleStyle.current) {
         Column(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(24.dp))
+            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp)
+                .clip(RoundedCornerShape(WxPalette.CardRadius))
                 .background(WxPalette.cardBackground())
-                .border(1.dp, WxPalette.divider(), RoundedCornerShape(24.dp))
+                .border(Dp.Hairline, WxPalette.divider(), RoundedCornerShape(WxPalette.CardRadius))
         ) { content() }
     } else {
         Card(
@@ -5268,6 +5268,13 @@ internal fun SwitchRow(
     defaultValue: Boolean
 ) {
     var checked by remember { mutableStateOf(sp.getBoolean(key, defaultValue)) }
+    if (LocalWcxRuleStyle.current) {
+        SwitchRow(checked, title, summary) { value ->
+            checked = value
+            sp.edit().putBoolean(key, value).apply()
+        }
+        return
+    }
     Row(
         modifier = Modifier.fillMaxWidth().clickable {
             checked = !checked
@@ -5299,6 +5306,11 @@ internal fun SwitchRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    if (LocalWcxRuleStyle.current) {
+        com.Johnny.wcx.ui.content.m3.SwitchWidget(title = title, description = summary.ifBlank { null },
+            checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+        return
+    }
     Row(
         modifier = Modifier.fillMaxWidth().then(
             if (enabled) {
@@ -6926,12 +6938,12 @@ internal fun SelectRow(title: String, summary: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(text = title, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
             if (summary.isNotBlank()) {
-                Text(text = summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+                Text(text = summary, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
             }
         }
-        Text(text = "›", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 22.sp)
+        Text(text = "›", color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 22.sp)
     }
 }
 
@@ -7282,13 +7294,13 @@ internal fun ContactRow(
     ) {
         ContactAvatar(option)
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(text = option.label, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(text = option.label, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
             val summary = buildList {
                 add(option.id)
                 option.labels.takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" / ")) }
                 option.extraSummary.takeIf { it.isNotBlank() }?.let(::add)
             }.joinToString(" · ")
-            Text(text = summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+            Text(text = summary, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
         }
         SelectionMark(selected = selected, multiSelect = multiSelect)
     }
@@ -7351,9 +7363,9 @@ internal fun OptionChoiceRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = item.label, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(text = item.label, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
             if (item.summary.isNotEmpty()) {
-                Text(text = item.summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+                Text(text = item.summary, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
             }
         }
         SelectionMark(selected = selected, multiSelect = false)
@@ -7831,7 +7843,7 @@ internal fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null
     ) {
         Text(
             text = label,
-            color = MiuixTheme.colorScheme.onSurface,
+            color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Medium
         )
         Row(
@@ -7839,7 +7851,7 @@ internal fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = value, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.End)
+            Text(text = value, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.End)
             if (onClick != null) {
                 Box(
                     modifier = Modifier
@@ -7849,7 +7861,7 @@ internal fun InfoRow(label: String, value: String, onClick: (() -> Unit)? = null
                 ) {
                     Text(
                         text = "›",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 18.sp,
                         lineHeight = 20.sp
                     )
@@ -7869,7 +7881,7 @@ internal fun XiaozhiMcpStatusRow(status: XiaozhiMcpStatus) {
     ) {
         Text(
             text = "连接状态",
-            color = MiuixTheme.colorScheme.onSurface,
+            color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Medium
         )
         Row(
@@ -7885,7 +7897,7 @@ internal fun XiaozhiMcpStatusRow(status: XiaozhiMcpStatus) {
             )
             Text(
                 text = status.label,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 textAlign = TextAlign.End,
                 modifier = Modifier.padding(start = 8.dp)
             )
@@ -7918,7 +7930,7 @@ internal fun EmptyText(text: String) {
     Text(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
         text = text,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
         textAlign = TextAlign.Center
     )
 }
@@ -7930,7 +7942,7 @@ internal fun InsetDivider(start: Dp = 16.dp) {
             .padding(start = start)
             .fillMaxWidth()
             .height(Dp.Hairline)
-            .background(MiuixTheme.colorScheme.dividerLine)
+            .background(if (LocalWcxRuleStyle.current) WxPalette.divider() else MiuixTheme.colorScheme.dividerLine)
     )
 }
 

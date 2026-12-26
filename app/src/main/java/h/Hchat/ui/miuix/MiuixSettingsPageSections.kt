@@ -6689,7 +6689,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                     onSave = { additions ->
                         val selected = additions.mapTo(hashSetOf()) { it.groupId }
                         val base = if (managedGroupTemplateId == null) replyTemplateBindings else
-                            replyTemplateBindings.filterNot { it.templateId == managedGroupTemplateId && it.groupId !in selected }
+                            replyTemplateBindings.filterNot { it.templateId == managedGroupTemplateId && it.groupId in parseIds(listenGroups) && it.groupId !in selected }
                         val next = upsertGroupLeaveTemplateBindings(base, additions)
                         replyTemplateBindings = next
                         sp.edit()
@@ -7090,6 +7090,7 @@ internal fun GroupMemberGroupManagerPage(
     var batchDeleteMode by remember { mutableStateOf(false) }
     var selectedForDelete by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val prefs = remember { HchatStorage.preferences(context, GroupLeaveMonitorSettings.PREFS_NAME) }
     val selectedIds = remember(listenGroups) { parseIds(listenGroups).toList() }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
@@ -7208,7 +7209,7 @@ internal fun GroupMemberGroupManagerPage(
                                     item = OptionItem(
                                         label = option.label.ifBlank { option.id },
                                         value = index,
-                                        summary = groupLeaveGroupBindingSummary(option.id, option.id, templateBindings, templates)
+                                        summary = groupLeaveGroupBindingSummary(option.id, option.id, templateBindings, templates, prefs)
                                     ),
                                     selected = option.id in selectedForDelete,
                                     onClick = {
@@ -7222,7 +7223,7 @@ internal fun GroupMemberGroupManagerPage(
                             } else {
                                 SelectRow(
                                     title = option.label.ifBlank { option.id },
-                                    summary = groupLeaveGroupBindingSummary(option.id, option.id, templateBindings, templates),
+                                    summary = groupLeaveGroupBindingSummary(option.id, option.id, templateBindings, templates, prefs),
                                     onClick = { onOpenGroup(option.id, option.label.ifBlank { option.id }) }
                                 )
                             }
@@ -7319,10 +7320,12 @@ internal fun GroupLeaveBatchTemplateBindingPage(
     var query by remember { mutableStateOf("") }
     var selectedTemplateId by remember(templates, managedTemplateId) { mutableStateOf(managedTemplateId ?: templates.firstOrNull()?.id.orEmpty()) }
     var selectedGroups by remember(listenGroups, managedTemplateId) {
-        mutableStateOf(if (managedTemplateId == null) parseIds(listenGroups) else
+        mutableStateOf(if (managedTemplateId == null) emptySet() else
             bindings.filter { it.templateId == managedTemplateId }.mapTo(linkedSetOf()) { it.groupId }.intersect(parseIds(listenGroups)))
     }
     val selectedIds = remember(listenGroups) { parseIds(listenGroups).toList() }
+    val prefs = remember { HchatStorage.preferences(context, GroupLeaveMonitorSettings.PREFS_NAME) }
+    var confirm by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -7362,16 +7365,7 @@ internal fun GroupLeaveBatchTemplateBindingPage(
                     } else if (selectedGroups.isEmpty() && managedTemplateId == null) {
                         Toast.makeText(context, "请先选择群", Toast.LENGTH_SHORT).show()
                     } else {
-                        val labels = groups.associate { it.id to it.label.ifBlank { it.id } }
-                        onSave(
-                            selectedGroups.map { groupId ->
-                                GroupLeaveReplyTemplateBinding(
-                                    groupId = groupId,
-                                    label = labels[groupId] ?: bindings.firstOrNull { it.groupId == groupId }?.label ?: groupId,
-                                    templateId = selectedTemplateId
-                                )
-                            }
-                        )
+                        confirm = true
                     }
                 },
                 secondaryText = "返回",
@@ -7439,7 +7433,7 @@ internal fun GroupLeaveBatchTemplateBindingPage(
                             SwitchRow(
                                 checked = selectedGroups.contains(option.id),
                                 title = option.label.ifBlank { option.id },
-                                summary = groupLeaveGroupBindingSummary(option.id, option.id, bindings, templates),
+                                summary = groupLeaveGroupBindingSummary(option.id, option.id, bindings, templates, prefs),
                                 onCheckedChange = { checked ->
                                     selectedGroups = if (checked) selectedGroups + option.id else selectedGroups - option.id
                                 }
@@ -7451,6 +7445,33 @@ internal fun GroupLeaveBatchTemplateBindingPage(
             }
         }
     }
+    if (confirm) {
+        WindowDialog(
+            show = true, title = "确认应用回复规则", onDismissRequest = { confirm = false },
+            content = {
+                Column {
+                    Text("将为选中的 ${selectedGroups.size} 个监听群分配规则。已有规则可能被覆盖；取消此规则的绑定后会恢复原专属或默认回复。")
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(text = "取消", onClick = { confirm = false }, modifier = Modifier.weight(1f))
+                        TextButton(text = "确认", onClick = {
+                            confirm = false
+                        val labels = groups.associate { it.id to it.label.ifBlank { it.id } }
+                        onSave(
+                            selectedGroups.map { groupId ->
+                                GroupLeaveReplyTemplateBinding(
+                                    groupId = groupId,
+                                    label = labels[groupId] ?: bindings.firstOrNull { it.groupId == groupId }?.label ?: groupId,
+                                    templateId = selectedTemplateId
+                                )
+                            }
+                        )
+                        }, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        )
+    }
+
 }
 
 @Composable
@@ -8300,11 +8321,23 @@ internal fun groupLeaveGroupBindingSummary(
     groupId: String,
     defaultLabel: String,
     bindings: List<GroupLeaveReplyTemplateBinding>,
-    templates: List<GroupLeaveReplyTemplate>
+    templates: List<GroupLeaveReplyTemplate>,
+    prefs: android.content.SharedPreferences? = null
 ): String {
-    val binding = bindings.firstOrNull { it.groupId == groupId } ?: return "未绑定模板"
-    val template = templates.firstOrNull { it.id == binding.templateId } ?: return "模板已不存在"
-    return "规则：${template.name.ifBlank { binding.label.ifBlank { defaultLabel } }} · ${if (template.enabled) "进群 ${if (template.joinEnabled) "开" else "关"} / 退群 ${if (template.leftEnabled) "开" else "关"}" else "已关闭"}"
+    val binding = bindings.firstOrNull { it.groupId == groupId }
+    val template = templates.firstOrNull { it.id == binding?.templateId }
+    if (prefs == null) {
+        return template?.let { "规则：${it.name} · ${if (it.enabled) "已启用" else "已关闭"}" } ?: "跟随默认或专属设置"
+    }
+    val global = prefs.getBoolean(GroupLeaveMonitorSettings.KEY_REPLY_ENABLE, GroupLeaveMonitorSettings.DEFAULT_REPLY_ENABLE)
+    val join = template?.let { it.enabled && it.joinEnabled } ?: (
+        prefs.getBoolean(GroupLeaveMonitorSettings.KEY_JOIN_REPLY_ENABLE, GroupLeaveMonitorSettings.DEFAULT_JOIN_REPLY_ENABLE) &&
+            groupId !in parseIds(prefs.getString(GroupLeaveMonitorSettings.KEY_JOIN_DISABLED_GROUPS, "").orEmpty()))
+    val left = template?.let { it.enabled && it.leftEnabled } ?: (
+        prefs.getBoolean(GroupLeaveMonitorSettings.KEY_LEFT_REPLY_ENABLE, GroupLeaveMonitorSettings.DEFAULT_LEFT_REPLY_ENABLE) &&
+            groupId !in parseIds(prefs.getString(GroupLeaveMonitorSettings.KEY_LEFT_DISABLED_GROUPS, "").orEmpty()))
+    val source = template?.name?.ifBlank { defaultLabel } ?: if (binding != null) "模板失效，沿用原配置" else "默认或群专属"
+    return "$source · " + if (!global) "总开关关闭" else "进群 ${if (join) "开" else "关"} / 退群 ${if (left) "开" else "关"}"
 }
 
 internal fun newGroupLeaveTemplate(index: Int, sp: SharedPreferences): GroupLeaveReplyTemplate {
@@ -11224,16 +11257,6 @@ internal fun RedPacketMiuixPage(
             RedPacketSettings.NOTIFY_SOUND_MODE_SYSTEM
         ))
     }
-    var grabDelay by remember { mutableStateOf(sp.getInt(RedPacketSettings.KEY_DELAY_VALUE, 0).coerceAtLeast(0).toString()) }
-    var grabRandomMinDelay by remember {
-        mutableStateOf(sp.getInt(RedPacketSettings.KEY_DELAY_RANDOM_MIN, 500).coerceAtLeast(0).toString())
-    }
-    var grabRandomMaxDelay by remember {
-        mutableStateOf(sp.getInt(RedPacketSettings.KEY_DELAY_RANDOM_MAX, 3000).coerceAtLeast(0).toString())
-    }
-    var grabDelayMode by remember {
-        mutableStateOf(redPacketDelayModeFromPrefs(sp))
-    }
     val compatibilityTemplate = templates.firstOrNull { it.id == defaultTemplateId }
     val effectiveDefault = h.Hchat.hooks.items.payment.core.RedPacketRuleResolver.defaultRule(
         RedPacketSettings(context.classLoader, context), templates
@@ -11269,8 +11292,8 @@ internal fun RedPacketMiuixPage(
         nextTemplates: List<RedPacketRuleTemplate> = templates,
         nextBindings: List<RedPacketRuleBinding> = bindings,
         nextDefaultTemplateId: String = defaultTemplateId
-    ) {
-        synchronized(RedPacketRuleConfig.RULE_WRITE_LOCK) {
+    ): Boolean {
+        return synchronized(RedPacketRuleConfig.RULE_WRITE_LOCK) {
             val before = persistedBindings.associateBy { it.targetId }
             val after = nextBindings.associateBy { it.targetId }
             val changed = (before.keys + after.keys).filter { before[it] != after[it] }
@@ -11291,9 +11314,13 @@ internal fun RedPacketMiuixPage(
                 .putString(RedPacketRuleConfig.KEY_BINDINGS, RedPacketRuleConfig.encodeBindings(merged))
                 .putString(RedPacketRuleConfig.KEY_DEFAULT_TEMPLATE_ID, nextDefaultTemplateId)
                 .commit()
-            bindings = merged
-            persistedBindings = merged
-            if (!ok) Toast.makeText(context, "规则保存失败，请重新打开并核对", Toast.LENGTH_LONG).show()
+            if (ok) {
+                bindings = merged
+                persistedBindings = merged
+                templates = nextTemplates
+                defaultTemplateId = nextDefaultTemplateId
+            } else Toast.makeText(context, "规则保存失败，请重新打开并核对", Toast.LENGTH_LONG).show()
+            ok
         }
     }
 
@@ -11346,10 +11373,17 @@ internal fun RedPacketMiuixPage(
                         val nextDefault = if (request.editingDefault) updated.id else defaultTemplateId
                             .takeIf { id -> next.any { it.id == id } }
                             ?: ""
-                        templates = next
-                        defaultTemplateId = nextDefault
-                        persistRules(nextTemplates = next, nextDefaultTemplateId = nextDefault)
-                        templateEditor = null
+                        if (persistRules(nextTemplates = next, nextDefaultTemplateId = nextDefault)) {
+                            val updatedDefault = h.Hchat.hooks.items.payment.core.RedPacketRuleResolver.defaultRule(
+                                RedPacketSettings(context.classLoader, context), next
+                            )
+                            val fallback = ScopedDelayDraft(-1, updatedDefault.delayMs.toString(),
+                                updatedDefault.randomMinMs.toString(), updatedDefault.randomMaxMs.toString(), updatedDefault.delayMode)
+                            if (privateDelay.mode == -1) privateDelay = fallback
+                            if (groupDelay.mode == -1) groupDelay = fallback
+                            Toast.makeText(context, "规则已保存", Toast.LENGTH_SHORT).show()
+                            templateEditor = null
+                        }
                     },
                     onDelete = deleteTemplate@{
                         if (request.index in templates.indices) {
@@ -11365,10 +11399,7 @@ internal fun RedPacketMiuixPage(
                             val nextDefault = defaultTemplateId
                                 .takeIf { id -> id != deletedId && next.any { it.id == id } }
                                 ?: ""
-                            templates = next
-                            bindings = nextBindings
-                            defaultTemplateId = nextDefault
-                            persistRules(nextTemplates = next, nextBindings = nextBindings, nextDefaultTemplateId = nextDefault)
+                            if (!persistRules(nextTemplates = next, nextBindings = nextBindings, nextDefaultTemplateId = nextDefault)) return@deleteTemplate
                         }
                         templateEditor = null
                     }
@@ -11395,16 +11426,10 @@ internal fun RedPacketMiuixPage(
                         val changedIds = replacements.mapTo(hashSetOf()) { it.targetId }
                         val explicit = replacements.filter { !it.enabled || it.templateId.isNotBlank() || it.customRules }
                         val next = upsertRedPacketBindings(bindings.filterNot { it.targetId in changedIds }, explicit)
-                        persistRules(nextBindings = next)
-                        bindingEditor = null
-                    },
-                    onDelete = {
-                        if (request.index in bindings.indices) {
-                            val next = bindings.toMutableList().also { it.removeAt(request.index) }
-                            bindings = next
-                            persistRules(nextBindings = next)
+                        if (persistRules(nextBindings = next)) {
+                            Toast.makeText(context, "已更新 ${targets.size} 个聊天规则", Toast.LENGTH_SHORT).show()
+                            bindingEditor = null
                         }
-                        bindingEditor = null
                     }
                 )
             }
@@ -11488,13 +11513,6 @@ internal fun RedPacketMiuixPage(
                             onValue = {},
                             allowOfficialAccounts = false
                         )
-                    },
-                    onDeleteBindings = { targets ->
-                        val removeIds = targets.mapTo(HashSet()) { it.id }
-                        val next = bindings.filterNot { it.id in removeIds }
-                        bindings = next
-                        persistRules(nextBindings = next)
-                        Toast.makeText(context, "已删除 ${targets.size} 个适用聊天", Toast.LENGTH_SHORT).show()
                     }
                 )
             }
@@ -11558,8 +11576,6 @@ internal fun RedPacketMiuixPage(
                     val firstReplyText = firstReply?.content.orEmpty()
                     val firstReplyMode = firstReply?.mode ?: RedPacketRuleConfig.REPLY_OFF
                     val firstReplyDelayMs = firstReply?.delayMs?.coerceAtLeast(0L) ?: 0L
-                    val randomMinDelay = grabRandomMinDelay.toIntOrNull()?.coerceIn(0, 600000) ?: 0
-                    val randomMaxDelay = grabRandomMaxDelay.toIntOrNull()?.coerceIn(randomMinDelay, 600000) ?: randomMinDelay
                     sp.edit()
                         .putBoolean(RedPacketSettings.KEY_WISH_ENABLE, wishEnabled)
                         .putBoolean(RedPacketSettings.KEY_REPLY_ENABLE, replyEnabled)
@@ -11597,17 +11613,6 @@ internal fun RedPacketMiuixPage(
                         .putString(RedPacketSettings.KEY_NOTIFY_SOUND_URI, notifySoundUri.trim())
                         .putString(RedPacketDefaultDelay.PRIVATE_KEY, if (privateDelay.mode == -1) "" else privateDelay.encode())
                         .putString(RedPacketDefaultDelay.GROUP_KEY, if (groupDelay.mode == -1) "" else groupDelay.encode())
-                        .putInt(RedPacketSettings.KEY_DELAY_MODE, grabDelayMode)
-                        .putInt(
-                            RedPacketSettings.KEY_DELAY_VALUE,
-                            if (grabDelayMode == RedPacketRuleConfig.DELAY_CUSTOM) {
-                                grabDelay.toIntOrNull()?.coerceIn(0, 10000) ?: 0
-                            } else {
-                                0
-                            }
-                        )
-                        .putInt(RedPacketSettings.KEY_DELAY_RANDOM_MIN, randomMinDelay)
-                        .putInt(RedPacketSettings.KEY_DELAY_RANDOM_MAX, randomMaxDelay)
                         .putInt(RedPacketSettings.KEY_REPLY_DELAY_VALUE, (firstReplyDelayMs / 1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                         .putInt(RedPacketSettings.KEY_REPLY_DELAY_UNIT, 1)
                         .putBoolean(RedPacketSettings.KEY_REPLY_CUSTOM_ENABLE, firstReplyDelayMs > 0L)
@@ -12001,7 +12006,6 @@ internal fun RedPacketBindingListPage(
     onBack: () -> Unit,
     onOpenBinding: (List<RedPacketRuleBinding>) -> Unit,
     onAddBinding: () -> Unit,
-    onDeleteBindings: (List<RedPacketRuleBinding>) -> Unit,
     filterTemplateId: String? = null
 ) {
     val context = LocalContext.current
@@ -12326,11 +12330,11 @@ internal fun RedPacketTemplatePage(
 
     PageScaffold(
         title = if (request.editingDefault) "默认抢包设置" else name.ifBlank { "红包规则" },
-        largeTitle = name.ifBlank { "红包模板" },
+        largeTitle = if (request.editingDefault) "默认抢包设置" else name.ifBlank { "红包规则" },
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = "保存模板",
+                primaryText = "保存规则",
                 onPrimaryClick = {
                     val customDelay = if (delayMode == RedPacketRuleConfig.DELAY_CUSTOM) {
                         delayMs.toLongOrNull()?.coerceIn(0L, 600000L) ?: 0L
@@ -12385,7 +12389,6 @@ internal fun RedPacketTemplatePage(
                             inheritFields = inheritFields
                         )
                     )
-                    Toast.makeText(context, "模板已保存", Toast.LENGTH_SHORT).show()
                 },
                 secondaryText = "返回",
                 onSecondaryClick = onBack
@@ -12407,7 +12410,7 @@ internal fun RedPacketTemplatePage(
                     InsetDivider()
                     SwitchRow(
                         checked = enabled,
-                        title = "启用模板",
+                        title = if (request.editingDefault) "启用默认策略" else "启用规则",
                         summary = "关闭后使用该模板的聊天不会自动抢",
                         onCheckedChange = { enabled = it }
                     )
@@ -12732,8 +12735,7 @@ internal fun RedPacketBindingPage(
     request: RedPacketBindingEditorRequest,
     templates: List<RedPacketRuleTemplate>,
     onBack: () -> Unit,
-    onSave: (RedPacketRuleBinding) -> Unit,
-    onDelete: () -> Unit
+    onSave: (RedPacketRuleBinding) -> Unit
 ) {
     val batch = request.batch.size > 1
     val initial = when {
