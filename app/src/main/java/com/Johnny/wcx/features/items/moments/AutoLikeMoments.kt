@@ -168,7 +168,7 @@ object AutoLikeMoments : AutoMomentsBase(),
                 title = { Text("自动点赞") },
                 text = {
                     MomentsSettingsColumn {
-                        MomentsSection("基础设置") {
+                        MomentsSection("基础设置", contentTopSpacing = 6.dp) {
                             MomentsSingleChoice(listOf("黑名单", "白名单"), if (useWhitelist) 1 else 0) { useWhitelist = it == 1 }
                             MomentsEntry(if (useWhitelist) "配置白名单" else "配置黑名单",
                                 "已选 ${if (useWhitelist) whites.size else blacks.size} 人") {
@@ -591,8 +591,24 @@ object AutoLikeMoments : AutoMomentsBase(),
             dispatched
         }
         if (result == null) return
+        // 互动记录只展示中文；原生 API 的原始诊断保留在下方运行日志。
+        // 仅请求已提交不能等同于服务端已确认点赞。
+        val reason = when {
+            result.sent -> "${actionName}请求已提交"
+            result.error != null -> "${actionName}调用异常，结果未知"
+            result.success -> if (action == ACTION_LIKE) "已点赞" else "未点赞"
+            else -> when (result.message) {
+                "snsInfo is null or unsupported" -> "动态对象不可用"
+                "sns table id is unavailable", "snsId unavailable for optimistic like" -> "动态标识不可用"
+                "snsInfo is invalid" -> "动态对象无效"
+                "native like returned false" -> "宿主返回点赞失败"
+                "setLikeFlag failed" -> "本地点赞状态设置失败"
+                "writeSnsInfo failed" -> "动态写入失败"
+                else -> "${actionName}请求发送失败"
+            }
+        }
         MomentsInteractionLedger.record(account, snsTableId, owner, actionName,
-            if (result.sent) "已提交" else if (result.error != null) "结果未知" else if (result.success) "跳过" else "失败", result.message, snsId, WeMomentsApi.momentSummary(snsInfo))
+            if (result.sent) "已提交" else if (result.error != null) "结果未知" else if (result.success) "跳过" else "失败", reason, snsId, WeMomentsApi.momentSummary(snsInfo))
         if (source == "visible" && result.success) handledSnsIds.add(accountSnsKey)
         // 日志只记事实三态，不把 success 当服务端受理判据（原生方法是 void，返回 null 不代表失败）。
         WeLogger.i(TAG, "al.act $source action=${actionLabel(action)} sent=${result.sent} msg=${result.message}")

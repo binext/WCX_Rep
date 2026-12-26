@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Johnny.wcx.ui.content.AlertDialogContent
@@ -43,11 +44,12 @@ internal fun MomentsSettingsColumn(content: @Composable ColumnScope.() -> Unit) 
 }
 
 @Composable
-internal fun MomentsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun MomentsSection(title: String, contentTopSpacing: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 3.dp, top = 3.dp))
         HorizontalDivider(color = WxPalette.textPrimary().copy(alpha = .10f))
+        if (contentTopSpacing > 0.dp) Spacer(Modifier.height(contentTopSpacing))
         content()
     }
 }

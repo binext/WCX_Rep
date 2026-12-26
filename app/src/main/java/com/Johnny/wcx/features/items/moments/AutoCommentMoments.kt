@@ -265,7 +265,7 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
             var liked by remember { mutableStateOf(onlyLiked) }
             AlertDialogContent(title = { Text("自动评论") }, text = {
                 MomentsSettingsColumn {
-                    MomentsSection("基础设置") {
+                    MomentsSection("基础设置", contentTopSpacing = 6.dp) {
                         MomentsSingleChoice(listOf("黑名单", "白名单"), if (white) 1 else 0) { white = it == 1 }
                         MomentsEntry(if (white) "配置白名单" else "配置黑名单",
                             "已选 ${if (white) whites.size else blacks.size} 人") {
