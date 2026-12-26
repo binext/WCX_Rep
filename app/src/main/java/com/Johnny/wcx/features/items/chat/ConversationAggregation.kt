@@ -391,6 +391,16 @@ object ConversationAggregation : ClickableFeature(),
     }
 
     override fun onDisable() {
+        releaseRuntimeResources()
+        // Release materialized rows only for an explicit disable, not a partially initialized enable.
+        releaseAllFolders()
+    }
+
+    override fun onEnableFailed() {
+        releaseRuntimeResources()
+    }
+
+    private fun releaseRuntimeResources() {
         tintGeneration++
         hookedTextClasses.clear()
         hookedTextMethods.clear()
@@ -403,10 +413,6 @@ object ConversationAggregation : ClickableFeature(),
         CustomLocalFriendAvatars.setFolderAvatarSupport(false)
         stopRefreshThread()
 
-        // Release every folder back to the homepage — unmap members and delete all wekit_folder_*
-        // rows — so disabling doesn't leave ghost aggregate conversations behind, exactly as if the
-        // user had deleted every folder. The saved config is left untouched so onEnable can restore.
-        releaseAllFolders()
     }
 
     /**
