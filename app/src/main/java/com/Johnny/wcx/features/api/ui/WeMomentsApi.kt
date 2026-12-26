@@ -52,6 +52,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.LinkedList
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.absolutePathString
@@ -127,6 +128,16 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
             paramTypes(SNS_INFO_CLASS, "int", null, "int")
         }
     }
+    // 双版本静态核查：8.0.80 h6.o 与 8.0.81 e6.m，均为普通评论七参数入口。
+    private val methodSendComment by dexMethod(allowFailure = true) {
+        matcher {
+            declaredClass(classSnsService.clazz)
+            modifiers = Modifier.STATIC
+            paramTypes(SNS_INFO_CLASS, "int", "java.lang.String", "long", "java.lang.String", "boolean", "int")
+            usingStrings("can not add Comment")
+        }
+    }
+
     private val methodCancelLike by dexMethod {
         matcher {
             declaredClass(classSnsService.clazz)
@@ -661,7 +672,30 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
         injectPendingAlbumRepostText(intent, requireSnsUploadTarget = true)
     }
 
+    /** 公用成功入库事件。不在数据库线程读取/解析动态，也不要求开启防撤回。 */
+    fun interface PostStoredListener { fun onStored(snsId: Long) }
+    private val postStoredListeners = CopyOnWriteArrayList<PostStoredListener>()
+    internal fun addPostStoredListener(listener: PostStoredListener) { postStoredListeners.addIfAbsent(listener) }
+    internal fun removePostStoredListener(listener: PostStoredListener) { postStoredListeners.remove(listener) }
+
+    private val methodPostStored by dexMethod(allowFailure = true) {
+        searchPackages("com.tencent.mm.plugin.sns.storage")
+        matcher {
+            paramTypes("long", SNS_INFO_CLASS)
+            returnType("boolean")
+            usingStrings("replaceUserBySnsId")
+        }
+    }
+
     override fun onEnable() {
+        runCatching { methodPostStored.method }.getOrNull()?.hookAfter {
+            if (postStoredListeners.isEmpty() || result != true) return@hookAfter
+            val id = args.getOrNull(0) as? Long ?: return@hookAfter
+            if (id == 0L || id == Long.MAX_VALUE) return@hookAfter
+            postStoredListeners.forEach { listener ->
+                runCatching { listener.onStored(id) }.onFailure { WeLogger.w(TAG, "朋友圈入库监听回调失败", it) }
+            }
+        }
         WeStartActivityApi.addListener(albumRepostDescriptionInjector)
         methodSnsUploadOnCreate.hookBefore {
             val intent = (thisObject as? Activity)?.intent ?: return@hookBefore
@@ -848,6 +882,24 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
 
     fun forceLike(context: WeMomentsContextMenuApi.MomentsContext, sourceScene: Int = 0): ActionResult =
         forceLike(context.snsInfo, sourceScene)
+
+    /** 仅发送普通好友动态评论，不尝试陌生人扩展负载或自动重试。返回值不是服务端确认。 */
+    internal fun comment(snsInfo: Any?, content: String): ActionResult {
+        val text = content.trim()
+        val info = normalizeSnsInfo(snsInfo)
+            ?: return ActionResult(false, false, "动态对象不可用")
+        if (text.isBlank() || !isValidSnsInfo(info)) return ActionResult(false, false, "无效动态或评论")
+        val method = runCatching { methodSendComment.method }.getOrNull()
+            ?: return ActionResult(false, false, "原生评论入口未定位")
+        return runCatching {
+            val raw = method.invoke(null, info, 2, text, 0L, "", false, 1)
+            if (raw is Boolean && !raw) ActionResult(false, false, "宿主返回失败")
+            else ActionResult(true, true, "评论请求已提交")
+        }.getOrElse { error ->
+            WeLogger.w(TAG, "朋友圈原生评论调用异常", error)
+            ActionResult(false, false, "评论调用异常，结果未知", error)
+        }
+    }
 
     fun unlike(snsInfo: Any?): ActionResult {
         val normalized = normalizeSnsInfo(snsInfo)

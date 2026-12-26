@@ -60,11 +60,11 @@ internal data class MomentsInteractionRules(
 /** 当前账号当日预算与展示日志分别持久化；清记录不清预算。 */
 internal object MomentsInteractionLedger {
     private fun key(account: String) = "moments_interaction_records_$account"
-    private fun counter(account: String) = "moments_like_daily_$account"
+    private fun counter(account: String, action: String) = "moments_${action}_daily_$account"
 
     @Synchronized
-    fun reserve(account: String, owner: String, limit: Int): String? = runCatching {
-        val k = counter(account)
+    fun reserve(account: String, owner: String, limit: Int, action: String = "like"): String? = runCatching {
+        val k = counter(account, action)
         val date = LocalDate.now().toString()
         val old = JSONObject(WePrefs.getStringOrDef(k, "{}"))
         val counts = if (old.optString("date") == date) old.getJSONObject("counts") else JSONObject()
@@ -77,9 +77,9 @@ internal object MomentsInteractionLedger {
     }.getOrNull()
 
     @Synchronized
-    fun release(account: String, owner: String, date: String) {
+    fun release(account: String, owner: String, date: String, action: String = "like") {
         runCatching {
-            val k = counter(account)
+            val k = counter(account, action)
             val old = JSONObject(WePrefs.getStringOrDef(k, "{}"))
             if (old.optString("date") != date) return
             val counts = old.getJSONObject("counts")
@@ -88,6 +88,27 @@ internal object MomentsInteractionLedger {
             WePrefs.putString(k, old.toString())
         }
     }
+
+    /** 先落盘再发送；不允许日志清空、重启或超时造成重复评论。只清理已落在启用水位前的 ID。 */
+    @Synchronized
+    fun claimComment(account: String, snsId: Long, created: Long, watermark: Long): Boolean = runCatching {
+        val k = "moments_comment_claims_$account"
+        val old = JSONObject(WePrefs.getStringOrDef(k, "{}"))
+        val id = snsId.toString()
+        if (old.has(id)) return false
+        val keys = old.keys().asSequence().toList()
+        keys.filter { old.optLong(it, Long.MAX_VALUE) <= watermark }.forEach { old.remove(it) }
+        if (old.length() >= 10000) return false
+        old.put(id, created)
+        val encoded = old.toString()
+        WePrefs.putString(k, encoded)
+        WePrefs.getString(k) == encoded
+    }.getOrDefault(false)
+
+    @Synchronized
+    fun hasCommentClaim(account: String, snsId: Long): Boolean = runCatching {
+        JSONObject(WePrefs.getStringOrDef("moments_comment_claims_$account", "{}")).has(snsId.toString())
+    }.getOrDefault(true)
 
     @Synchronized
     fun record(account: String, id: String, owner: String, action: String, status: String, reason: String) {

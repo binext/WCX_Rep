@@ -719,6 +719,16 @@ object AutoLikeMoments : AutoMomentsBase(),
         }
     }
 
+    /** 评论联动复用点赞规则、预算和唯一队列；关闭点赞或取消赞模式时绝不绕过。 */
+    internal fun requestLinkedLike(account: String, snsId: Long) {
+        if (!isActive || !isEnabled || account != WeApi.selfWxId || currentAction != ACTION_LIKE) return
+        enqueue("moment:$snsId") {
+            if (currentAction != ACTION_LIKE || account != WeApi.selfWxId) return@enqueue
+            val fresh = WeMomentsApi.getSnsInfoBySnsId(snsId) ?: return@enqueue
+            processSnsInfo(fresh, "linked")
+        }
+    }
+
     private fun processSnsInfoAsync(snsInfo: Any, source: String) {
         val id = WeMomentsApi.getSnsNumericId(snsInfo) ?: return
         enqueue("moment:$id") {
