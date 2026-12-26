@@ -8147,7 +8147,8 @@ internal data class GroupMemberPickerRequest(
 internal data class RedPacketTemplateEditorRequest(
     val index: Int,
     val template: RedPacketRuleTemplate,
-    val canDelete: Boolean
+    val canDelete: Boolean,
+    val editingDefault: Boolean = false
 )
 
 internal data class RedPacketBindingEditorRequest(

@@ -11033,7 +11033,8 @@ private data class ScopedDelayDraft(
     val mode: Int = -1,
     val fixed: String = "0",
     val min: String = "0",
-    val max: String = "0"
+    val max: String = "0",
+    val inheritedMode: Int = 0
 ) {
     fun encode() = when (mode) {
         RedPacketRuleConfig.DELAY_CUSTOM -> "$mode,$fixed,0,0"
@@ -11052,8 +11053,12 @@ private fun scopedDelayDraft(raw: String, fallback: ScopedDelayDraft): ScopedDel
 private fun ScopedDelayRows(title: String, draft: ScopedDelayDraft, update: (ScopedDelayDraft) -> Unit) {
     PopupOptionRow(
         title = title,
-        summary = if (draft.mode == -1) "跟随共享默认规则" else redPacketDelayModeLabel(draft.mode),
-        options = listOf(OptionItem("跟随共享默认规则", -1)) + redPacketDelayModeOptions(true),
+        summary = when (if (draft.mode == -1) draft.inheritedMode else draft.mode) {
+            RedPacketRuleConfig.DELAY_RANDOM -> "${draft.min}～${draft.max} ms"
+            RedPacketRuleConfig.DELAY_CUSTOM -> "${draft.fixed} ms"
+            else -> "无额外延迟"
+        },
+        options = listOf(OptionItem("保留当前默认值", -1)) + redPacketDelayModeOptions(true),
         currentValue = draft.mode,
         onValueChanged = { update(draft.copy(mode = it)) }
     )
@@ -11147,7 +11152,11 @@ internal fun RedPacketMiuixPage(
     var grabDelayMode by remember {
         mutableStateOf(redPacketDelayModeFromPrefs(sp))
     }
-    val delayFallback = ScopedDelayDraft(-1, redPacketDelayMillisFromPrefs(sp).coerceIn(0L, 10000L).toString(), grabRandomMinDelay, grabRandomMaxDelay)
+    val compatibilityTemplate = templates.firstOrNull { it.id == defaultTemplateId }
+    val effectiveDefault = h.Hchat.hooks.items.payment.core.RedPacketRuleResolver.defaultRule(
+        RedPacketSettings(context.classLoader, context), templates
+    )
+    val delayFallback = ScopedDelayDraft(-1, effectiveDefault.delayMs.toString(), effectiveDefault.randomMinMs.toString(), effectiveDefault.randomMaxMs.toString(), effectiveDefault.delayMode)
     var privateDelay by remember { mutableStateOf(scopedDelayDraft(sp.getString(RedPacketDefaultDelay.PRIVATE_KEY, "").orEmpty(), delayFallback)) }
     var groupDelay by remember { mutableStateOf(scopedDelayDraft(sp.getString(RedPacketDefaultDelay.GROUP_KEY, "").orEmpty(), delayFallback)) }
     var picker by remember { mutableStateOf<ContactPickerRequest?>(null) }
@@ -11164,7 +11173,15 @@ internal fun RedPacketMiuixPage(
     var showOther by remember { mutableStateOf(false) }
     var managedTemplateId by remember { mutableStateOf<String?>(null) }
     var persistedBindings by remember { mutableStateOf(bindings) }
-    val listState = rememberLazyListState()
+    val advancedTitle = when {
+        showFilters -> "过滤与限制"
+        showReplies -> "领取后回复"
+        showNotifications -> "通知与播报"
+        showOther -> "其他高级设置"
+        else -> null
+    }
+    fun closeAdvanced() { showFilters = false; showReplies = false; showNotifications = false; showOther = false }
+    val listState = key(advancedTitle) { rememberLazyListState() }
     val scrollBehavior = MiuixScrollBehavior()
     fun persistRules(
         nextTemplates: List<RedPacketRuleTemplate> = templates,
@@ -11221,6 +11238,7 @@ internal fun RedPacketMiuixPage(
         editingReplyStepsForGroup != null -> ({ editingReplyStepsForGroup = null })
         showListManager -> ({ showListManager = false; managedTemplateId = null })
         showTemplateManager -> ({ showTemplateManager = false })
+        advancedTitle != null -> ({ closeAdvanced() })
         else -> null
     }
     RegisterSettingsBackHandler(innerRouteBack)
@@ -11243,7 +11261,7 @@ internal fun RedPacketMiuixPage(
                         } else {
                             templates + updated
                         }
-                        val nextDefault = defaultTemplateId
+                        val nextDefault = if (request.editingDefault) updated.id else defaultTemplateId
                             .takeIf { id -> next.any { it.id == id } }
                             ?: ""
                         templates = next
@@ -11279,7 +11297,7 @@ internal fun RedPacketMiuixPage(
                 RedPacketBindingPage(
                     context = context,
                     request = request,
-                    templates = templates,
+                    templates = templates.filterNot { it.id.startsWith("wcx_default_snapshot_") },
                     onBack = { bindingEditor = null },
                     onSave = { updated ->
                         val targets = request.batch.ifEmpty { listOf(request.binding) }
@@ -11347,7 +11365,7 @@ internal fun RedPacketMiuixPage(
             }
             RedPacketRoute.TemplateManager -> {
                 RedPacketTemplateListPage(
-                    templates = templates,
+                    templates = templates.filterNot { it.id.startsWith("wcx_default_snapshot_") },
                     bindings = bindings,
                     onManageChats = { id ->
                         managedTemplateId = id
@@ -11355,7 +11373,7 @@ internal fun RedPacketMiuixPage(
                     },
                     onBack = { showTemplateManager = false },
                     onOpenTemplate = { index, template ->
-                        templateEditor = RedPacketTemplateEditorRequest(index, template, canDelete = true)
+                        templateEditor = RedPacketTemplateEditorRequest(templates.indexOfFirst { it.id == template.id }, template, canDelete = true)
                     },
                     onAddTemplate = {
                         templateEditor = RedPacketTemplateEditorRequest(
@@ -11435,13 +11453,14 @@ internal fun RedPacketMiuixPage(
                 )
             }
             RedPacketRoute.Main -> PageScaffold(
-        title = provider.title(),
-        largeTitle = provider.title(),
+        title = advancedTitle ?: provider.title(),
+        largeTitle = advancedTitle ?: provider.title(),
         scrollBehavior = scrollBehavior,
         bottomBar = {
             BottomActionBar(
-                primaryText = "保存设置",
+                primaryText = if (advancedTitle == null) "保存设置" else "完成",
                 onPrimaryClick = save@{
+                    if (advancedTitle != null) { closeAdvanced(); return@save }
                     if (!privateDelay.valid() || !groupDelay.valid()) {
                         Toast.makeText(context, "请检查私聊或群聊延迟范围", Toast.LENGTH_SHORT).show()
                         return@save
@@ -11518,7 +11537,7 @@ internal fun RedPacketMiuixPage(
                     Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
                 },
                 secondaryText = "返回",
-                onSecondaryClick = onBack
+                onSecondaryClick = { if (advancedTitle != null) closeAdvanced() else onBack() }
             )
         }
     ) { padding ->
@@ -11530,119 +11549,64 @@ internal fun RedPacketMiuixPage(
                 bottom = padding.calculateBottomPadding() + 84.dp
             )
         ) {
-            item { StatsCard(sp) }
-            item { SmallTitle(text = "核心功能") }
-            item {
-                SettingsCard {
-                    SwitchRow(sp, RedPacketSettings.KEY_ENABLE, "自动抢红包", "总开关即时生效；其他设置请保存", false)
-                    InsetDivider()
-                    OptionRow(
-                        sp = sp,
-                        key = RedPacketSettings.KEY_GRAB_MODE,
-                        title = "抢包模式",
-                        options = optionItems("打开红包页面" to 0, "静默抢包（后台）" to 1),
-                        defaultValue = RedPacketSettings.DEFAULT_GRAB_MODE
-                    )
-                    InsetDivider()
-                    SwitchRow(sp, RedPacketSettings.KEY_SKIP_SELF, "跳过自己的红包", "不会抢自己发出的红包", false)
-                    InsetDivider()
-                    SwitchRow(
-                        sp,
-                        RedPacketSettings.KEY_BLOCK_NEW_GROUP_ENABLE,
-                        "自动屏蔽新进群",
-                        "新群自动加入适用聊天，并默认关闭该群抢红包",
-                        false
-                    )
-                    InsetDivider()
-                    SwitchRow(sp, RedPacketSettings.KEY_AUTO_CLOSE, "自动关闭页面", "抢完或失败后自动收起红包页", false)
-                    InsetDivider()
-                    PopupOptionRow(
-                        title = "共享默认延迟",
-                        summary = redPacketDelayModeLabel(grabDelayMode),
-                        options = redPacketDelayModeOptions(includeRandom = true),
-                        currentValue = grabDelayMode,
-                        onValueChanged = { mode ->
-                            grabDelayMode = mode
-                            if (mode == RedPacketRuleConfig.DELAY_FIXED) grabDelay = "0"
+            if (advancedTitle == null) {
+                item { StatsCard(sp) }
+                item { SmallTitle(text = "基础设置") }
+                item {
+                    SettingsCard {
+                        SwitchRow(sp, RedPacketSettings.KEY_ENABLE, "自动抢红包", "总开关即时生效；编辑项目完成后请保存", false)
+                        InsetDivider()
+                        SwitchRow(sp, RedPacketSettings.KEY_BLOCK_NEW_GROUP_ENABLE, "新群保护", "新进群明确关闭领取，恢复默认需手动选择", false)
+                        InsetDivider()
+                        SwitchRow(sp, RedPacketSettings.KEY_AUTO_CLOSE, "自动关闭页面", "抢完或失败后自动收起红包页", false)
+                    }
+                }
+                item { SmallTitle(text = "默认抢包设置") }
+                item {
+                    SettingsCard {
+                        if (compatibilityTemplate == null) {
+                            OptionRow(sp, RedPacketSettings.KEY_GRAB_MODE, "抢包方式",
+                                optionItems("打开红包页面" to 0, "静默抢包（后台）" to 1), RedPacketSettings.DEFAULT_GRAB_MODE)
+                            InsetDivider()
+                            SwitchRow(sp, RedPacketSettings.KEY_SKIP_SELF, "跳过自己的红包", "不会抢自己发出的红包", false)
+                        } else {
+                            SelectRow("默认策略配置", "编辑实际沿用的默认策略；原个性化规则不变") {
+                                val original = compatibilityTemplate
+                                val isSnapshot = original.id.startsWith("wcx_default_snapshot_")
+                                val draft = if (isSnapshot) original else original.copy(
+                                    id = "wcx_default_snapshot_" + System.currentTimeMillis(), name = "默认抢包设置"
+                                )
+                                templateEditor = RedPacketTemplateEditorRequest(
+                                    if (isSnapshot) templates.indexOfFirst { it.id == original.id } else templates.size,
+                                    draft, canDelete = false, editingDefault = true
+                                )
+                            }
                         }
-                    )
-                    if (grabDelayMode == RedPacketRuleConfig.DELAY_CUSTOM) {
                         InsetDivider()
-                        NumberInputRow("自定义延迟", "单位 ms，保存后生效", grabDelay) { grabDelay = it }
-                    } else if (grabDelayMode == RedPacketRuleConfig.DELAY_RANDOM) {
+                        ScopedDelayRows("私聊红包延迟", privateDelay) { privateDelay = it }
                         InsetDivider()
-                        NumberInputRow("最小延迟", "单位 ms，保存后生效", grabRandomMinDelay) { grabRandomMinDelay = it }
+                        ScopedDelayRows("群聊红包延迟", groupDelay) { groupDelay = it }
                         InsetDivider()
-                        NumberInputRow("最大延迟", "单位 ms，不能小于最小延迟", grabRandomMaxDelay) { grabRandomMaxDelay = it }
+                        SelectRow("过滤与限制", if (listMode == 0) "全部领取范围" else "已配置名单") { showFilters = true }
+                        InsetDivider()
+                        SelectRow("领取后回复", if (effectiveDefault.replyMode != RedPacketRuleConfig.REPLY_OFF || replyEnabled) "已配置" else "未配置") { showReplies = true }
+                        InsetDivider()
+                        SelectRow("通知与播报", "领取结果、铃声与播报") { showNotifications = true }
+                    }
+                }
+                item { SmallTitle(text = "个性化设置") }
+                item {
+                    SettingsCard {
+                        SelectRow("个性化规则", "${templates.count { !it.id.startsWith("wcx_default_snapshot_") }} 条规则") { showTemplateManager = true }
+                        InsetDivider()
+                        SelectRow("聊天规则管理", "查看全部好友、群聊及有效规则") { showListManager = true }
+                        InsetDivider()
+                        SelectRow("其他高级设置", "兼容选项") { showOther = true }
                     }
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "默认延迟（未绑定个性化规则的聊天）") }
-            item {
-                SettingsCard {
-                    ScopedDelayRows("私聊红包延迟", privateDelay) { privateDelay = it }
-                    InsetDivider()
-                    ScopedDelayRows("群聊红包延迟", groupDelay) { groupDelay = it }
-                }
-            }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "规则管理") }
-            item {
-                SettingsCard {
-                    SelectRow(
-                        title = "个性化规则",
-                        summary = if (templates.isEmpty()) "暂无模板，进入后添加不同群的抢包策略" else "${templates.size} 个模板，进入后新增或修改",
-                        onClick = { showTemplateManager = true }
-                    )
-                    InsetDivider()
-                    SelectRow(
-                        title = "聊天规则管理",
-                        summary = if (bindings.isEmpty()) "暂无适用聊天，未命中时走默认规则" else "${bindings.size} 个聊天，进入后分配模板",
-                        onClick = { showListManager = true }
-                    )
-                    InsetDivider()
-                    SelectRow(
-                        title = "默认规则",
-                        summary = describeRedPacketDefaultTemplate(defaultTemplateId, templates),
-                        onClick = {
-                            val options = listOf(
-                                OptionItem(
-                                    label = "旧版全局设置",
-                                    value = -1,
-                                    summary = "未命中适用聊天时继续使用下方全局设置"
-                                )
-                            ) + templates.mapIndexed { index, template ->
-                                OptionItem(
-                                    label = template.name.ifBlank { "模板 ${index + 1}" },
-                                    value = index,
-                                    summary = describeRedPacketTemplate(template)
-                                )
-                            }
-                            val current = templates.indexOfFirst { it.id == defaultTemplateId }
-                            optionPicker = OptionPickerRequest(
-                                title = "默认规则",
-                                options = options,
-                                currentValue = current.takeIf { it >= 0 } ?: -1,
-                                onSelected = { selected ->
-                                    val nextDefault = if (selected.value in templates.indices) {
-                                        templates[selected.value].id
-                                    } else {
-                                        ""
-                                    }
-                                    defaultTemplateId = nextDefault
-                                    persistRules(nextDefaultTemplateId = nextDefault)
-                                    optionPicker = null
-                                }
-                            )
-                        }
-                    )
-                }
-            }
-            item {
-                SettingsCard {
-                    ActionRow("过滤规则", if (showFilters) "收起" else "展开设置") { showFilters = !showFilters }
-                }
-            }
             if (showFilters) {
+            if (compatibilityTemplate != null) item { EmptyText("名单是全局限制；默认策略中覆盖的关键词以默认策略配置为准。") }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "过滤规则") }
             item {
                 SettingsCard {
@@ -11696,12 +11660,8 @@ internal fun RedPacketMiuixPage(
                 }
             }
             }
-            item {
-                SettingsCard {
-                    ActionRow("领取后回复与变量", if (showReplies) "收起" else "展开设置") { showReplies = !showReplies }
-                }
-            }
             if (showReplies) {
+            if (compatibilityTemplate != null) item { EmptyText("此处为共享回复基础值，默认策略若已覆盖回复，请在默认策略配置中修改。") }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "模板变量") }
             item {
                 SettingsCard {
@@ -11749,12 +11709,8 @@ internal fun RedPacketMiuixPage(
                 }
             }
             }
-            item {
-                SettingsCard {
-                    ActionRow("通知与播报", if (showNotifications) "收起" else "展开设置") { showNotifications = !showNotifications }
-                }
-            }
             if (showNotifications) {
+            if (compatibilityTemplate != null) item { EmptyText("此处为共享通知基础值，默认策略已覆盖的通知请在默认策略配置中修改。") }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "通知提醒") }
             item {
                 SettingsCard {
@@ -11884,11 +11840,6 @@ internal fun RedPacketMiuixPage(
                 }
             }
             }
-            item {
-                SettingsCard {
-                    ActionRow("其他高级选项", if (showOther) "收起" else "展开设置") { showOther = !showOther }
-                }
-            }
             if (showOther) {
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "假红包兼容") }
             item {
@@ -11995,7 +11946,7 @@ internal fun RedPacketBindingListPage(
         bindings.forEach { b ->
             if (b.targetId !in rows) rows[b.targetId] = ContactOption(
                 b.targetId, b.label.ifBlank { b.targetId },
-                h.Hchat.hooks.items.payment.core.RedPacketParser.isGroupTalker(b.targetId), "", ""
+                h.Hchat.hooks.items.payment.detect.RedPacketParser.isGroupTalker(b.targetId), "", ""
             )
         }
         rows.values.map { contact ->
@@ -12292,7 +12243,7 @@ internal fun RedPacketTemplatePage(
     }
 
     PageScaffold(
-        title = name.ifBlank { "红包模板" },
+        title = if (request.editingDefault) "默认抢包设置" else name.ifBlank { "红包规则" },
         largeTitle = name.ifBlank { "红包模板" },
         scrollBehavior = scrollBehavior,
         bottomBar = {
@@ -12370,7 +12321,7 @@ internal fun RedPacketTemplatePage(
             item { SmallTitle(text = "模板") }
             item {
                 SettingsCard {
-                    InputRow("模板名称", "例如：慢抢红包群、只抢口令红包", name) { name = it }
+                    if (!request.editingDefault) InputRow("规则名称", "例如：慢抢红包群、只抢口令红包", name) { name = it }
                     InsetDivider()
                     SwitchRow(
                         checked = enabled,
