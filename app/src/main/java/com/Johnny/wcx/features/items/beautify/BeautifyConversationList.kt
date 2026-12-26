@@ -241,6 +241,8 @@ object BeautifyConversationList : ClickableFeature() {
         // 正常点击/长按仍交给微信；纯色写入转为卡片内着色。返回保护优先，阻止旧点击色覆盖。
         View::class.java.getDeclaredMethod("setBackgroundColor", Int::class.javaPrimitiveType!!).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
+            // 两个原处理分支都只接受 ListView 的直接会话行；无关 View 直接放行。
+            if (!isActive || Looper.myLooper() != Looper.getMainLooper() || row.parent !is ListView) return@hookBefore
             if (shouldProtectBackground(row)) {
                 logBlockedBackground()
                 result = null
@@ -250,6 +252,8 @@ object BeautifyConversationList : ClickableFeature() {
         }
         View::class.java.getDeclaredMethod("setBackgroundDrawable", Drawable::class.java).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
+            // 两个原处理分支都只接受 ListView 的直接会话行；无关 View 直接放行。
+            if (!isActive || Looper.myLooper() != Looper.getMainLooper() || row.parent !is ListView) return@hookBefore
             val drawable = args[0]
             val color = (drawable as? ColorDrawable)?.color
                 ?: if (drawable == null) Color.TRANSPARENT else return@hookBefore

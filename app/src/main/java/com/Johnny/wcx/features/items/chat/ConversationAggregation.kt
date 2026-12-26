@@ -349,6 +349,7 @@ object ConversationAggregation : ClickableFeature(),
         hookedTextClasses.clear()
         hookedTextMethods.clear()
         hookedItemDrawMethods.clear()
+        hookedItemDrawClasses.clear()
         WeDatabaseListenerApi.addListener(this)
         WeStartActivityApi.addListener(this)
         WeConversationContextMenuApi.addProvider(this)
@@ -408,6 +409,7 @@ object ConversationAggregation : ClickableFeature(),
         hookedTextClasses.clear()
         hookedTextMethods.clear()
         hookedItemDrawMethods.clear()
+        hookedItemDrawClasses.clear()
         WeDatabaseListenerApi.removeListener(this)
         WeStartActivityApi.removeListener(this)
         WeConversationContextMenuApi.removeProvider(this)
@@ -1557,6 +1559,8 @@ object ConversationAggregation : ClickableFeature(),
 
     /** 已 hook 的实际 dispatchDraw 方法（包括继承同一实现的多个 View 类）。 */
     private val hookedItemDrawMethods = java.util.Collections.synchronizedSet(java.util.HashSet<java.lang.reflect.Method>())
+    // 记录真正识别出的会话列表及归拢行类，不让继承同一绘制方法的无关页面遍历 View 树。
+    private val hookedItemDrawClasses = java.util.concurrent.CopyOnWriteArraySet<Class<*>>()
 
     /**
      * bind 阶段（getView 后）识别归拢虚拟行：找内部 NoMeasuredTextView 摘要控件，
@@ -1611,27 +1615,39 @@ object ConversationAggregation : ClickableFeature(),
 
     /** 首次遇到某 Item 根类时 hook 其 dispatchDraw(after)：子 View（含灰色摘要）画完后叠加彩色 */
     private fun ensureItemDispatchDrawHook(cls: Class<*>) {
-        if (!isActive) return
-        runCatching {
-            val method = cls.getMethod("dispatchDraw", android.graphics.Canvas::class.java)
-            if (!hookedItemDrawMethods.add(method)) return
-            try {
-                method.hookTintAfter {
-                    val list = thisObject as? ViewGroup ?: return@hookTintAfter
-                    runCatching {
-                        for (i in 0 until list.childCount) {
-                            val row = list.getChildAt(i)
-                            if (row is ViewGroup) tintFolderTitleByText(row)
+        if (!isActive || cls in hookedItemDrawClasses) return
+        // 与 hookTintAfter 使用同一把可重入锁，避免注册失败时另一线程误登记目标类。
+        synchronized(unhooks) {
+            if (!isActive || cls in hookedItemDrawClasses) return
+            runCatching {
+                val method = cls.getMethod("dispatchDraw", android.graphics.Canvas::class.java)
+                if (!hookedItemDrawMethods.add(method)) {
+                    // 不同具体类可以继承同一方法：复用已有 Hook，但仍登记该目标类。
+                    hookedItemDrawClasses.add(cls)
+                    return
+                }
+                try {
+                    method.hookTintAfter {
+                        val list = thisObject as? ViewGroup ?: return@hookTintAfter
+                        val type = list.javaClass
+                        if (type !in hookedItemDrawClasses &&
+                            hookedItemDrawClasses.none { it.isAssignableFrom(type) }) return@hookTintAfter
+                        runCatching {
+                            for (i in 0 until list.childCount) {
+                                val row = list.getChildAt(i)
+                                if (row is ViewGroup) tintFolderTitleByText(row)
+                            }
                         }
                     }
+                } catch (error: Throwable) {
+                    hookedItemDrawMethods.remove(method)
+                    throw error
                 }
-            } catch (error: Throwable) {
-                hookedItemDrawMethods.remove(method)
-                throw error
+                hookedItemDrawClasses.add(cls)
+                WeLogger.i(TAG, "ItemDispatchDraw hook: ${cls.name}")
+            }.onFailure {
+                WeLogger.w(TAG, "ItemDispatchDraw hook fail", it)
             }
-            WeLogger.i(TAG, "ItemDispatchDraw hook: ${cls.name}")
-        }.onFailure {
-            WeLogger.w(TAG, "ItemDispatchDraw hook fail", it)
         }
     }
 
