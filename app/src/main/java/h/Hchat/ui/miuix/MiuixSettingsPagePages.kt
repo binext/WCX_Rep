@@ -8931,10 +8931,10 @@ internal fun redPacketBindingFromContact(
         id = existing?.id ?: RedPacketRuleConfig.bindingKey(targetId),
         targetId = targetId,
         label = existing?.label?.takeIf { it.isNotBlank() } ?: option.label.ifBlank { targetId },
-        enabled = existing?.enabled ?: false,
-        templateId = existing?.templateId ?: if (templates.size == 1) templates.first().id else "",
-        customRules = false,
-        overrideRule = null
+        enabled = existing?.enabled ?: true,
+        templateId = existing?.templateId.orEmpty(),
+        customRules = existing?.customRules ?: false,
+        overrideRule = existing?.overrideRule
     )
 }
 
@@ -8952,9 +8952,7 @@ internal fun normalizedRedPacketBinding(binding: RedPacketRuleBinding): RedPacke
         id = RedPacketRuleConfig.bindingKey(targetId),
         targetId = targetId,
         label = binding.label.ifBlank { targetId },
-        templateId = binding.templateId.trim(),
-        customRules = false,
-        overrideRule = null
+        templateId = binding.templateId.trim()
     )
 }
 
@@ -8979,9 +8977,7 @@ internal fun upsertRedPacketBindings(
         } else {
             normalized.copy(
                 id = old.id,
-                enabled = old.enabled,
-                label = old.label.ifBlank { normalized.label },
-                templateId = old.templateId.ifBlank { normalized.templateId }
+                label = normalized.label.ifBlank { old.label }
             )
         }
     }

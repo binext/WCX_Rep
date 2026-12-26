@@ -11282,28 +11282,20 @@ internal fun RedPacketMiuixPage(
                     templates = templates,
                     onBack = { bindingEditor = null },
                     onSave = { updated ->
-                        if (request.batch.size > 1) {
-                            // 批量添加：把这一页选的启用状态/模板统一应用到整批
-                            val normalized = request.batch.map { item ->
-                                normalizedRedPacketBinding(item).copy(
-                                    enabled = updated.enabled,
-                                    templateId = updated.templateId
-                                )
-                            }
-                            val next = upsertRedPacketBindings(bindings, normalized)
-                            bindings = next
-                            persistRules(nextBindings = next)
-                        } else {
-                            val normalized = normalizedRedPacketBinding(updated)
-                            val base = if (request.index in bindings.indices) {
-                                bindings.toMutableList().also { it.removeAt(request.index) }
-                            } else {
-                                bindings
-                            }
-                            val next = upsertRedPacketBindings(base, listOf(normalized))
-                            bindings = next
-                            persistRules(nextBindings = next)
+                        val targets = request.batch.ifEmpty { listOf(request.binding) }
+                        // 明确的“恢复默认”不需要写入绑定；关闭/指定规则则直接按选择覆盖。
+                        val replacements = targets.map { item ->
+                            normalizedRedPacketBinding(item).copy(
+                                enabled = updated.enabled,
+                                templateId = updated.templateId,
+                                customRules = if (request.batch.isEmpty()) updated.customRules else false,
+                                overrideRule = if (request.batch.isEmpty()) updated.overrideRule else null
+                            )
                         }
+                        val changedIds = replacements.mapTo(hashSetOf()) { it.targetId }
+                        val explicit = replacements.filter { !it.enabled || it.templateId.isNotBlank() || it.customRules }
+                        val next = upsertRedPacketBindings(bindings.filterNot { it.targetId in changedIds }, explicit)
+                        persistRules(nextBindings = next)
                         bindingEditor = null
                     },
                     onDelete = {
@@ -11329,7 +11321,7 @@ internal fun RedPacketMiuixPage(
                                 templates = templates,
                                 existing = findRedPacketBinding(bindings, it.contact.id)
                             ).let { binding ->
-                                managedTemplateId?.let { binding.copy(templateId = it) } ?: binding
+                                managedTemplateId?.let { binding.copy(templateId = it, customRules = false, overrideRule = null) } ?: binding
                             }
                         }
                         if (additions.size == 1) {
@@ -12761,8 +12753,26 @@ internal fun RedPacketBindingPage(
     onSave: (RedPacketRuleBinding) -> Unit,
     onDelete: () -> Unit
 ) {
-    var enabled by remember(request) { mutableStateOf(request.binding.enabled) }
-    var templateId by remember(request) { mutableStateOf(request.binding.templateId) }
+    val batch = request.batch.size > 1
+    val initial = when {
+        batch -> null // 混合选择必须明确指定操作，不能使用第一条聊天的状态。
+        !request.binding.enabled -> "off"
+        request.binding.customRules -> "legacy"
+        request.binding.templateId.isBlank() -> "default"
+        else -> "template:" + request.binding.templateId
+    }
+    var choice by remember(request) { mutableStateOf(initial) }
+    var confirm by remember(request) { mutableStateOf(false) }
+    fun submit() {
+        val value = choice ?: return
+        val chosenId = value.removePrefix("template:")
+        onSave(request.binding.copy(
+            enabled = value != "off",
+            templateId = if (value.startsWith("template:")) chosenId else if (value == "legacy" || value == "off") request.binding.templateId else "",
+            customRules = value == "legacy" || (value == "off" && request.binding.customRules),
+            overrideRule = if (value == "legacy" || value == "off") request.binding.overrideRule else null
+        ))
+    }
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
     val isBatch = request.batch.size > 1
@@ -12777,19 +12787,8 @@ internal fun RedPacketBindingPage(
             BottomActionBar(
                 primaryText = if (isBatch) "保存并应用" else "保存聊天",
                 onPrimaryClick = {
-                    onSave(
-                        request.binding.copy(
-                            enabled = enabled,
-                            templateId = templateId,
-                            customRules = false,
-                            overrideRule = null
-                        )
-                    )
-                    Toast.makeText(
-                        context,
-                        if (isBatch) "已为 " + request.batch.size + " 个聊天应用设置" else "适用聊天已保存",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (choice == null) Toast.makeText(context, "请选择要应用的规则", Toast.LENGTH_SHORT).show()
+                    else confirm = true
                 },
                 secondaryText = "返回",
                 onSecondaryClick = onBack
@@ -12821,51 +12820,54 @@ internal fun RedPacketBindingPage(
                         InsetDivider()
                         InfoRow("ID", request.binding.targetId)
                     }
-                    InsetDivider()
-                    SwitchRow(
-                        checked = enabled,
-                        title = "启用",
-                        summary = if (isBatch) "关闭后这些聊天不会按模板自动抢红包"
-                        else "关闭后这个聊天不会按模板自动抢红包",
-                        onCheckedChange = { enabled = it }
-                    )
                 }
             }
-            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "模板") }
+            item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "生效规则") }
             item {
                 SettingsCard {
                     OptionChoiceRow(
-                        item = OptionItem("跟随默认规则", -1, "启用后按默认规则或旧版全局设置抢红包"),
-                        selected = templateId.isBlank(),
-                        onClick = { templateId = "" }
+                        item = OptionItem("跟随默认设置", -1, "移除独立绑定，按私聊或群聊默认策略执行"),
+                        selected = choice == "default",
+                        onClick = { choice = "default" }
                     )
-                    if (templates.isNotEmpty()) InsetDivider()
-                    templates.forEachIndexed { index, template ->
-                        OptionChoiceRow(
-                            item = OptionItem(
-                                label = template.name.ifBlank { "模板 ${index + 1}" },
-                                value = index,
-                                summary = describeRedPacketTemplate(template)
-                            ),
-                            selected = templateId == template.id,
-                            onClick = { templateId = template.id }
-                        )
-                        if (index < templates.lastIndex) InsetDivider()
+                    InsetDivider()
+                    OptionChoiceRow(
+                        item = OptionItem("禁止抢红包", -2, "明确关闭所选聊天，不影响其他聊天"),
+                        selected = choice == "off",
+                        onClick = { choice = "off" }
+                    )
+                    if (!isBatch && request.binding.customRules) {
+                        InsetDivider()
+                        OptionChoiceRow(OptionItem("保留原专属设置", -3), choice == "legacy") { choice = "legacy" }
                     }
-                }
-            }
-            if (request.canDelete) {
-                item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "操作") }
-                item {
-                    SettingsCard {
-                        ActionRow("移除适用聊天", "移除后该聊天回到默认规则") {
-                            onDelete()
-                            Toast.makeText(context, "适用聊天已移除", Toast.LENGTH_SHORT).show()
-                        }
+                    templates.forEachIndexed { index, template ->
+                        InsetDivider()
+                        OptionChoiceRow(
+                            item = OptionItem(template.name.ifBlank { "规则 ${index + 1}" }, index,
+                                if (template.enabled) describeRedPacketTemplate(template) else "规则已停用 · 不会领取"),
+                            selected = choice == "template:" + template.id,
+                            onClick = { choice = "template:" + template.id }
+                        )
                     }
                 }
             }
         }
+    }
+    if (confirm) {
+        WindowDialog(
+            show = true,
+            title = "确认应用规则",
+            onDismissRequest = { confirm = false },
+            content = {
+                Column {
+                    Text(if (choice == "default") "恢复默认后，原来关闭的聊天也可能重新领取红包，请确认。" else "将更改 ${request.batch.size.coerceAtLeast(1)} 个聊天的规则，请确认。")
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(text = "取消", onClick = { confirm = false }, modifier = Modifier.weight(1f))
+                        TextButton(text = "确认应用", onClick = { confirm = false; submit() }, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        )
     }
 }
 
