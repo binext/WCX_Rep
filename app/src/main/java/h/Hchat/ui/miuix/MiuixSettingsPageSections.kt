@@ -6539,7 +6539,7 @@ internal fun GroupLeaveMonitorMiuixPage(
     }
     fun closeDetail() { showNoticeStyle = false; showJoinContent = false; showLeftContent = false; showReplyAdvanced = false }
     var addedMediaType by remember(detailTitle) { mutableStateOf("") }
-    val listState = key(detailTitle) { rememberLazyListState() }
+    val detailListStates = remember { mutableMapOf<String?, LazyListState>() }
     val groupEditorListStates = remember { mutableMapOf<String, LazyListState>() }
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -6567,11 +6567,25 @@ internal fun GroupLeaveMonitorMiuixPage(
     }
     RegisterSettingsBackHandler(innerBack)
 
+    // 深度和详情标题随路由一同保存，避免返回时使用新页面的实时状态计算动画方向。
+    val routeDepth = when (route) {
+        GroupLeaveRoute.Main -> if (detailTitle == null) 0 else 1
+        GroupLeaveRoute.GroupManager -> 1
+        GroupLeaveRoute.TemplateManager -> if (showGroupManager) 2 else 1
+        GroupLeaveRoute.BatchTemplateBinding -> 1 +
+            (if (showGroupManager) 1 else 0) + (if (showTemplateManager) 1 else 0)
+        is GroupLeaveRoute.TemplateEditor -> if (showGroupManager) 3 else 2
+        is GroupLeaveRoute.GroupEditor -> 2
+        else -> if (detailTitle != null || showGroupManager) 2 else 1
+    }
     SettingsRouteTransition(
-        targetState = route,
+        targetState = Triple(route, routeDepth, detailTitle),
         label = "GroupLeaveRouteTransition",
-        depthOf = { it.depth() }
-    ) { currentRoute ->
+        depthOf = { it.second },
+        horizontalOnSameDepth = false
+    ) { (currentRoute, _, pageDetail) ->
+        val detailTitle = pageDetail
+        val listState = detailListStates.getOrPut(pageDetail) { LazyListState() }
         when (currentRoute) {
             is GroupLeaveRoute.ContactPicker -> {
                 val request = currentRoute.request
@@ -6845,7 +6859,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                 }
             }
             }
-            if ((leaveNoticeEnabled || inviteNoticeEnabled) && showNoticeStyle) {
+            if ((leaveNoticeEnabled || inviteNoticeEnabled) && detailTitle == "提醒消息样式") {
                 item {
                     SettingsCard {
                     if (leaveNoticeEnabled) {
@@ -6902,7 +6916,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                 }
             }
             }
-            if (replyEnabled && showJoinContent) {
+            if (replyEnabled && detailTitle == "默认进群回复") {
                 item { SmallTitle(text = "进群回复内容") }
                 item {
                     SettingsCard {
@@ -6955,7 +6969,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                     }
                 }
             }
-            if (replyEnabled && showLeftContent) {
+            if (replyEnabled && detailTitle == "默认退群回复") {
                 item { SmallTitle(text = "退群回复内容") }
                 item {
                     SettingsCard {
@@ -7008,7 +7022,7 @@ internal fun GroupLeaveMonitorMiuixPage(
                     }
                 }
             }
-            if (replyEnabled && showReplyAdvanced) {
+            if (replyEnabled && detailTitle == "发送方式与延迟") {
                 item { SmallTitle(text = "共享发送方式与延迟") }
                 item {
                     SettingsCard {
@@ -11291,7 +11305,7 @@ internal fun RedPacketMiuixPage(
         else -> null
     }
     fun closeAdvanced() { showFilters = false; showReplies = false; showNotifications = false; showOther = false }
-    val listState = key(advancedTitle) { rememberLazyListState() }
+    val detailListStates = remember { mutableMapOf<String?, LazyListState>() }
     val scrollBehavior = MiuixScrollBehavior()
     fun persistRules(
         nextTemplates: List<RedPacketRuleTemplate> = templates,
@@ -11364,11 +11378,23 @@ internal fun RedPacketMiuixPage(
     }
     RegisterSettingsBackHandler(innerRouteBack)
 
+    // 深度和详情标题随路由一同保存，避免返回时使用新页面的实时状态计算动画方向。
+    val routeDepth = when (route) {
+        RedPacketRoute.Main -> if (advancedTitle == null) 0 else 1
+        RedPacketRoute.TemplateManager -> 1
+        RedPacketRoute.ListManager -> if (showTemplateManager) 2 else 1
+        is RedPacketRoute.TemplateEditor -> if (showTemplateManager) 2 else 1
+        is RedPacketRoute.BindingEditor, is RedPacketRoute.RuleContactPicker -> if (showTemplateManager) 3 else 2
+        else -> if (advancedTitle == null) 1 else 2
+    }
     SettingsRouteTransition(
-        targetState = route,
+        targetState = Triple(route, routeDepth, advancedTitle),
         label = "RedPacketRouteTransition",
-        depthOf = { it.depth() }
-    ) { currentRoute ->
+        depthOf = { it.second },
+        horizontalOnSameDepth = false
+    ) { (currentRoute, _, pageDetail) ->
+        val advancedTitle = pageDetail
+        val listState = detailListStates.getOrPut(pageDetail) { LazyListState() }
         when (currentRoute) {
             is RedPacketRoute.TemplateEditor -> {
                 val request = currentRoute.request
@@ -11705,7 +11731,7 @@ internal fun RedPacketMiuixPage(
                     }
                 }
             }
-            if (showFilters) {
+            if (advancedTitle == "过滤与限制") {
             if (compatibilityTemplate != null) item { EmptyText("名单是全局限制；默认策略中覆盖的关键词以默认策略配置为准。") }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "过滤规则") }
             item {
@@ -11760,7 +11786,7 @@ internal fun RedPacketMiuixPage(
                 }
             }
             }
-            if (showReplies) {
+            if (advancedTitle == "领取后回复") {
             if (compatibilityTemplate != null) item { EmptyText("此处为共享回复基础值，默认策略若已覆盖回复，请在默认策略配置中修改。") }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "模板变量") }
             item {
@@ -11809,7 +11835,7 @@ internal fun RedPacketMiuixPage(
                 }
             }
             }
-            if (showNotifications) {
+            if (advancedTitle == "通知与播报") {
             if (compatibilityTemplate != null) item { EmptyText("此处为共享通知基础值，默认策略已覆盖的通知请在默认策略配置中修改。") }
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "通知提醒") }
             item {
@@ -11940,7 +11966,7 @@ internal fun RedPacketMiuixPage(
                 }
             }
             }
-            if (showOther) {
+            if (advancedTitle == "其他高级设置") {
             item { SmallTitle(modifier = Modifier.padding(top = 10.dp), text = "假红包兼容") }
             item {
                 SettingsCard {

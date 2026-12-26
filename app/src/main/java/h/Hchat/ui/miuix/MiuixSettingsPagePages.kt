@@ -5396,19 +5396,19 @@ internal fun InputRow(
     onValueChange: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text(text = title, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-        Text(text = summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+        Text(text = title, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+        Text(text = summary, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             textStyle = TextStyle(
-                color = MiuixTheme.colorScheme.onSurface,
+                color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface,
                 fontSize = 14.sp
             ),
             minLines = minLines,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(MiuixTheme.colorScheme.secondaryVariant)
+                .background(if (LocalWcxRuleStyle.current) WxPalette.pageBackground() else MiuixTheme.colorScheme.secondaryVariant)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         )
     }
@@ -5845,9 +5845,9 @@ internal fun VariableInputRow(
         }
     }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text(text = title, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+        Text(text = title, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
         if (summary.isNotBlank()) {
-            Text(text = summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+            Text(text = summary, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
         }
         BasicTextField(
             value = fieldValue,
@@ -5856,13 +5856,13 @@ internal fun VariableInputRow(
                 onValueChange(it.text)
             },
             textStyle = TextStyle(
-                color = MiuixTheme.colorScheme.onSurface,
+                color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface,
                 fontSize = 14.sp
             ),
             minLines = minLines,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(MiuixTheme.colorScheme.secondaryVariant)
+                .background(if (LocalWcxRuleStyle.current) WxPalette.pageBackground() else MiuixTheme.colorScheme.secondaryVariant)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         )
         VariableChipRow(
@@ -6864,7 +6864,7 @@ internal fun ContactFilterChip(
         label = "ContactFilterPressScale"
     )
     val background = if (selected) {
-        MiuixTheme.colorScheme.primary.copy(alpha = if (visualPressed) 0.88f else 1f)
+        (if (LocalWcxRuleStyle.current) WxPalette.Primary else MiuixTheme.colorScheme.primary).copy(alpha = if (visualPressed) 0.88f else 1f)
     } else {
         MiuixTheme.colorScheme.onSurface.copy(alpha = if (visualPressed) 0.18f else 0.06f)
     }
@@ -6911,7 +6911,7 @@ internal fun PickerSectionHeader(
         Text(
             modifier = Modifier.weight(1f),
             text = text,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontWeight = FontWeight.Medium
         )
     }
@@ -6948,14 +6948,23 @@ internal fun SelectRow(title: String, summary: String, onClick: () -> Unit) {
 }
 
 @Composable
+private fun RulePickerCard(radius: Dp, content: @Composable () -> Unit) {
+    if (LocalWcxRuleStyle.current) {
+        SettingsCard { content() }
+    } else {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+            cornerRadius = radius
+        ) { content() }
+    }
+}
+
+@Composable
 internal fun MessageBlockLabelListCard(
     label: MessageBlockLabelOption,
     onClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-        cornerRadius = 14.dp
-    ) {
+    RulePickerCard(14.dp) {
         var pressed by remember { mutableStateOf(false) }
         val pressFeedbackColor = rememberPressFeedbackColor(pressed)
         Row(
@@ -6982,14 +6991,14 @@ internal fun MessageBlockLabelListCard(
                 )
             }
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(text = label.name, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+                Text(text = label.name, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
                 Text(
                     text = "${label.contactIds.size} 人",
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 12.sp
                 )
             }
-            Text(text = "›", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 22.sp)
+            Text(text = "›", color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 22.sp)
         }
     }
 }
@@ -7006,10 +7015,7 @@ internal fun MessageBlockContactListCard(
     } else {
         option.id + " · " + row.labelNames.joinToString(" / ")
     }
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-        cornerRadius = 14.dp
-    ) {
+    RulePickerCard(14.dp) {
         MessageBlockContactRow(
             option = option,
             summary = summary,
@@ -7041,8 +7047,8 @@ internal fun MessageBlockContactRow(
     ) {
         ContactAvatar(option)
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(text = option.label, color = MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-            Text(text = summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+            Text(text = option.label, color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+            Text(text = summary, color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
         }
         SelectionMark(selected = selected, multiSelect = true)
     }
@@ -7055,10 +7061,7 @@ internal fun ContactListCard(
     multiSelect: Boolean,
     onClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-        cornerRadius = 14.dp
-    ) {
+    RulePickerCard(14.dp) {
         ContactRow(
             option = option,
             selected = selected,
@@ -7076,10 +7079,7 @@ internal fun FavoriteListCard(
     onPreview: (String) -> Unit,
     onClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-        cornerRadius = 8.dp
-    ) {
+    RulePickerCard(8.dp) {
         var pressed by remember { mutableStateOf(false) }
         val pressFeedbackColor = rememberPressFeedbackColor(pressed)
         Row(
@@ -7097,7 +7097,7 @@ internal fun FavoriteListCard(
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(
                     text = item.displayTitle(),
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = if (LocalWcxRuleStyle.current) WxPalette.textPrimary() else MiuixTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Medium,
                     fontSize = 16.sp,
                     maxLines = 2,
@@ -7105,7 +7105,7 @@ internal fun FavoriteListCard(
                 )
                 Text(
                     text = item.displaySummary(),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = if (LocalWcxRuleStyle.current) WxPalette.textSecondary() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -7378,7 +7378,14 @@ internal fun SelectionMark(selected: Boolean, multiSelect: Boolean) {
         modifier = Modifier.size(30.dp),
         contentAlignment = Alignment.Center
     ) {
-        Checkbox(
+        if (LocalWcxRuleStyle.current) {
+            androidx.compose.material3.Checkbox(
+                checked = selected, onCheckedChange = null,
+                colors = androidx.compose.material3.CheckboxDefaults.colors(
+                    checkedColor = WxPalette.Primary, uncheckedColor = WxPalette.textSecondary()
+                )
+            )
+        } else Checkbox(
             modifier = Modifier.size(22.dp),
             state = if (selected) ToggleableState.On else ToggleableState.Off,
             onClick = null
@@ -7484,18 +7491,20 @@ internal fun BottomBarButton(text: String, modifier: Modifier, filled: Boolean, 
         if (filled) {
             com.Johnny.wcx.ui.content.Button(
                 onClick = onClick, modifier = modifier,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                     containerColor = WxPalette.Primary, contentColor = Color.White
                 )
-            ) { androidx.compose.material3.Text(text) }
+            ) { androidx.compose.material3.Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
         } else {
             com.Johnny.wcx.ui.content.TextButton(
                 onClick = onClick, modifier = modifier,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                 colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                    containerColor = WxPalette.cardBackground(), contentColor = WxPalette.textPrimary()
+                    containerColor = WxPalette.cardBackground(), contentColor = if (text == "删除") WxPalette.Danger else WxPalette.textPrimary()
                 ),
                 border = androidx.compose.foundation.BorderStroke(1.dp, WxPalette.divider())
-            ) { androidx.compose.material3.Text(text) }
+            ) { androidx.compose.material3.Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
         }
         return
     }
