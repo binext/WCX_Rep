@@ -1332,6 +1332,50 @@ object WeMomentsApi : ApiFeature(), IResolveDex {
         }.getOrElse { false }
     }
 
+    /** 记录旧版可能保存有符号、无符号或 sns_table_ 前缀的服务端 ID。 */
+    internal fun parseMomentId(raw: String): Long? {
+        val value = raw.removePrefix("sns_table_")
+        return (value.toLongOrNull() ?: value.toULongOrNull()?.toLong())?.takeIf { it != 0L && it != Long.MAX_VALUE }
+    }
+
+    /** 保留原生空白处详情页参数；不要求调用方持有列表 View。 */
+    internal fun nativeMomentDetailIntent(owner: String, localId: String, snsId: Long? = null): Intent =
+        Intent().setClassName(PackageNames.WECHAT, "${PackageNames.WECHAT}.plugin.sns.ui.SnsCommentDetailUI")
+            .putExtra("INTENT_TALKER", owner).putExtra("INTENT_SNS_LOCAL_ID", localId)
+            .putExtra("INTENT_FROMGALLERY", false).putExtra("INTENT_NEED_RPT_FEED", true)
+            .apply { if (snsId != null) putExtra("INTENT_SNSID", snsId) }
+
+    internal fun momentDetailIntent(id: Long, expectedOwner: String): Intent? = runCatching {
+        val info = getSnsInfoBySnsId(id) ?: return null
+        val owner = getOwnerWxId(info)?.takeIf { it.isNotBlank() && it == expectedOwner } ?: return null
+        if (getSnsNumericId(info) != id || isAd(info) || isDieItem(info) || isWaitPost(info)) return null
+        val normalized = normalizeSnsInfo(info) ?: return null
+        val localId = normalized.reflekt().firstMethodOrNull { name = "getLocalid"; parameters(); superclass() }?.invoke() as? String
+        val verified = localId?.takeIf { it.startsWith("sns_table_") } ?: "sns_table_" + java.lang.Long.toUnsignedString(id)
+        nativeMomentDetailIntent(owner, verified, id)
+    }.getOrNull()
+
+    internal fun openMomentDetail(context: Context, id: Long?, expectedOwner: String): Boolean {
+        if (id == null || expectedOwner.isBlank()) return false
+        return runCatching {
+            val intent = momentDetailIntent(id, expectedOwner) ?: return false
+            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    internal fun momentSummary(info: Any?): String {
+        val proto = getTimelineProto(info) ?: return "动态内容不可用"
+        val text = proto.contentDesc.orEmpty().trim().replace(Regex("\\s+"), " ")
+        if (text.isNotBlank()) return text.take(100)
+        val obj = proto.contentObj ?: return "动态内容不可用"
+        val title = obj.title.orEmpty().trim()
+        if (title.isNotBlank()) return title.take(100)
+        val kind = h.Hchat.hooks.api.sns.SnsContentTypes.classify(obj.type)
+        return kind.label + if (obj.mediaList.isNotEmpty()) " · ${obj.mediaList.size} 项" else "动态"
+    }
+
     fun getSnsInfoBySnsId(snsId: Long): Any? {
         if (snsId == 0L) return null
         return runCatching {

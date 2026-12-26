@@ -11,7 +11,11 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -186,7 +190,7 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
             if (proto.contentDesc.orEmpty().contains(AntiMomentsDelete.INTERCEPT_MARKER)) return@enqueue
             if (Kind.POST.name !in policy(owner).events || !eligible(account, owner, proto.createTime.toLong())) return@enqueue
             if (active(account, token)) publish(account, owner, Kind.POST, "post:$snsId",
-                proto.createTime.toLong(), proto.contentDesc.orEmpty())
+                proto.createTime.toLong(), proto.contentDesc.orEmpty(), snsId, owner, WeMomentsApi.momentSummary(info))
         }
     }
 
@@ -248,7 +252,7 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
             if (kind.name !in selected || !active(account, token)) return@enqueue
             val eventKey = if (event.type == 2) "comment:${event.snsId}:${event.commentId}"
                 else "like:${event.snsId}:${event.actor}:${event.time}"
-            publish(account, event.actor, kind, eventKey, event.time, if (event.type == 2) content(eventEntry).orEmpty() else "")
+            publish(account, event.actor, kind, eventKey, event.time, if (event.type == 2) content(eventEntry).orEmpty() else "", event.snsId, owner, WeMomentsApi.momentSummary(info))
         }
     }
 
@@ -283,13 +287,13 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
         WePrefs.getString(k) == raw
     }.getOrDefault(false)
 
-    private fun publish(account: String, actor: String, kind: Kind, eventId: String, eventTime: Long, text: String) {
+    private fun publish(account: String, actor: String, kind: Kind, eventId: String, eventTime: Long, text: String, snsId: Long, owner: String, summary: String) {
         if (!isActive || !isEnabled || WeApi.selfWxId != account || actor !in targets || kind.name !in policy(actor).events) return
         val context = HostInfo.application
         val nm = manager()
         val p = policy(actor)
         if (!claim(account, eventId, eventTime)) return
-        fun log(status: String) = notificationRecord(account, actor, kind.label, status)
+        fun log(status: String) = notificationRecord(account, actor, kind.label, status, snsId, owner, summary)
         if (!nm.areNotificationsEnabled()) { log("系统通知权限关闭"); return }
         val channel = ensureChannel(p.play, p.vibrate)
         if (nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) { log("通知渠道关闭"); return }
@@ -310,8 +314,8 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
             return
         }
         val id = ("$account:$eventId").hashCode()
-        val intent = Intent().setClassName(HostInfo.packageName,
-            if (kind == Kind.POST) "com.tencent.mm.plugin.sns.ui.improve.ImproveSnsTimelineUI" else "com.tencent.mm.plugin.sns.ui.SnsMsgUI")
+        val intent = (WeMomentsApi.momentDetailIntent(snsId, owner) ?: Intent().setClassName(HostInfo.packageName,
+            if (kind == Kind.POST) "com.tencent.mm.plugin.sns.ui.improve.ImproveSnsTimelineUI" else "com.tencent.mm.plugin.sns.ui.SnsMsgUI"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val display = WeDatabaseApi.getFriend(actor)?.displayName.orEmpty().ifBlank { actor }
@@ -325,57 +329,104 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
     }
 
     @Synchronized
-    private fun notificationRecord(account: String, actor: String, kind: String, status: String) {
+    private fun notificationRecord(account: String, actor: String, kind: String, status: String, snsId: Long, owner: String, summary: String) {
         runCatching {
             val key = "moments_notification_records_$account"
             val old = org.json.JSONArray(WePrefs.getStringOrDef(key, "[]"))
-            val name = WeDatabaseApi.getFriend(actor)?.displayName.orEmpty().ifBlank { actor }
-            val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
-            val next = org.json.JSONArray().put("$time  $name\n$kind · $status")
+            val next = org.json.JSONArray().put(JSONObject().put("time", System.currentTimeMillis()).put("actor", actor)
+                .put("owner", owner).put("action", kind).put("status", status).put("snsId", snsId.toString()).put("summary", summary.take(120)))
             for (i in 0 until minOf(old.length(), 199)) next.put(old.get(i))
             WePrefs.putString(key, next.toString())
         }
     }
 
     private fun showRecords(context: ComponentActivity) {
-        showComposeDialog(context) {
-            val key = "moments_notification_records_${WeApi.selfWxId}"
-            var entries by remember { mutableStateOf(runCatching {
+        val account = WeApi.selfWxId
+        val key = "moments_notification_records_$account"
+        showMomentsHistory(context, "通知记录", account, false, {
+            runCatching {
                 val a = org.json.JSONArray(WePrefs.getStringOrDef(key, "[]"))
-                List(a.length()) { a.optString(it) }
-            }.getOrDefault(emptyList())) }
-            AlertDialogContent(title = { Text("通知记录") }, text = {
-                DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                    if (entries.isEmpty()) Text("暂无记录")
-                    entries.forEach { Text(it) }
+                List(a.length()) { i ->
+                    val o = a.optJSONObject(i)
+                    if (o == null) MomentsHistoryRow(0, "", "", "", "", "", "", "", a.optString(i))
+                    else MomentsHistoryRow(o.optLong("time"), o.optString("actor"), o.optString("owner"), o.optString("action"),
+                        o.optString("status"), "", o.optString("snsId"), o.optString("summary"))
                 }
-            }, dismissButton = { TextButton({ WePrefs.remove(key); entries = emptyList() }) { Text("清空") } },
-                confirmButton = { Button(onClick = onDismiss) { Text("关闭") } })
+            }.getOrDefault(emptyList())
+        }, { WePrefs.remove(key) })
+    }
+
+    private fun editPolicy(context: ComponentActivity, name: String, original: Policy, independent: Boolean, save: (Policy?) -> Unit) {
+        showComposeDialog(context) {
+            var p by remember { mutableStateOf(original) }
+            var own by remember { mutableStateOf(independent) }
+            AlertDialogContent(title = { Text(name) }, text = {
+                MomentsSettingsColumn {
+                    MomentsSwitch("使用独立设置", own, description = "关闭时沿用默认提醒规则") { own = it }
+                    if (own) {
+                        MomentsSection("提醒事件") {
+                            Kind.entries.forEach { kind ->
+                                MomentsSwitch(kind.label, kind.name in p.events) { checked ->
+                                    p = p.copy(events = if (checked) p.events + kind.name else p.events - kind.name)
+                                }
+                            }
+                        }
+                        MomentsSection("通知方式") {
+                            MomentsSwitch("通知栏提醒", p.bar) { p = p.copy(bar = it) }
+                            MomentsSwitch("通知铃声", p.play) { p = p.copy(play = it) }
+                            MomentsSwitch("振动", p.vibrate, enabled = p.bar) { p = p.copy(vibrate = it) }
+                        }
+                        MomentsSection("时间") { MomentsTimeEntry(context, p.start, p.end) { a,b -> p = p.copy(start = a,end = b) } }
+                    }
+                }
+            }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = {
+                Button({
+                    if (own && !MomentsInteractionRules.validRange(p.start, p.end)) { showToast("请输入有效时段"); return@Button }
+                    save(if (own) p else null); onDismiss()
+                }) { Text("确定") }
+            })
         }
     }
 
-    private fun editPolicy(context: ComponentActivity, name: String, original: Policy, save: (Policy?) -> Unit) {
+    private fun manageFriends(context: ComponentActivity, current: Set<String>, raw: String, defaults: Policy,
+        save: (Set<String>, String) -> Unit) {
         showComposeDialog(context) {
-            var p by remember { mutableStateOf(original) }
-            AlertDialogContent(title = { Text(name) }, text = {
-                DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                    Kind.entries.forEach { kind -> Row {
-                        Checkbox(kind.name in p.events, { checked -> p = p.copy(events = if (checked) p.events + kind.name else p.events - kind.name) })
-                        Text(kind.label, Modifier.padding(top = 12.dp))
-                    } }
-                    Row { Checkbox(p.bar, { p = p.copy(bar = it) }); Text("通知栏", Modifier.padding(top = 12.dp)) }
-                    Row { Checkbox(p.play, { p = p.copy(play = it) }); Text("通知铃声", Modifier.padding(top = 12.dp)) }
-                    Row { Checkbox(p.vibrate, { p = p.copy(vibrate = it) }, enabled = p.bar); Text("振动（通知栏）", Modifier.padding(top = 12.dp)) }
-                    TextField(p.start, { p = p.copy(start = it.take(5)) }, label = { Text("开始 HH:mm") })
-                    TextField(p.end, { p = p.copy(end = it.take(5)) }, label = { Text("结束 HH:mm") })
-                    TextButton({ save(null); onDismiss() }) { Text("恢复全局设置") }
+            var selected by remember { mutableStateOf(current) }
+            var json by remember { mutableStateOf(raw) }
+            var query by remember { mutableStateOf("") }
+            val contacts = remember { WeDatabaseApi.getFriends().associateBy { it.wxId } }
+            val shown = selected.sortedBy { contacts[it]?.displayName ?: it }.filter {
+                query.isBlank() || (contacts[it]?.displayName ?: it).contains(query, ignoreCase = true)
+            }
+            AlertDialogContent(title = { Text("关注好友 · ${selected.size} 人") }, text = {
+                Column {
+                    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("搜索好友") })
+                    MomentsEntry("添加或调整关注好友", "选择") {
+                        showComposeDialog(context) {
+                            ContactsSelector(title = "关注好友", contacts = contacts.values.toList(),
+                                initialSelectedWxIds = selected, confirmLabel = "确定", onDismiss = onDismiss) {
+                                selected = it
+                                json = JSONObject(json).apply { keys().asSequence().toList().filter { id -> id !in selected }.forEach { remove(it) } }.toString()
+                                onDismiss()
+                            }
+                        }
+                    }
+                    if (shown.isEmpty()) Text("暂无匹配的关注好友")
+                    LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                        items(shown, key = { it }) { id ->
+                            val name = contacts[id]?.displayName.orEmpty().ifBlank { id }
+                            val o = runCatching { JSONObject(json).optJSONObject(id) }.getOrNull()
+                            val policy = decodePolicy(o, defaults)
+                            MomentsEntry(name, if (o == null) "默认设置" else "独立设置",
+                                if (o == null) null else "${policy.events.size} 类事件 · ${if (policy.play) "响铃" else "静音"}") {
+                                editPolicy(context, name, policy, o != null) { updated ->
+                                    json = JSONObject(json).apply { if (updated == null) remove(id) else put(id, encodePolicy(updated)) }.toString()
+                                }
+                            }
+                        }
+                    }
                 }
-            }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = {
-                Button(onClick = {
-                    if (!MomentsInteractionRules.validRange(p.start, p.end)) { showToast("请输入有效时段"); return@Button }
-                    save(p); onDismiss()
-                }) { Text("保存") }
-            })
+            }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = { Button({ save(selected, json); onDismiss() }) { Text("确定") } })
         }
     }
 
@@ -392,56 +443,37 @@ object MomentsNotification : ClickableFeature(), WeMomentsApi.PostStoredListener
             var finish by remember { mutableStateOf(until) }
             var preview by remember { mutableStateOf(showText) }
             AlertDialogContent(title = { Text("通知提醒") }, text = {
-                DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                    AppearanceSettingsSection("关注好友") {
-                        AppearanceSettingsEntry("选择关注好友", "已选择 ${selected.size} 人") {
-                            showComposeDialog(context) {
-                                ContactsSelector(title = "关注好友", contacts = WeDatabaseApi.getFriends(),
-                                    initialSelectedWxIds = selected, confirmLabel = "保存", onDismiss = onDismiss) {
-                                    selected = it; onDismiss()
-                                }
+                MomentsSettingsColumn {
+                    MomentsSection("关注管理") {
+                        val overrideCount = runCatching { JSONObject(localOverrides).keys().asSequence().count { it in selected } }.getOrDefault(0)
+                        MomentsEntry("关注好友", "${selected.size} 人", "$overrideCount 人使用独立设置") {
+                            manageFriends(context, selected, localOverrides, Policy(events, notifyBar, play, vibrate, begin, finish)) { ids, json ->
+                                selected = ids; localOverrides = json
                             }
                         }
                     }
-                    AppearanceSettingsSection("好友独立设置") {
-                        selected.sorted().forEach { id ->
-                            val name = WeDatabaseApi.getFriend(id)?.displayName.orEmpty().ifBlank { id }
-                            val o = runCatching { JSONObject(localOverrides).optJSONObject(id) }.getOrNull()
-                            AppearanceSettingsEntry(name, if (o == null) "沿用全局" else "独立设置") {
-                                editPolicy(context, name, decodePolicy(o, Policy(events, notifyBar, play, vibrate, begin, finish))) { updated ->
-                                    val map = JSONObject(localOverrides)
-                                    if (updated == null) map.remove(id) else map.put(id, encodePolicy(updated))
-                                    localOverrides = map.toString()
-                                }
-                            }
-                        }
-                    }
-                    AppearanceSettingsSection("提醒事件") {
+                    MomentsSection("默认提醒事件") {
                         Kind.entries.forEach { kind ->
-                            Row {
-                                Checkbox(kind.name in events, { checked ->
-                                    events = if (checked) events + kind.name else events - kind.name
-                                })
-                                Text(kind.label, Modifier.padding(top = 12.dp))
+                            MomentsSwitch(kind.label, kind.name in events) { checked ->
+                                events = if (checked) events + kind.name else events - kind.name
                             }
                         }
+                        MomentsSwitch("关联动态排除已知自动互动", onlyManual) { onlyManual = it }
                     }
-                    AppearanceSettingsSection("通知方式") {
-                        Row { Checkbox(notifyBar, { notifyBar = it }); Text("通知栏提醒", Modifier.padding(top = 12.dp)) }
-                        Row { Checkbox(onlyManual, { onlyManual = it }); Text("关联动态排除已知自动互动", Modifier.padding(top = 12.dp)) }
-                        Row { Checkbox(play, { play = it }); Text("通知铃声", Modifier.padding(top = 12.dp)) }
-                        Row { Checkbox(vibrate, { vibrate = it }, enabled = notifyBar); Text("振动（通知栏）", Modifier.padding(top = 12.dp)) }
-                        Row { Checkbox(preview, { preview = it }); Text("显示动态或评论正文", Modifier.padding(top = 12.dp)) }
-                        AppearanceSettingsEntry("系统通知及铃声设置", "在对应渠道选择铃声、重要程度及权限") {
+                    MomentsSection("默认提醒方式") {
+                        MomentsSwitch("通知栏提醒", notifyBar) { notifyBar = it }
+                        MomentsSwitch("通知铃声", play) { play = it }
+                        MomentsSwitch("振动", vibrate, enabled = notifyBar) { vibrate = it }
+                        MomentsSwitch("显示动态或评论正文", preview) { preview = it }
+                        MomentsEntry("系统通知及铃声设置", "打开") {
                             val channel = ensureChannel(play, vibrate)
                             runCatching { context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, HostInfo.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel)) }
                                 .onFailure { showToast("无法打开通知设置") }
                         }
-                        TextField(begin, { begin = it.take(5) }, label = { Text("开始 HH:mm") }, modifier = Modifier.fillMaxWidth())
-                        TextField(finish, { finish = it.take(5) }, label = { Text("结束 HH:mm（空为不限）") }, modifier = Modifier.fillMaxWidth())
                     }
-                    AppearanceSettingsEntry("通知记录", "查看提醒及通知权限状态") { showRecords(context) }
+                    MomentsSection("时间") { MomentsTimeEntry(context, begin, finish) { a,b -> begin = a; finish = b } }
+                    MomentsSection("提醒记录") { MomentsEntry("通知记录", "查看") { showRecords(context) } }
                 }
             }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = {
                 Button(onClick = {

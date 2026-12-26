@@ -147,7 +147,7 @@ internal object MomentsInteractionLedger {
     }.getOrDefault(true)
 
     @Synchronized
-    fun record(account: String, id: String, owner: String, action: String, status: String, reason: String) {
+    fun record(account: String, id: String, owner: String, action: String, status: String, reason: String, snsId: Long? = null, summary: String = "") {
         if (account.isBlank()) return
         runCatching {
             val arr = JSONArray(WePrefs.getStringOrDef(key(account), "[]"))
@@ -157,21 +157,20 @@ internal object MomentsInteractionLedger {
                     r.optString("status") == status && r.optString("reason") == reason) return
             }
             val out = JSONArray().put(JSONObject().put("time", System.currentTimeMillis())
-                .put("id", id).put("owner", owner).put("action", action).put("status", status).put("reason", reason))
+                .put("id", id).put("snsId", snsId?.toString().orEmpty()).put("owner", owner).put("action", action).put("status", status).put("reason", reason).put("summary", summary.take(120)))
             for (i in 0 until minOf(arr.length(), 299)) out.put(arr.get(i))
             WePrefs.putString(key(account), out.toString())
         }
     }
 
     @Synchronized
-    fun records(account: String): List<String> = runCatching {
+    fun records(account: String): List<MomentsHistoryRow> = runCatching {
         val arr = JSONArray(WePrefs.getStringOrDef(key(account), "[]"))
-        val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
         List(arr.length()) { i ->
             val r = arr.getJSONObject(i)
             val owner = r.optString("owner")
-            val name = com.Johnny.wcx.features.api.core.WeDatabaseApi.getFriend(owner)?.displayName.orEmpty().ifBlank { owner }
-            "${fmt.format(java.util.Date(r.optLong("time")))}  ${r.optString("action")} · ${r.optString("status")}\n$name  ${r.optString("reason")}\n动态 ID：${r.optString("id")}"
+            MomentsHistoryRow(r.optLong("time"), owner, owner, r.optString("action"), r.optString("status"),
+                r.optString("reason"), r.optString("snsId").ifBlank { r.optString("id") }, r.optString("summary"))
         }
     }.getOrDefault(emptyList())
 

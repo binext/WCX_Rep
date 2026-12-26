@@ -117,12 +117,7 @@ object OpenDetailsOnItemClick : SwitchFeature(), IResolveDex {
                 }.self.makeAccessible()
         }
 
-        activity.startActivity(Intent {
-            setClassName(PackageNames.WECHAT, DETAIL_UI)
-            putExtra("INTENT_TALKER", getUserNameMethod.invoke(snsInfo) as? String)
-            putExtra("INTENT_SNS_LOCAL_ID", localId)
-            putExtra("INTENT_FROMGALLERY", false)
-            putExtra("INTENT_NEED_RPT_FEED", true)
-        })
+        val owner = getUserNameMethod.invoke(snsInfo) as? String ?: return
+        activity.startActivity(com.Johnny.wcx.features.api.ui.WeMomentsApi.nativeMomentDetailIntent(owner, localId))
     }
 }

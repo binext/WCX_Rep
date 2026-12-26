@@ -154,8 +154,8 @@ object AutoLikeMoments : AutoMomentsBase(),
             var action by remember { mutableIntStateOf(currentAction) }
             var delayInput by remember { mutableStateOf(actionDelayMs.toString()) }
             var useWhitelist by remember { mutableStateOf(momentsUseWhitelist) }
-            var whitelistCount by remember { mutableStateOf(momentsWhitelist.size) }
-            var blacklistCount by remember { mutableStateOf(momentsBlacklist.size) }
+            var whites by remember { mutableStateOf(momentsWhitelist) }
+            var blacks by remember { mutableStateOf(momentsBlacklist) }
             var optimistic by remember { mutableStateOf(optimisticEnabled) }
             var blocked by remember { mutableStateOf(blockedWords) }
             var allowed by remember { mutableStateOf(allowedWords) }
@@ -168,133 +168,38 @@ object AutoLikeMoments : AutoMomentsBase(),
             AlertDialogContent(
                 title = { Text("自动点赞") },
                 text = {
-                    DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        AppearanceSettingsSection("点赞范围") {
-                            AppearanceSettingsSegments(
-                                options = listOf("黑名单", "白名单"),
-                                selectedIndex = if (useWhitelist) 1 else 0,
-                            ) { useWhitelist = it == 1 }
-                            AppearanceSettingsEntry(
-                                title = if (useWhitelist) "配置白名单" else "配置黑名单",
-                                description = "已选 ${if (useWhitelist) whitelistCount else blacklistCount} 个联系人 · 点击编辑",
-                                onClick = {
-                                    val regularContacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups()
-                                    val currentList = if (useWhitelist) momentsWhitelist else momentsBlacklist
-
-                                    showComposeDialog(context) {
-                                        ContactsSelector(
-                                            title = if (useWhitelist) "选择白名单" else "选择黑名单",
-                                            contacts = regularContacts,
-                                            initialSelectedWxIds = currentList,
-                                            confirmLabel = "保存",
-                                            onDismiss = onDismiss
-                                        ) { selectedIds ->
-                                            if (useWhitelist) {
-                                                momentsWhitelist = selectedIds
-                                                whitelistCount = selectedIds.size
-                                            } else {
-                                                momentsBlacklist = selectedIds
-                                                blacklistCount = selectedIds.size
-                                            }
-                                            showToast("已保存 ${selectedIds.size} 个联系人, 重启微信以使更改生效")
-                                            onDismiss()
-                                        }
+                    MomentsSettingsColumn {
+                        MomentsSection("基础设置") {
+                            AppearanceSettingsSegments(listOf("黑名单", "白名单"), if (useWhitelist) 1 else 0) { useWhitelist = it == 1 }
+                            MomentsEntry(if (useWhitelist) "配置白名单" else "配置黑名单",
+                                "已选 ${if (useWhitelist) whites.size else blacks.size} 人") {
+                                showComposeDialog(context) {
+                                    ContactsSelector(title = "选择好友", contacts = WeDatabaseApi.getFriends() + WeDatabaseApi.getGroups(),
+                                        initialSelectedWxIds = if (useWhitelist) whites else blacks, confirmLabel = "确定", onDismiss = onDismiss) { ids ->
+                                        if (useWhitelist) whites = ids else blacks = ids
+                                        onDismiss()
                                     }
-                                },
-                            )
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        Text(
-                            text = "操作类型",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                        Column(Modifier.selectableGroup()) {
-                            ModeRow(
-                                title = "自动点赞模式",
-                                summary = "浏览或同步朋友圈时, 自动给指定目标点赞",
-                                checked = action == ACTION_LIKE,
-                                onClick = { action = ACTION_LIKE }
-                            )
-                            ModeRow(
-                                title = "取消点赞模式",
-                                summary = "浏览或同步朋友圈时, 自动取消你已点过的赞",
-                                checked = action == ACTION_UNLIKE,
-                                onClick = { action = ACTION_UNLIKE }
-                            )
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        Text(
-                            text = "运行机制",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                        Column(Modifier.selectableGroup()) {
-                            ModeRow(
-                                title = "刷到时即时处理",
-                                summary = "仅在滚动浏览朋友圈、视图可见时触发对应操作",
-                                checked = mode == MODE_WHEN_SEEN,
-                                onClick = { mode = MODE_WHEN_SEEN }
-                            )
-                            ModeRow(
-                                title = "后台自动处理（启用后的新动态）",
-                                summary = "随自动刷新增量处理启用后收到的新动态，不补历史\n需启用「朋友圈/自动刷新」",
-                                checked = mode == MODE_ALL_LOADED,
-                                onClick = { mode = MODE_ALL_LOADED }
-                            )
-                        }
-
-                        AppearanceSettingsListItem(
-                            modifier = Modifier.clickable { optimistic = !optimistic },
-                            trailingContent = { Switch(checked = optimistic, onCheckedChange = null) },
-                            headlineContent = { Text("乐观置位（推荐开）") },
-                            supportingContent = { Text("仅后台模式：发送前先本地置为已赞并写回，界面立即生效；服务端拒绝时下次刷新自动复原") },
-                        )
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        AppearanceSettingsSection("内容筛选") {
-                            TextField(blocked, { blocked = it }, label = { Text("屏蔽关键词（逗号或换行分隔）") },
-                                modifier = Modifier.fillMaxWidth())
-                            TextField(allowed, { allowed = it }, label = { Text("仅点赞关键词（空为不限）") },
-                                modifier = Modifier.fillMaxWidth())
-                            Text("朋友圈类型（不选为不限）")
-                            MomentsInteractionRules.typeOptions.forEach { kind ->
-                                Row(Modifier.fillMaxWidth().clickable {
-                                    types = if (kind.name in types) types - kind.name else types + kind.name
-                                }) {
-                                    Checkbox(kind.name in types, null)
-                                    Text(kind.label, Modifier.padding(top = 12.dp))
                                 }
                             }
+                            Text("操作类型", style = MaterialTheme.typography.labelMedium)
+                            AppearanceSettingsSegments(listOf("自动点赞", "取消点赞"), action) { action = it }
+                            Text("处理模式", style = MaterialTheme.typography.labelMedium)
+                            AppearanceSettingsSegments(listOf("刷到时处理", "后台自动"), mode) { mode = it }
+                            if (mode == MODE_ALL_LOADED) {
+                                Text("增量处理启用后的新动态，需启用自动刷新。", style = MaterialTheme.typography.bodySmall)
+                                MomentsSwitch("乐观置位", optimistic, description = "先本地显示已赞，再提交原生请求") { optimistic = it }
+                            }
                         }
-                        AppearanceSettingsSection("时间与频率") {
-                            TextField(start, { start = it.take(5) }, label = { Text("开始时刻 HH:mm（空为不限）") },
-                                singleLine = true, modifier = Modifier.fillMaxWidth())
-                            TextField(end, { end = it.take(5) }, label = { Text("结束时刻 HH:mm（支持跨午夜）") },
-                                singleLine = true, modifier = Modifier.fillMaxWidth())
-                            TextField(age, { age = it.filter(Char::isDigit).take(5) }, label = { Text("朋友圈有效期（小时，0 不限）") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                            TextField(limit, { limit = it.filter(Char::isDigit).take(5) }, label = { Text("单人每日点赞上限（0 不限）") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                            AppearanceSettingsEntry(title = "自动互动记录", description = "提交、失败及跳过原因",
-                                onClick = { showRecords(context) })
+                        MomentsSection("内容筛选") {
+                            MomentsKeywordEntry(context, "屏蔽关键词", blocked) { blocked = it }
+                            MomentsKeywordEntry(context, "仅关键词点赞", allowed) { allowed = it }
+                            MomentsTypes(types) { types = it }
                         }
-                        TextField(
-                            value = delayInput,
-                            onValueChange = { delayInput = it.filter { c -> c.isDigit() }.take(6) },
-                            label = { Text("操作间隔 (毫秒)") },
-                            supportingText = { Text("在实际发送点赞/取消点赞请求之间等待") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        MomentsFrequency(context, start, end, { a, b -> start = a; end = b },
+                            age, { age = it }, limit, { limit = it }, delayInput, { delayInput = it }, true)
+                        MomentsSection("互动记录") {
+                            MomentsEntry("自动互动记录", "查看") { showRecords(context) }
+                        }
                     }
                 },
                 dismissButton = {
@@ -316,6 +221,7 @@ object AutoLikeMoments : AutoMomentsBase(),
                             maxAgeHours = age.toIntOrNull() ?: 0
                             dailyLimit = limit.toIntOrNull() ?: 0
                             momentsUseWhitelist = useWhitelist
+                            momentsWhitelist = whites; momentsBlacklist = blacks
                             // 只有用户主动从「刷到时即时处理」切回后台模式才重算水位；改其它参数不动。
                             val switchedToAllLoaded = mode == MODE_ALL_LOADED && currentMode != MODE_ALL_LOADED
                             currentMode = mode
@@ -596,7 +502,7 @@ object AutoLikeMoments : AutoMomentsBase(),
 
         val snsId = WeMomentsApi.getSnsNumericId(snsInfo) ?: snsTableId.removePrefix("sns_table_").toLongOrNull()
         val actionName = if (currentAction == ACTION_LIKE) "点赞" else "取消点赞"
-        fun recordSkip(reason: String) = MomentsInteractionLedger.record(account, snsTableId, owner, actionName, "跳过", reason)
+        fun recordSkip(reason: String) = MomentsInteractionLedger.record(account, snsTableId, owner, actionName, "跳过", reason, snsId, WeMomentsApi.momentSummary(snsInfo))
         val rule = rules()
         val proto = if (rule.needsProto || currentMode == MODE_ALL_LOADED) WeMomentsApi.getTimelineProto(snsInfo) else null
         if (currentMode == MODE_ALL_LOADED && !linked) {
@@ -626,7 +532,7 @@ object AutoLikeMoments : AutoMomentsBase(),
             if (snsId != null && MomentsInteractionLedger.likeState(account, snsId) == "pending" &&
                 AutoCommentMoments.hasConfirmedLike(snsInfo, account)) {
                 MomentsInteractionLedger.setLikeState(account, snsId, "observed")
-                MomentsInteractionLedger.record(account, snsTableId, owner, actionName, "观察到新点赞", "本人点赞已入库")
+                MomentsInteractionLedger.record(account, snsTableId, owner, actionName, "观察到新点赞", "本人点赞已入库", snsId, WeMomentsApi.momentSummary(snsInfo))
             } else recordSkip("已点赞")
             return
         }
@@ -687,7 +593,7 @@ object AutoLikeMoments : AutoMomentsBase(),
         }
         if (result == null) return
         MomentsInteractionLedger.record(account, snsTableId, owner, actionName,
-            if (result.sent) "已提交" else if (result.error != null) "结果未知" else if (result.success) "跳过" else "失败", result.message)
+            if (result.sent) "已提交" else if (result.error != null) "结果未知" else if (result.success) "跳过" else "失败", result.message, snsId, WeMomentsApi.momentSummary(snsInfo))
         if (source == "visible" && result.success) handledSnsIds.add(accountSnsKey)
         // 日志只记事实三态，不把 success 当服务端受理判据（原生方法是 void，返回 null 不代表失败）。
         WeLogger.i(TAG, "al.act $source action=${actionLabel(action)} sent=${result.sent} msg=${result.message}")
@@ -784,22 +690,9 @@ object AutoLikeMoments : AutoMomentsBase(),
     }
 
     internal fun showRecords(context: ComponentActivity) {
-        showComposeDialog(context) {
-            val account = WeApi.selfWxId
-            var entries by remember { mutableStateOf(MomentsInteractionLedger.records(account)) }
-            var filter by remember { mutableIntStateOf(0) }
-            AlertDialogContent(title = { Text("自动互动记录") },
-                text = {
-                    DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                        AppearanceSettingsSegments(listOf("全部", "点赞", "评论", "跳过"), filter) { filter = it }
-                        val shown = entries.filter { row -> when (filter) { 1 -> "点赞 ·" in row; 2 -> "评论 ·" in row; 3 -> " · 跳过" in row; else -> true } }
-                        if (shown.isEmpty()) Text("暂无记录")
-                        shown.forEach { Text(it); HorizontalDivider() }
-                    }
-                },
-                dismissButton = { TextButton({ MomentsInteractionLedger.clear(account); entries = emptyList() }) { Text("清空") } },
-                confirmButton = { Button(onClick = onDismiss) { Text("关闭") } })
-        }
+        val account = WeApi.selfWxId
+        showMomentsHistory(context, "自动互动记录", account, true,
+            { MomentsInteractionLedger.records(account) }, { MomentsInteractionLedger.clear(account) })
     }
 
     private var blockedWords by WePrefs.prefOption("moments_like_blocked_words", "")

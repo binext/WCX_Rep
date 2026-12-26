@@ -2,6 +2,26 @@ package com.Johnny.wcx.features.items.moments
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.*
+import com.Johnny.wcx.ui.style.WxPalette
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -154,7 +174,7 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
             val own = ownComments(info, account) ?: return
             if (owner == previous.owner && own.any { (cid, text) -> cid != 0 && cid !in previous.ownIds && text == previous.text }) {
                 submitted.remove(claimKey)
-                MomentsInteractionLedger.record(account, id, owner, "评论", "观察到新评论", "本人同文评论已入库")
+                MomentsInteractionLedger.record(account, id, owner, "评论", "观察到新评论", "本人同文评论已入库", snsId, WeMomentsApi.momentSummary(info))
                 // 原生回执与待发 ID 未实机验证，仅基于同文回读不宣称服务端确认。
                 // 联动只在观察到新本人评论后请求，且沿用原点赞条件。
                 if (alsoLike && !onlyLiked && stillActive(account, token)) AutoLikeMoments.requestLinkedLike(account, snsId)
@@ -169,7 +189,7 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
         if (useWhitelist && owner !in whitelist || !useWhitelist && owner in blacklist) return
         if (WeDatabaseApi.getFriend(owner)?.wxId != owner) return
         if (MomentsInteractionLedger.hasCommentClaim(account, snsId)) return
-        fun skip(reason: String) = MomentsInteractionLedger.record(account, id, owner, "评论", "跳过", reason)
+        fun skip(reason: String) = MomentsInteractionLedger.record(account, id, owner, "评论", "跳过", reason, snsId, WeMomentsApi.momentSummary(info))
         val filters = MomentsInteractionRules("", "", types, start, end, ageHours, dailyLimit)
         filters.skip(proto, false, LocalTime.now(), current)?.let { reason ->
             // 明确在时段外观察到的动态不在稍后刷新时补发评论。
@@ -225,7 +245,7 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
         }
         MomentsInteractionLedger.record(account, id, owner, "评论",
             if (result.sent) "已提交" else if (result.error != null) "结果未知" else "失败",
-            "${rule.title} · ${result.message}" + if (result.sent) " · $comment" else "")
+            "${rule.title} · ${result.message}" + if (result.sent) " · $comment" else "", snsId, WeMomentsApi.momentSummary(info))
     }
 
     override fun onClick(context: ComponentActivity) {
@@ -244,93 +264,43 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
             var linked by remember { mutableStateOf(alsoLike) }
             var liked by remember { mutableStateOf(onlyLiked) }
             AlertDialogContent(title = { Text("自动评论") }, text = {
-                DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                    AppearanceSettingsSection("评论范围") {
+                MomentsSettingsColumn {
+                    MomentsSection("基础设置") {
                         AppearanceSettingsSegments(listOf("黑名单", "白名单"), if (white) 1 else 0) { white = it == 1 }
-                        AppearanceSettingsEntry(if (white) "配置白名单" else "配置黑名单",
-                            "已选择 ${if (white) whites.size else blacks.size} 位好友") {
+                        MomentsEntry(if (white) "配置白名单" else "配置黑名单",
+                            "已选 ${if (white) whites.size else blacks.size} 人") {
                             showComposeDialog(context) {
                                 ContactsSelector(title = "选择好友", contacts = WeDatabaseApi.getFriends(),
-                                    initialSelectedWxIds = if (white) whites else blacks, confirmLabel = "保存", onDismiss = onDismiss) {
-                                    ids -> if (white) whites = ids else blacks = ids
-                                    onDismiss()
+                                    initialSelectedWxIds = if (white) whites else blacks, confirmLabel = "确定", onDismiss = onDismiss) { ids ->
+                                    if (white) whites = ids else blacks = ids; onDismiss()
                                 }
                             }
                         }
                     }
-                    AppearanceSettingsSection("随机评论库") {
-                        Text("未命中场景规则时使用；每行一条，可随机或顺序循环。")
+                    MomentsSection("评论内容") {
                         val general = localRules.firstOrNull { it.isGeneral }
-                        AppearanceSettingsEntry("编辑通用评论库", if (general == null) "尚未设置" else "${general.choices().size} 条") {
+                        MomentsEntry("随机评论库", if (general == null) "未设置" else "${general.choices().size} 条",
+                            "未命中场景时使用") {
                             editRule(context, general ?: MomentsCommentRule(title = "通用评论库", matchAll = true), true) { updated ->
                                 localRules = localRules.filterNot { it.isGeneral } + updated
                             }
                         }
-                        if (general != null) Row {
-                            Checkbox(general.enabled, { enabled -> localRules = localRules.map {
-                                if (it.id == general.id) it.copy(enabled = enabled) else it
-                            } }); Text("启用通用评论库", Modifier.padding(top = 12.dp))
+                        if (general != null) MomentsSwitch("启用通用评论库", general.enabled) { enabled ->
+                            localRules = localRules.map { if (it.id == general.id) it.copy(enabled = enabled) else it }
+                        }
+                        MomentsEntry("场景评论", "${localRules.count { !it.isGeneral }} 个", "按优先级匹配第一条启用规则") {
+                            manageScenes(context, localRules) { localRules = it }
                         }
                     }
-                    AppearanceSettingsSection("场景评论规则") {
-                        Text("场景优先，按顺序匹配第一条启用规则。")
-                        localRules.forEachIndexed { index, rule ->
-                            if (rule.isGeneral) return@forEachIndexed
-                            Row {
-                                Text(rule.title, Modifier.weight(1f).clickable {
-                                    editRule(context, rule) { updated ->
-                                        localRules = localRules.map { if (it.id == rule.id) updated else it }
-                                    }
-                                }.padding(8.dp))
-                                Checkbox(rule.enabled, { enabled -> localRules = localRules.map {
-                                    if (it.id == rule.id) it.copy(enabled = enabled) else it
-                                } })
-                            }
-                            Row {
-                                TextButton({ if (index > 0) localRules = localRules.toMutableList().apply {
-                                    add(index - 1, removeAt(index))
-                                } }, enabled = index > 0) { Text("上移") }
-                                TextButton({ localRules = localRules.filterNot { it.id == rule.id } }) { Text("删除") }
-                                TextButton({ editRule(context, rule) { updated ->
-                                    localRules = localRules.map { if (it.id == rule.id) updated else it }
-                                } }) { Text("编辑") }
-                            }
-                        }
-                        TextButton({ editRule(context, MomentsCommentRule()) { if (localRules.size < 50) localRules = localRules + it } },
-                            enabled = localRules.size < 50) { Text("新建规则") }
-                        AppearanceSettingsEntry("场景预设", "10 种可选场景") {
-                            showComposeDialog(context) {
-                                AlertDialogContent(title = { Text("添加场景预设") }, text = {
-                                    DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                                        MomentsCommentRule.presets().forEach { preset ->
-                                            TextButton({ editRule(context, preset) {
-                                                if (localRules.size < 50) localRules = localRules + it
-                                            } }, enabled = localRules.size < 50) { Text(preset.title) }
-                                        }
-                                    }
-                                }, confirmButton = { Button(onClick = onDismiss) { Text("关闭") } })
-                            }
-                        }
+                    MomentsSection("内容筛选") { MomentsTypes(selectedTypes) { selectedTypes = it } }
+                    MomentsFrequency(context, from, until, { a, b -> from = a; until = b },
+                        age, { age = it }, limit, { limit = it }, delay, { delay = it }, false)
+                    MomentsSection("互动联动") {
+                        MomentsSwitch("已有本人评论时跳过", skip) { skip = it }
+                        MomentsSwitch("仅评论已点赞的动态", liked) { liked = it }
+                        MomentsSwitch("评论后同时点赞", linked, enabled = !liked, description = "沿用点赞筛选") { linked = it }
                     }
-                    AppearanceSettingsSection("类型与时间") {
-                        Text("动态类型（不选为不限）")
-                        MomentsInteractionRules.typeOptions.forEach { kind ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                selectedTypes = if (kind.name in selectedTypes) selectedTypes - kind.name else selectedTypes + kind.name
-                            }) { Checkbox(kind.name in selectedTypes, null); Text(kind.label, Modifier.padding(top = 12.dp)) }
-                        }
-                        TextField(from, { from = it.take(5) }, label = { Text("开始 HH:mm") }, modifier = Modifier.fillMaxWidth())
-                        TextField(until, { until = it.take(5) }, label = { Text("结束 HH:mm（空为不限）") }, modifier = Modifier.fillMaxWidth())
-                        TextField(age, { age = it.filter(Char::isDigit).take(5) }, label = { Text("有效期（小时，0 不限）") }, modifier = Modifier.fillMaxWidth())
-                        TextField(limit, { limit = it.filter(Char::isDigit).take(5) }, label = { Text("每日单人评论上限（0 不限）") }, modifier = Modifier.fillMaxWidth())
-                    }
-                    TextField(delay, { delay = it.filter(Char::isDigit).take(3) }, label = { Text("评论最小间隔（秒，0–300）") }, modifier = Modifier.fillMaxWidth())
-                    AppearanceSettingsSection("互动联动") {
-                        Row { Checkbox(skip, { skip = it }); Text("已有本人评论时跳过", Modifier.padding(top = 12.dp)) }
-                        Row { Checkbox(liked, { liked = it }); Text("仅评论已点赞的动态", Modifier.padding(top = 12.dp)) }
-                        Row { Checkbox(linked, { linked = it }, enabled = !liked); Text("评论后同时点赞（沿用点赞筛选）", Modifier.padding(top = 12.dp)) }
-                    }
-                    AppearanceSettingsEntry("自动互动记录", "查看评论、点赞及跳过原因") { AutoLikeMoments.showRecords(context) }
+                    MomentsSection("互动记录") { MomentsEntry("自动互动记录", "查看") { AutoLikeMoments.showRecords(context) } }
                 }
             }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = {
                 Button(onClick = {
@@ -353,6 +323,139 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
         }
     }
 
+    private fun manageScenes(context: ComponentActivity, initial: List<MomentsCommentRule>, save: (List<MomentsCommentRule>) -> Unit) {
+        showComposeDialog(context) {
+            var rules by remember { mutableStateOf(initial) }
+            fun move(id: String, direction: Int) {
+                val scenes = rules.filterNot { it.isGeneral }.toMutableList()
+                val i = scenes.indexOfFirst { it.id == id }
+                if (i < 0 || i + direction !in scenes.indices) return
+                scenes.add(i + direction, scenes.removeAt(i))
+                rules = scenes + rules.filter { it.isGeneral }
+            }
+            fun replace(rule: MomentsCommentRule) { rules = rules.map { if (it.id == rule.id) rule else it } }
+            val scenes = rules.filterNot { it.isGeneral }
+            val moveCurrent by rememberUpdatedState<(String, Int) -> Unit>({ id, direction -> move(id, direction) })
+            val threshold = with(LocalDensity.current) { 62.dp.toPx() }
+            AlertDialogContent(title = { Text("场景评论 · ${scenes.size} 个") }, text = {
+                Column {
+                    if (scenes.isEmpty()) Text("尚未添加场景", Modifier.padding(vertical = 8.dp))
+                    else Text("按顺序匹配；长按左侧手柄拖动排序。", style = MaterialTheme.typography.bodySmall)
+                    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 280.dp)) {
+                        items(scenes, key = { it.id }) { rule ->
+                            var menu by remember { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(40.dp).pointerInput(rule.id, threshold) {
+                                    var y = 0f
+                                    detectDragGesturesAfterLongPress(onDragStart = { y = 0f }) { change, amount ->
+                                        change.consume(); y += amount.y
+                                        if (y > threshold) { moveCurrent(rule.id, 1); y -= threshold }
+                                        else if (y < -threshold) { moveCurrent(rule.id, -1); y += threshold }
+                                    }
+                                }, contentAlignment = Alignment.Center) {
+                                    Icon(MaterialSymbols.Outlined.Drag_handle, "长按拖动调整顺序")
+                                }
+                                Column(Modifier.weight(1f).clickable { editRule(context, rule) { replace(it) } }.padding(vertical = 7.dp)) {
+                                    Text(rule.title, style = MaterialTheme.typography.bodyMedium)
+                                    Text("${rule.choices().size} 条 · ${if (rule.random) "随机选择" else "顺序循环"}",
+                                        style = MaterialTheme.typography.bodySmall, color = WxPalette.textPrimary().copy(alpha = .65f))
+                                }
+                                Switch(rule.enabled, { replace(rule.copy(enabled = it)) })
+                                Box {
+                                    IconButton({ menu = true }, modifier = Modifier.size(36.dp)) {
+                                        Icon(MaterialSymbols.Outlined.More_vert, "更多")
+                                    }
+                                    DropdownMenu(menu, { menu = false }) {
+                                        DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editRule(context, rule) { replace(it) } })
+                                        DropdownMenuItem(text = { Text("上移") }, onClick = { menu = false; move(rule.id, -1) },
+                                            enabled = scenes.firstOrNull()?.id != rule.id)
+                                        DropdownMenuItem(text = { Text("下移") }, onClick = { menu = false; move(rule.id, 1) },
+                                            enabled = scenes.lastOrNull()?.id != rule.id)
+                                        val preset = MomentsCommentRule.presetFor(rule)
+                                        if (preset != null) DropdownMenuItem(text = { Text("恢复默认模板") }, onClick = {
+                                            menu = false
+                                            showComposeDialog(context) {
+                                                AlertDialogContent(title = { Text("恢复默认模板？") }, text = { Text("将替换当前模板，保留关键词、名称及启用状态。") },
+                                                    dismissButton = { TextButton(onDismiss) { Text("取消") } },
+                                                    confirmButton = { Button({ replace(rule.copy(templates = preset.templates)); onDismiss() }) { Text("恢复") } })
+                                            }
+                                        })
+                                        DropdownMenuItem(text = { Text("删除") }, onClick = {
+                                            menu = false
+                                            showComposeDialog(context) {
+                                                AlertDialogContent(title = { Text("删除场景？") }, text = { Text(rule.title) },
+                                                    dismissButton = { TextButton(onDismiss) { Text("取消") } },
+                                                    confirmButton = { Button({ rules = rules.filterNot { it.id == rule.id }; onDismiss() }) { Text("删除") } })
+                                            }
+                                        })
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = WxPalette.textPrimary().copy(alpha = .08f))
+                        }
+                    }
+                    MomentsEntry("添加场景预设", "10 种") { choosePresets(context, rules) { rules = rules + it } }
+                    MomentsEntry("新建自定义场景", "添加") {
+                        if (rules.size >= 50) showToast("最多 50 条规则")
+                        else editRule(context, MomentsCommentRule()) { if (rules.size < 50) rules = rules + it }
+                    }
+                }
+            }, dismissButton = { TextButton(onDismiss) { Text("取消") } },
+                confirmButton = { Button({ save(rules); onDismiss() }) { Text("确定") } })
+        }
+    }
+
+    private fun choosePresets(context: ComponentActivity, current: List<MomentsCommentRule>, add: (List<MomentsCommentRule>) -> Unit) {
+        showComposeDialog(context) {
+            val presets = remember { MomentsCommentRule.presets() }
+            val added = remember(current) { current.mapNotNull { MomentsCommentRule.presetFor(it)?.id }.toSet() }
+            val room = (50 - current.size).coerceAtLeast(0)
+            val remaining = presets.filterNot { it.id in added }
+            var selected by remember { mutableStateOf(emptySet<String>()) }
+            val icons = listOf(MaterialSymbols.Outlined.Cake, MaterialSymbols.Outlined.Favorite, MaterialSymbols.Outlined.Child_care,
+                MaterialSymbols.Outlined.Celebration, MaterialSymbols.Outlined.Landscape, MaterialSymbols.Outlined.Restaurant,
+                MaterialSymbols.Outlined.Emoji_events, MaterialSymbols.Outlined.Fitness_center, MaterialSymbols.Outlined.Pets, MaterialSymbols.Outlined.Photo_camera)
+            AlertDialogContent(title = { Text("添加场景预设") }, text = {
+                MomentsSettingsColumn {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("已选 ${selected.size} 个 · 剩余容量 $room", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton({ selected = if (selected.isNotEmpty()) emptySet() else remaining.take(room).map { it.id }.toSet() }) {
+                            Text(if (selected.isNotEmpty()) "清空" else "全选")
+                        }
+                    }
+                    presets.chunked(2).forEachIndexed { rowIndex, row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEachIndexed { col, preset ->
+                                val exists = preset.id in added
+                                val checked = preset.id in selected
+                                val color = MaterialTheme.colorScheme.primary
+                                Surface(Modifier.weight(1f).heightIn(min = 86.dp).clickable(
+                                    enabled = !exists && (checked || selected.size < room)) {
+                                    selected = if (checked) selected - preset.id else selected + preset.id
+                                }, shape = RoundedCornerShape(12.dp),
+                                    color = if (checked) color.copy(alpha = .10f) else WxPalette.cardBackground(),
+                                    border = BorderStroke(1.dp, if (checked) color else WxPalette.textPrimary().copy(alpha = .13f))) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(icons[rowIndex * 2 + col], null, tint = color, modifier = Modifier.size(24.dp))
+                                            Spacer(Modifier.weight(1f))
+                                            Text(if (exists) "已添加" else if (checked) "✓" else "+", color = color, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Text(preset.title, style = MaterialTheme.typography.bodyMedium)
+                                        Text("${preset.choices().size} 条模板", style = MaterialTheme.typography.bodySmall, color = WxPalette.textPrimary().copy(alpha = .65f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }, dismissButton = { TextButton(onDismiss) { Text("取消") } },
+                confirmButton = { Button({ add(remaining.filter { it.id in selected }.take(room)); onDismiss() }, enabled = selected.isNotEmpty()) {
+                    Text("添加所选场景（${selected.size}）")
+                } })
+        }
+    }
+
     private fun editRule(context: ComponentActivity, original: MomentsCommentRule, general: Boolean = false, save: (MomentsCommentRule) -> Unit) {
         showComposeDialog(context) {
             var title by remember { mutableStateOf(original.title) }
@@ -362,12 +465,12 @@ object AutoCommentMoments : ClickableFeature(), WeMomentsApi.PostStoredListener 
             var random by remember { mutableStateOf(original.random) }
             AlertDialogContent(title = { Text("评论规则") }, text = {
                 DefaultColumn(Modifier.verticalScroll(rememberScrollState())) {
-                    TextField(title, { title = it.take(50) }, label = { Text("名称") }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(title, { title = it.take(50) }, label = { Text("名称") }, modifier = Modifier.fillMaxWidth())
                     if (!general) {
-                    TextField(words, { words = it.take(1000) }, label = { Text("触发词（逗号或换行分隔）") }, modifier = Modifier.fillMaxWidth())
-                    TextField(excluded, { excluded = it.take(1000) }, label = { Text("排除词") }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(words, { words = it.take(1000) }, label = { Text("触发词（逗号或换行分隔）") }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(excluded, { excluded = it.take(1000) }, label = { Text("排除词") }, modifier = Modifier.fillMaxWidth())
                     }
-                    TextField(templates, { templates = it.take(4000) }, label = { Text("评论库（每行一条）") }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(templates, { templates = it.take(4000) }, label = { Text("评论库（每行一条）") }, modifier = Modifier.fillMaxWidth())
                     AppearanceSettingsSegments(listOf("随机选择", "顺序循环"), if (random) 0 else 1) { random = it == 0 }
                 }
             }, dismissButton = { TextButton(onDismiss) { Text("取消") } }, confirmButton = {
