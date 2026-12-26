@@ -7679,44 +7679,42 @@ internal fun GroupLeaveTemplateEditorPage(
                             )
                             InsetDivider()
                             GroupMediaSequenceRows(mediaSequence) { mediaSequence = it }
+                        }
+                    }
+                }
+                if (mediaMode == GroupLeaveMonitorSettings.MODE_CUSTOM) {
+                    item { SmallTitle(text = "进群媒体") }
+                    item {
+                        SettingsCard {
+                            GroupMemberMediaRow(context, "图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
+                            GroupMemberMediaRow(context, "语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "退群图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
+                            GroupMemberMediaRow(context, "表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "进群语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
+                            GroupMemberMediaRow(context, "视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "退群语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
+                            GroupMemberMediaRow(context, "文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "进群表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
+                            GroupMemberMediaRow(context, "收藏", joinFavorites, RedPacketRuleConfig.REPLY_FAVORITE, onFavoritePicker = { favoritePicker = it }) { joinFavorites = it }
+                        }
+                    }
+                }
+                if (mediaMode == GroupLeaveMonitorSettings.MODE_CUSTOM) {
+                    item { SmallTitle(text = "退群媒体") }
+                    item {
+                        SettingsCard {
+                            GroupMemberMediaRow(context, "图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "退群表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
+                            GroupMemberMediaRow(context, "语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "进群视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
+                            GroupMemberMediaRow(context, "表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "退群视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
+                            GroupMemberMediaRow(context, "视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "进群文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
+                            GroupMemberMediaRow(context, "文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
                             InsetDivider()
-                            GroupMemberMediaRow(context, "退群文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
-                            InsetDivider()
-                            GroupMemberMediaRow(
-                                context,
-                                "进群收藏",
-                                joinFavorites,
-                                RedPacketRuleConfig.REPLY_FAVORITE,
-                                onValueChange = { joinFavorites = it },
-                                onFavoritePicker = { favoritePicker = it }
-                            )
-                            InsetDivider()
-                            GroupMemberMediaRow(
-                                context,
-                                "退群收藏",
-                                leftFavorites,
-                                RedPacketRuleConfig.REPLY_FAVORITE,
-                                onValueChange = { leftFavorites = it },
-                                onFavoritePicker = { favoritePicker = it }
-                            )
+                            GroupMemberMediaRow(context, "收藏", leftFavorites, RedPacketRuleConfig.REPLY_FAVORITE, onFavoritePicker = { favoritePicker = it }) { leftFavorites = it }
                         }
                     }
                 }
@@ -8075,44 +8073,42 @@ internal fun GroupMemberGroupEditorPage(
                         )
                         InsetDivider()
                         GroupMediaSequenceRows(mediaSequence) { mediaSequence = it }
+                    }
+                }
+            }
+            if (mediaMode == GroupLeaveMonitorSettings.MODE_CUSTOM) {
+                item { SmallTitle(text = "进群媒体") }
+                item {
+                    SettingsCard {
+                        GroupMemberMediaRow(context, "图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "进群图片", joinImages, RedPacketRuleConfig.REPLY_IMAGE) { joinImages = it }
+                        GroupMemberMediaRow(context, "语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "退群图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
+                        GroupMemberMediaRow(context, "表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "进群语音", joinVoices, RedPacketRuleConfig.REPLY_VOICE) { joinVoices = it }
+                        GroupMemberMediaRow(context, "视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "退群语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
+                        GroupMemberMediaRow(context, "文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "进群表情", joinEmojis, RedPacketRuleConfig.REPLY_EMOJI) { joinEmojis = it }
+                        GroupMemberMediaRow(context, "收藏", joinFavorites, RedPacketRuleConfig.REPLY_FAVORITE, onFavoritePicker = { favoritePicker = it }) { joinFavorites = it }
+                    }
+                }
+            }
+            if (mediaMode == GroupLeaveMonitorSettings.MODE_CUSTOM) {
+                item { SmallTitle(text = "退群媒体") }
+                item {
+                    SettingsCard {
+                        GroupMemberMediaRow(context, "图片", leftImages, RedPacketRuleConfig.REPLY_IMAGE) { leftImages = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "退群表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
+                        GroupMemberMediaRow(context, "语音", leftVoices, RedPacketRuleConfig.REPLY_VOICE) { leftVoices = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "进群视频", joinVideos, RedPacketRuleConfig.REPLY_VIDEO) { joinVideos = it }
+                        GroupMemberMediaRow(context, "表情", leftEmojis, RedPacketRuleConfig.REPLY_EMOJI) { leftEmojis = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "退群视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
+                        GroupMemberMediaRow(context, "视频", leftVideos, RedPacketRuleConfig.REPLY_VIDEO) { leftVideos = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "进群文件", joinFiles, RedPacketRuleConfig.REPLY_FILE) { joinFiles = it }
+                        GroupMemberMediaRow(context, "文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
                         InsetDivider()
-                        GroupMemberMediaRow(context, "退群文件", leftFiles, RedPacketRuleConfig.REPLY_FILE) { leftFiles = it }
-                        InsetDivider()
-                        GroupMemberMediaRow(
-                            context,
-                            "进群收藏",
-                            joinFavorites,
-                            RedPacketRuleConfig.REPLY_FAVORITE,
-                            onValueChange = { joinFavorites = it },
-                            onFavoritePicker = { favoritePicker = it }
-                        )
-                        InsetDivider()
-                        GroupMemberMediaRow(
-                            context,
-                            "退群收藏",
-                            leftFavorites,
-                            RedPacketRuleConfig.REPLY_FAVORITE,
-                            onValueChange = { leftFavorites = it },
-                            onFavoritePicker = { favoritePicker = it }
-                        )
+                        GroupMemberMediaRow(context, "收藏", leftFavorites, RedPacketRuleConfig.REPLY_FAVORITE, onFavoritePicker = { favoritePicker = it }) { leftFavorites = it }
                     }
                 }
             }
@@ -12350,7 +12346,12 @@ internal fun RedPacketTemplatePage(
     val listState = rememberLazyListState()
     val scrollBehavior = MiuixScrollBehavior()
 
-    editingReplyStepsForGroup?.let { group ->
+    SettingsRouteTransition(
+        targetState = editingReplyStepsForGroup,
+        label = "RedPacketTemplateReplyRoute",
+        depthOf = { if (it == null) 0 else 1 }
+    ) { group ->
+        if (group != null) {
         RedPacketReplyStepsPage(
             context = context,
             title = if (group) "群红包回复" else "私聊红包回复",
@@ -12362,10 +12363,7 @@ internal fun RedPacketTemplatePage(
                 Toast.makeText(context, "回复步骤已更新", Toast.LENGTH_SHORT).show()
             }
         )
-        return
-    }
-
-    PageScaffold(
+        } else PageScaffold(
         title = if (request.editingDefault) "默认抢包设置" else name.ifBlank { "红包规则" },
         largeTitle = if (request.editingDefault) "默认抢包设置" else name.ifBlank { "红包规则" },
         scrollBehavior = scrollBehavior,
@@ -12755,6 +12753,7 @@ internal fun RedPacketTemplatePage(
             }
             }
         }
+    }
     }
     if (confirmDelete) {
         WindowDialog(
