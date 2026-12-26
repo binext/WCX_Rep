@@ -1,5 +1,6 @@
 package com.Johnny.wcx.features.core
 
+import android.os.SystemClock
 import com.tencent.mm.ui.LauncherUI
 import com.Johnny.wcx.constants.Preferences
 import com.Johnny.wcx.dexkit.abc.IResolveDex
@@ -26,13 +27,15 @@ object FeaturesLoader {
     private const val TAG = "FeaturesLoader"
 
     fun loadFeatures() {
+        val loadStarted = SystemClock.elapsedRealtime()
         val allFeatures = FeaturesProvider.ALL_HOOK_ITEMS
+        val registryElapsed = SystemClock.elapsedRealtime() - loadStarted
         val allDexItems = allFeatures.filterIsInstance<IResolveDex>()
 
         // 每个功能只读取、解析、校验一次缓存；不改变同步装载和 Hook 注册顺序。
-        val cacheStarted = android.os.SystemClock.elapsedRealtime()
+        val cacheStarted = SystemClock.elapsedRealtime()
         val cacheFailures = loadDescriptorsFromCache(allDexItems)
-        val cacheElapsed = android.os.SystemClock.elapsedRealtime() - cacheStarted
+        val cacheElapsed = SystemClock.elapsedRealtime() - cacheStarted
         val failureCounts = cacheFailures.values.groupingBy { it }.eachCount()
         WeLogger.i(TAG, "DEX cache pass: items=${allDexItems.size}, valid=${allDexItems.size - cacheFailures.size}, failures=$failureCounts, elapsed=${cacheElapsed}ms")
 
@@ -50,20 +53,24 @@ object FeaturesLoader {
             )
         }
         val suppressedSet = suppressedItems.toSet()
+        // 本轮只减少同步路径上的重复工作；不按进程过滤 DEX 委托，
+        // 跨功能直接调用的 API 在推送及小程序进程也可能需要这些描述符。
+        val brokenSet = allBrokenItems.toSet()
 
         if (allBrokenItems.isNotEmpty())
-            handleBrokenItems(allBrokenItems)
+            handleBrokenItems(allBrokenItems, allDexItems.size)
 
         val startedFeatures = mutableListOf<BaseFeature>()
         val elapsed = measureTime {
             allFeatures.forEach { feature ->
-                val isBroken = feature is IResolveDex && allBrokenItems.contains(feature)
+                val isBroken = feature is IResolveDex && feature in brokenSet
 
                 // 当前微信版本已不支持的功能（微信把这部分实现删掉了）：完全不启动，
                 // 即便旧配置里开关仍是开着的。unavailableReason 必须是稳定判定（版本号），
                 // 不能用 DexKit 解析状态——解析未完成时同样为 true，会误跳过。
-                if (feature is SwitchFeature && feature.unavailableReason != null) {
-                    WeLogger.i(TAG, "skipping ${feature.name} — 当前微信版本不支持：${feature.unavailableReason}")
+                val unavailableReason = (feature as? SwitchFeature)?.unavailableReason
+                if (unavailableReason != null) {
+                    WeLogger.i(TAG, "skipping ${feature.name} — 当前微信版本不支持：$unavailableReason")
                     return@forEach
                 }
 
@@ -87,6 +94,7 @@ object FeaturesLoader {
             }
         }
         WeLogger.i(TAG, "enabling all hook items took $elapsed")
+        WeLogger.i(TAG, "startup stages: process=${TargetProcesses.currentName}, registry=${registryElapsed}ms, cache=${cacheElapsed}ms, startup=${elapsed.inWholeMilliseconds}ms, total=${SystemClock.elapsedRealtime() - loadStarted}ms, features=${allFeatures.size}, startupReturned=${startedFeatures.size}")
 
         // 装载完成 → 回主线程，让「对已存在的宿主 UI 补挂」的功能补一次（见 ILateAttach）。
         // v349 把装载挪到后台线程后，冷启动时聊天页等界面可能先于 hook 建好，
@@ -144,7 +152,7 @@ object FeaturesLoader {
         return failedItems
     }
 
-    private fun handleBrokenItems(brokenItems: List<IResolveDex>) {
+    private fun handleBrokenItems(brokenItems: List<IResolveDex>, totalResolvable: Int) {
         if (Preferences.noDexResolve) return
         if (!TargetProcesses.isInMain) return
 
@@ -153,7 +161,6 @@ object FeaturesLoader {
         // 必须先排除「首次启动」：微信升级/清数据后的第一次启动没有任何 Dex 缓存，
         // 所有委托都会因为「缺缓存」进 brokenItems —— 这不是「功能没适配」，
         // 之前会把这种情况误报成「当前微信版本部分功能暂未适配」，一装完模块就吓用户一跳。
-        val totalResolvable = FeaturesProvider.ALL_HOOK_ITEMS.filterIsInstance<IResolveDex>().size
         val coldStartWithoutCache = totalResolvable > 0 && brokenItems.size >= totalResolvable
         if (coldStartWithoutCache) {
             WeLogger.i(TAG, "首次启动无 Dex 缓存（${brokenItems.size}/$totalResolvable），跳过版本兼容性提示")
