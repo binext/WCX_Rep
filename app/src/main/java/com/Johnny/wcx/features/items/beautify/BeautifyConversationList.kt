@@ -710,11 +710,9 @@ object BeautifyConversationList : ClickableFeature() {
             groupPosition in listOf(GroupPosition.FIRST, GroupPosition.MIDDLE)) 0 else verticalInset
         return ConversationCardDrawable(
             fill, if (isDark) 0x22FFFFFF else 0x16161D1C,
-            if (unread) (if (isDark) 0xFF689BE8.toInt() else 0xFF5186DA.toInt()) else null,
             if (isDark) 0xFF41454B.toInt() else 0xFFD5D9DE.toInt(),
             Rect(horizontalInset, topInset, horizontalInset, bottomInset),
             cardRadii(context, key), 1.dpToPx(context).coerceAtLeast(1).toFloat(),
-            5.dpToPx(context).toFloat(), 3.dpToPx(context).coerceAtLeast(1).toFloat(),
         )
     }
 
@@ -829,22 +827,18 @@ object BeautifyConversationList : ClickableFeature() {
     }
 }
 
-/** 统一绘制卡片、反馈、边框和未读标记；不依赖原生背景是否有 ConstantState。 */
+/** 统一绘制卡片、反馈、边框和未读底色；不依赖原生背景是否有 ConstantState。 */
 private class ConversationCardDrawable(
     private val fill: Int,
     private val border: Int,
-    private val accent: Int?,
     private val highlightFill: Int,
     private val insets: Rect,
     private val radii: FloatArray,
     private val stroke: Float,
-    private val accentOffset: Float,
-    private val accentWidth: Float,
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val card = RectF()
     private val outline = Path()
-    private val accentRect = RectF()
     private var interactionHighlighted = false
     private var highlighted = false
     private var drawableAlpha = 255
@@ -863,14 +857,8 @@ private class ConversationCardDrawable(
             (bounds.right - insets.right).toFloat(), (bounds.bottom - insets.bottom).toFloat(),
         )
         outline.reset()
-        if (card.isEmpty) {
-            accentRect.setEmpty()
-            return
-        }
+        if (card.isEmpty) return
         outline.addRoundRect(card, radii, Path.Direction.CW)
-        val height = card.height() * 0.60f
-        accentRect.set(card.left + accentOffset, card.centerY() - height / 2,
-            card.left + accentOffset + accentWidth, card.centerY() + height / 2)
     }
 
     override fun isStateful(): Boolean = true
@@ -902,10 +890,6 @@ private class ConversationCardDrawable(
         paint.strokeWidth = stroke * 2 // 外半边被圆角裁去，留下 1dp 内描边。
         canvas.drawPath(outline, paint)
         paint.style = Paint.Style.FILL
-        if (accent != null && !accentRect.isEmpty) {
-            color(accent)
-            canvas.drawRoundRect(accentRect, accentWidth / 2, accentWidth / 2, paint)
-        }
         canvas.restoreToCount(save)
     }
 
@@ -919,8 +903,7 @@ private class ConversationCardDrawable(
         if (!interior.isEmpty) {
             path.addRoundRect(interior, FloatArray(8) { (radii[it] - stroke).coerceAtLeast(0f) }, Path.Direction.CW)
         }
-        return CardSelectorClip(path, accent?.let { RectF(accentRect).apply { offset(x.toFloat(), y.toFloat()) } },
-            highlightFill, isHighlightVisible)
+        return CardSelectorClip(path, highlightFill, isHighlightVisible)
     }
 
     override fun setAlpha(alpha: Int) { drawableAlpha = alpha; invalidateSelf() }
@@ -932,7 +915,6 @@ private class ConversationCardDrawable(
 
 private data class CardSelectorClip(
     val interior: Path,
-    val accent: RectF?,
     val color: Int,
     val alreadyHighlighted: Boolean,
 )
@@ -959,7 +941,6 @@ private class CardSelectorDrawable(
         }
         val save = canvas.save()
         canvas.clipPath(clip.interior)
-        clip.accent?.let { canvas.clipOutRect(it) }
         // 在独立图层统一 selector 的色调，保留原生透明度及出现/消失时机，
         // 不修改宿主 Drawable，关闭美化时可以原样还原。
         val layer = canvas.saveLayer(RectF(bounds), tintPaint)
