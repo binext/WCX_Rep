@@ -26,6 +26,7 @@ import android.os.Looper
 import com.Johnny.wcx.ui.utils.findViewWhich
 import com.tencent.mm.view.recyclerview.WxRecyclerView
 import androidx.core.view.doOnPreDraw
+import androidx.core.view.doOnAttach
 import android.widget.AdapterView
 import android.widget.ListView
 import androidx.activity.ComponentActivity
@@ -131,6 +132,7 @@ object BeautifyConversationList : ClickableFeature() {
         var moduleBackground: ConversationCardDrawable? = null,
         var backgroundKey: RowBackgroundKey? = null,
         var conversationKey: Any? = null,
+        var isRecycler: Boolean = false,
     )
 
     private sealed interface RowFieldAccessor {
@@ -158,6 +160,11 @@ object BeautifyConversationList : ClickableFeature() {
     )
     private val watches = WeakHashMap<ListView, ListWatch>()
     private val attachListeners = WeakHashMap<ListView, View.OnAttachStateChangeListener>()
+
+    private val recyclerWatches = WeakHashMap<ViewGroup, ListWatch>()
+    private val recyclerAttachListeners = WeakHashMap<ViewGroup, View.OnAttachStateChangeListener>()
+    private var reportedRecyclerRepair = false
+    private var reportedRecyclerReturnCheck = false
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
@@ -193,9 +200,12 @@ object BeautifyConversationList : ClickableFeature() {
     override fun onEnable() {
         reportedListStyle = false
         reportedRecyclerStyle = false
+        reportedRecyclerRepair = false
+        reportedRecyclerReturnCheck = false
         WeConversationListViewApi.addListener(bindListener)
         installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
+        installRecyclerConversationReturn()
         updateDividerRequest()
     }
 
@@ -471,6 +481,95 @@ object BeautifyConversationList : ClickableFeature() {
         }
     }
 
+    /** RecyclerView 不经过 ListView 的点击保护。只在实际返回/重新显示时修复已绑定的卡片。 */
+    private fun installRecyclerConversationReturn() {
+        val launcher = runCatching { HostInfo.application.classLoader.loadClass(LAUNCHER_CLASS) }.getOrElse {
+            WeLogger.w(TAG, "RecyclerView 返回入口不可用", it)
+            return
+        }
+        listOf(
+            "closeChatting" to arrayOf(Boolean::class.javaPrimitiveType!!),
+            "onResume" to emptyArray<Class<*>>(),
+        ).forEach { (name, types) ->
+            val method = runCatching { launcher.getDeclaredMethod(name, *types) }.getOrElse {
+                WeLogger.w(TAG, "RecyclerView 返回入口 $name unavailable", it)
+                return@forEach
+            }
+            method.hookAfter {
+                if (!isActive || recyclerWatches.isEmpty() || result == false) return@hookAfter
+                val activity = thisObject as? Activity ?: return@hookAfter
+                val decor = activity.window.decorView
+                if (!decor.isAttachedToWindow) return@hookAfter
+                // 等待宿主完成本帧布局/背景更新，不要求 adapter 重新绑定，也不清除按压状态。
+                decor.doOnPreDraw {
+                    if (!isActive) return@doOnPreDraw
+                    val lists = recyclerWatches.keys.toList().filter { it.rootView === decor }
+                    if (lists.isNotEmpty() && !reportedRecyclerReturnCheck &&
+                        selectedPreset != ConversationListPreset.NO_LAYOUT) {
+                        reportedRecyclerReturnCheck = true
+                        WeLogger.i(TAG, "RecyclerView return background check: $name")
+                    }
+                    lists.forEach(::repairRecyclerRows)
+                }
+            }
+        }
+    }
+
+    private fun observeRecyclerList(list: ViewGroup) {
+        if (list !in recyclerAttachListeners) {
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    val target = v as? ViewGroup ?: return
+                    observeRecyclerList(target)
+                    repairRecyclerRows(target)
+                }
+                override fun onViewDetachedFromWindow(v: View) {
+                    (v as? ViewGroup)?.let(::removeRecyclerWatch)
+                }
+            }
+            recyclerAttachListeners[list] = listener
+            list.addOnAttachStateChangeListener(listener)
+        }
+        if (!list.isAttachedToWindow || list in recyclerWatches) return
+        val observer = list.viewTreeObserver
+        val listRef = WeakReference(list)
+        var wasShown = list.isShown
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            val target = listRef.get() ?: return@OnPreDrawListener true
+            // 日常滚动只检查可见性；仅从不可见恢复时遍历少量可见子项。
+            val shown = target.isShown
+            if (shown && !wasShown) repairRecyclerRows(target)
+            wasShown = shown
+            true
+        }
+        observer.addOnPreDrawListener(listener)
+        recyclerWatches[list] = ListWatch(observer, listener)
+    }
+
+    private fun removeRecyclerWatch(list: ViewGroup) {
+        recyclerWatches.remove(list)?.let { watch ->
+            if (watch.observer.isAlive) watch.observer.removeOnPreDrawListener(watch.listener)
+        }
+    }
+
+    private fun repairRecyclerRows(list: ViewGroup) {
+        val preset = selectedPreset
+        if (!isActive || preset == ConversationListPreset.NO_LAYOUT || !list.isShown) return
+        for (index in 0 until list.childCount) {
+            val row = list.getChildAt(index)
+            val state = rowStates[row] ?: continue
+            if (!state.isRecycler || state.backgroundKey?.preset != preset) continue
+            val card = state.moduleBackground ?: continue
+            // 仅恢复被宿主替换的底图；不改会话选中态、原生长按反馈或未读状态。
+            if (row.background === card) continue
+            setRowBackground(row, state, card)
+            if (!reportedRecyclerRepair) {
+                reportedRecyclerRepair = true
+                WeLogger.i(TAG, "RecyclerView return card background restored")
+            }
+        }
+    }
+
     override fun onDisable() {
         WeConversationListViewApi.removeListener(bindListener)
         downRow = null; downList = null
@@ -481,6 +580,9 @@ object BeautifyConversationList : ClickableFeature() {
             watches.keys.toList().forEach(::removeWatch)
             attachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
             attachListeners.clear()
+            recyclerWatches.keys.toList().forEach(::removeRecyclerWatch)
+            recyclerAttachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
+            recyclerAttachListeners.clear()
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
             restoreListSelectors()
@@ -646,6 +748,17 @@ object BeautifyConversationList : ClickableFeature() {
         val state = rowStates[row]
             ?: RowVisualState(row.background, row.paddingLeft, row.paddingTop, row.paddingRight, row.paddingBottom)
                 .also { rowStates[row] = it }
+        val firstRecyclerBind = context.isRecycler && !state.isRecycler
+        state.isRecycler = context.isRecycler
+        if (context.isRecycler) {
+            val parent = row.parent as? ViewGroup
+            if (parent != null) observeRecyclerList(parent)
+            else if (firstRecyclerBind) row.doOnAttach { attached ->
+                if (isActive && rowStates[attached]?.isRecycler == true) {
+                    (attached.parent as? ViewGroup)?.let(::observeRecyclerList)
+                }
+            }
+        }
         val previousKey = state.conversationKey
         state.conversationKey = runCatching {
             val accessor = usernameAccessorCache.computeIfAbsent(conversation.javaClass, ::findUsernameAccessor)
