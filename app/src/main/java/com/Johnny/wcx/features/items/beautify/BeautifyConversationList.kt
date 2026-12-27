@@ -167,18 +167,32 @@ object BeautifyConversationList : ClickableFeature() {
     private val usernameAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val usernameFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
 
-    private val bindListener = WeConversationListViewApi.IBindViewListener { param, row, conversation, context ->
+    private var reportedListStyle = false
+    private var reportedRecyclerStyle = false
+
+    private val bindListener = WeConversationListViewApi.IBindViewListener { _, row, conversation, context ->
         val preset = selectedPreset
-        (param.args[2] as? ListView)?.let { list ->
+        context.listView?.let { list ->
             updateListSelector(list, preset)
             if (preset != ConversationListPreset.NO_LAYOUT) {
                 observeList(list)
             }
         }
         applyRowVisuals(row, conversation, context, preset)
+        if (preset != ConversationListPreset.NO_LAYOUT && rowStates[row]?.moduleBackground === row.background) {
+            if (!context.isRecycler && !reportedListStyle) {
+                reportedListStyle = true
+                WeLogger.i(TAG, "ListView card background applied, preset=${preset.name}")
+            } else if (context.isRecycler && !reportedRecyclerStyle) {
+                reportedRecyclerStyle = true
+                WeLogger.i(TAG, "RecyclerView card background applied, preset=${preset.name}")
+            }
+        }
     }
 
     override fun onEnable() {
+        reportedListStyle = false
+        reportedRecyclerStyle = false
         WeConversationListViewApi.addListener(bindListener)
         installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()

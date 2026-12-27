@@ -3,6 +3,7 @@ package com.Johnny.wcx.features.api.ui
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.os.Looper
 import android.view.View
 import android.widget.BaseAdapter
 import android.widget.ListView
@@ -15,10 +16,12 @@ import com.Johnny.wcx.features.core.ApiFeature
 import com.Johnny.wcx.features.core.Feature
 
 import com.Johnny.wcx.ui.utils.findViewByChildIndexes
-import com.Johnny.wcx.utils.HookParam
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.runOnUiThread
 import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
@@ -36,6 +39,8 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
         val itemCount: Int,
         val previousConversation: Any?,
         val nextConversation: Any?,
+        val listView: ListView? = null,
+        val isRecycler: Boolean = false,
     )
 
     fun interface IBindViewListener {
@@ -47,6 +52,20 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
     private val listeners = CopyOnWriteArrayList<IBindViewListener>()
     private var latestAdapter: WeakReference<BaseAdapter>? = null
     private var latestListView: WeakReference<ListView>? = null
+    private var latestRecyclerAdapter: WeakReference<Any>? = null
+    private var latestRecyclerNotify: Method? = null
+    private var loggedListBinding = false
+    private var loggedRecyclerBinding = false
+
+    private data class RecyclerAccess(
+        val conversationField: Field,
+        val count: Method,
+        val getItem: Method,
+        val notify: Method,
+    )
+
+    // 仅主线程访问；同一 Adapter / 数据项类型只解析一次反射字段。
+    private val recyclerAccess = mutableMapOf<Pair<Class<*>, Class<*>>, RecyclerAccess?>()
 
     private val methodLegacyGetView by dexMethod(allowFailure = true) {
         // 8.0.80 适配：ConversationWithCacheAdapter 的 TAG 已从该 Adapter 移走，且 Adapter 本身
@@ -75,13 +94,33 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
         }
     }
 
+    // 已核实 8.0.80 (3220) / 8.0.81 (3240)：MainUI 在 ListView 与 RecyclerView 两条路径间选择。
+    // RecyclerView 的会话转换器在完整绑定后返回 void，不调用传统 getView。
+    private val methodRecyclerBind by dexMethod(allowFailure = true) {
+        matcher {
+            paramTypes(null, null, "int", "int", "boolean", "java.util.List")
+            returnType = "void"
+            usingEqStrings("holder", "item", "itemView", "GROUP_KEY_TOP", "viewWrapper")
+        }
+    }
+
     override fun onEnable() {
-        hookBinding(methodLegacyGetView)
-        hookBinding(methodMvvmGetView)
+        val hooked = mutableSetOf<Method>()
+        listOf(methodLegacyGetView, methodMvvmGetView).forEach { delegate ->
+            if (!delegate.isPlaceholder && hooked.add(delegate.method)) {
+                hookBinding(delegate)
+                WeLogger.i(TAG, "ListView binding hook: ${delegate.method}")
+            }
+        }
+        if (!methodRecyclerBind.isPlaceholder) installRecyclerBinding(methodRecyclerBind.method)
+        else WeLogger.i(TAG, "RecyclerView binding target unavailable")
     }
 
     fun addListener(listener: IBindViewListener) {
-        if (!listeners.contains(listener)) listeners.add(listener)
+        if (!listeners.contains(listener)) {
+            listeners.add(listener)
+            WeLogger.i(TAG, "listener added, current listener count: ${listeners.size}")
+        }
     }
 
     fun removeListener(listener: IBindViewListener) {
@@ -91,6 +130,15 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
 
     fun refresh() {
         runOnUiThread {
+            latestRecyclerAdapter?.get()?.let { recycler ->
+                val notify = latestRecyclerNotify ?: return@runOnUiThread
+                try {
+                    notify.invoke(recycler)
+                } catch (error: ReflectiveOperationException) {
+                    WeLogger.w(TAG, "RecyclerView refresh failed", error)
+                }
+                return@runOnUiThread
+            }
             val adapter = latestAdapter?.get() ?: return@runOnUiThread
             val listView = latestListView?.get()
             if (listView != null && listView.adapter !== adapter) return@runOnUiThread
@@ -122,25 +170,129 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
             val adapter = thisObject as? BaseAdapter ?: return@hookAfter
             val position = args[0] as? Int ?: return@hookAfter
             val conversation = adapter.getItem(position) ?: return@hookAfter
+            val count = adapter.count
+            val list = args[2] as? ListView
             val bindContext = BindContext(
                 position = position,
-                itemCount = adapter.count,
+                itemCount = count,
                 previousConversation = if (position > 0) adapter.getItem(position - 1) else null,
-                nextConversation = if (position + 1 < adapter.count) adapter.getItem(position + 1) else null,
+                nextConversation = if (position + 1 < count) adapter.getItem(position + 1) else null,
+                listView = list,
             )
+            latestRecyclerAdapter = null
+            latestRecyclerNotify = null
+            if (!loggedListBinding) {
+                loggedListBinding = true
+                WeLogger.i(TAG, "ListView binding hit: adapter=${adapter.javaClass.name}, row=${row.javaClass.name}, listeners=${listeners.size}")
+            }
             if (latestAdapter?.get() !== adapter) latestAdapter = WeakReference(adapter)
-            (args[2] as? ListView)?.let { listView ->
+            list?.let { listView ->
                 if (latestListView?.get() !== listView) latestListView = WeakReference(listView)
             }
 
-            for (listener in listeners) {
-                try {
-                    listener.onBind(this, row, conversation, bindContext)
-                } catch (error: Exception) {
-                    WeLogger.e(TAG, "listener ${listener.javaClass.name} threw", error)
+            dispatchBinding(this, row, conversation, bindContext)
+            dividerCoordinator.apply(row, latestListView?.get())
+        }
+    }
+
+    private fun installRecyclerBinding(method: Method) {
+        // holder.itemView 为公共字段；Adapter 字段按其接口能力辨认，避免写死混淆名。
+        val holderClass = method.parameterTypes[0]
+        val holderFields = holderClass.fields.filterNot { Modifier.isStatic(it.modifiers) }
+        val rowField = holderFields.singleOrNull {
+            it.name == "itemView" && View::class.java.isAssignableFrom(it.type)
+        }
+        val adapterField = holderFields.singleOrNull { field ->
+            val methods = field.type.methods
+            methods.any { it.name == "getItemCount" && it.parameterCount == 0 &&
+                it.returnType == Int::class.javaPrimitiveType } &&
+                methods.any { it.name == "notifyDataSetChanged" && it.parameterCount == 0 }
+        }
+        if (rowField == null || adapterField == null) {
+            WeLogger.w(TAG, "RecyclerView holder fields not uniquely identified: ${holderClass.name}")
+            return
+        }
+        method.hookAfter {
+            if (hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return@hookAfter
+            // 参数 2 是实际绑定位置；第二个 int 不是会话位置。
+            val holder = args[0] ?: return@hookAfter
+            val item = args[1] ?: return@hookAfter
+            val position = args[2] as? Int ?: return@hookAfter
+            val row = rowField.get(holder) as? View ?: return@hookAfter
+            // 宿主遇到无会话 holder 时会提前返回；不要给空行套用卡片。
+            if (row.tag == null) return@hookAfter
+            val adapter = adapterField.get(holder) ?: return@hookAfter
+            val access = resolveRecyclerAccess(adapter.javaClass, item.javaClass) ?: return@hookAfter
+            latestAdapter = null
+            latestListView = null
+            if (latestRecyclerAdapter?.get() !== adapter) latestRecyclerAdapter = WeakReference(adapter)
+            latestRecyclerNotify = access.notify
+            if (!loggedRecyclerBinding) {
+                loggedRecyclerBinding = true
+                WeLogger.i(TAG, "RecyclerView binding hit: adapter=${adapter.javaClass.name}, row=${row.javaClass.name}, listeners=${listeners.size}")
+            }
+            if (listeners.isNotEmpty()) {
+                val conversation = access.conversationField.get(item)
+                val count = access.count.invoke(adapter) as? Int
+                if (conversation != null && count != null && position in 0 until count) {
+                    val context = BindContext(
+                        position = position,
+                        itemCount = count,
+                        previousConversation = if (position > 0) readRecyclerNeighbor(access.getItem, adapter, position - 1) else null,
+                        nextConversation = if (position + 1 < count) readRecyclerNeighbor(access.getItem, adapter, position + 1) else null,
+                        isRecycler = true,
+                    )
+                    dispatchBinding(this, row, conversation, context)
                 }
             }
-            dividerCoordinator.apply(row, latestListView?.get())
+            dividerCoordinator.apply(row, null)
+        }
+        WeLogger.i(TAG, "RecyclerView binding hook: $method")
+    }
+
+    private fun readRecyclerNeighbor(getItem: Method, adapter: Any, position: Int): Any? =
+        try {
+            getItem.invoke(adapter, position)
+        } catch (_: ReflectiveOperationException) {
+            // 邻行可能在列表更新时短暂不存在，当前行仍然可以独立美化。
+            null
+        }
+
+    private fun resolveRecyclerAccess(adapter: Class<*>, item: Class<*>): RecyclerAccess? {
+        val key = adapter to item
+        if (recyclerAccess.containsKey(key)) return recyclerAccess[key]
+        val methods = adapter.methods
+        val getItem = methods.singleOrNull {
+            it.name == "getItem" && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                !it.isBridge && it.returnType != Any::class.java && !it.returnType.isPrimitive
+        }
+        val count = methods.singleOrNull {
+            it.name == "getCount" && it.parameterCount == 0 && it.returnType == Int::class.javaPrimitiveType
+        }
+        val notify = methods.singleOrNull {
+            it.name == "notifyDataSetChanged" && it.parameterCount == 0
+        }
+        // 会话数据包装项的唯一字段与 Adapter.getItem(int) 的具体返回类型相同。
+        val conversation = getItem?.let { getter ->
+            item.fields.singleOrNull { !Modifier.isStatic(it.modifiers) && it.type == getter.returnType }
+        }
+        val access = if (getItem != null && count != null && notify != null && conversation != null) {
+            RecyclerAccess(conversation, count, getItem, notify)
+        } else {
+            WeLogger.w(TAG, "RecyclerView data access not uniquely identified: adapter=${adapter.name}, item=${item.name}")
+            null
+        }
+        recyclerAccess[key] = access
+        return access
+    }
+
+    private fun dispatchBinding(param: de.robv.android.xposed.XC_MethodHook.MethodHookParam, row: View, conversation: Any, context: BindContext) {
+        for (listener in listeners) {
+            try {
+                listener.onBind(param, row, conversation, context)
+            } catch (error: Exception) {
+                WeLogger.e(TAG, "listener ${listener.javaClass.name} threw", error)
+            }
         }
     }
 
