@@ -133,6 +133,7 @@ object BeautifyConversationList : ClickableFeature() {
         var backgroundKey: RowBackgroundKey? = null,
         var conversationKey: Any? = null,
         var isRecycler: Boolean = false,
+        var applyingBackground: Boolean = false,
     )
 
     private sealed interface RowFieldAccessor {
@@ -165,6 +166,12 @@ object BeautifyConversationList : ClickableFeature() {
     private val recyclerAttachListeners = WeakHashMap<ViewGroup, View.OnAttachStateChangeListener>()
     private var reportedRecyclerRepair = false
     private var reportedRecyclerReturnCheck = false
+    private val reportedRecyclerWrites = mutableSetOf<String>()
+    private val recyclerRowClasses = mutableSetOf<Class<*>>()
+    private var recyclerTouchRow: WeakReference<View>? = null
+    private var recyclerTouchKey: Any? = null
+    private var recyclerDownX = 0f
+    private var recyclerDownY = 0f
 
     private val rowStates = WeakHashMap<View, RowVisualState>()
     private val selectors = WeakHashMap<ListView, SelectorState>()
@@ -202,6 +209,7 @@ object BeautifyConversationList : ClickableFeature() {
         reportedRecyclerStyle = false
         reportedRecyclerRepair = false
         reportedRecyclerReturnCheck = false
+        reportedRecyclerWrites.clear()
         WeConversationListViewApi.addListener(bindListener)
         installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
@@ -225,9 +233,15 @@ object BeautifyConversationList : ClickableFeature() {
         runCatching {
             // 8.0.80 真实列表可能使用自定义点击监听，ViewGroup 分发是独立的记录入口。
             ViewGroup::class.java.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java).hookBefore {
-                val list = thisObject as? ListView ?: return@hookBefore
-                if (!isActive || list !in selectors) return@hookBefore
+                val target = thisObject as? ViewGroup ?: return@hookBefore
+                if (!isActive) return@hookBefore
                 val event = args[0] as? MotionEvent ?: return@hookBefore
+                if (target in recyclerWatches) {
+                    trackRecyclerTouch(target, event)
+                    return@hookBefore
+                }
+                val list = target as? ListView ?: return@hookBefore
+                if (list !in selectors) return@hookBefore
                 fun rowAt(): View? {
                     val position = list.pointToPosition(event.x.toInt(), event.y.toInt())
                     return if (position == AdapterView.INVALID_POSITION) null else list.getChildAt(position - list.firstVisiblePosition)
@@ -265,8 +279,12 @@ object BeautifyConversationList : ClickableFeature() {
         // 正常点击/长按仍交给微信；纯色写入转为卡片内着色。返回保护优先，阻止旧点击色覆盖。
         View::class.java.getDeclaredMethod("setBackgroundColor", Int::class.javaPrimitiveType!!).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
-            // 两个原处理分支都只接受 ListView 的直接会话行；无关 View 直接放行。
-            if (!isActive || Looper.myLooper() != Looper.getMainLooper() || row.parent !is ListView) return@hookBefore
+            if (!isActive || Looper.myLooper() != Looper.getMainLooper()) return@hookBefore
+            if (routeRecyclerBackground(row, args[0] as Int, null, "color")) {
+                result = null
+                return@hookBefore
+            }
+            if (row.parent !is ListView) return@hookBefore
             if (shouldProtectBackground(row)) {
                 logBlockedBackground()
                 result = null
@@ -276,11 +294,14 @@ object BeautifyConversationList : ClickableFeature() {
         }
         View::class.java.getDeclaredMethod("setBackgroundDrawable", Drawable::class.java).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
-            // 两个原处理分支都只接受 ListView 的直接会话行；无关 View 直接放行。
-            if (!isActive || Looper.myLooper() != Looper.getMainLooper() || row.parent !is ListView) return@hookBefore
-            val drawable = args[0]
-            val color = (drawable as? ColorDrawable)?.color
-                ?: if (drawable == null) Color.TRANSPARENT else return@hookBefore
+            if (!isActive || Looper.myLooper() != Looper.getMainLooper()) return@hookBefore
+            val drawable = args[0] as? Drawable
+            val color = (drawable as? ColorDrawable)?.color ?: if (drawable == null) Color.TRANSPARENT else null
+            if (routeRecyclerBackground(row, color, drawable, if (drawable == null) "null" else "drawable")) {
+                result = null
+                return@hookBefore
+            }
+            if (row.parent !is ListView || color == null) return@hookBefore
             if (shouldProtectBackground(row)) {
                 logBlockedBackground()
                 result = null
@@ -288,6 +309,74 @@ object BeautifyConversationList : ClickableFeature() {
                 result = null
             }
         }
+    }
+
+    /** 只观察真实绑定列表的短按、长按及滚动，不吞触摸事件。 */
+    private fun trackRecyclerTouch(list: ViewGroup, event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                finishRecyclerInteraction()
+                val row = (list.childCount - 1 downTo 0).asSequence().map { list.getChildAt(it) }
+                    .firstOrNull { child ->
+                        event.x >= child.x && event.x < child.x + child.width &&
+                            event.y >= child.y && event.y < child.y + child.height &&
+                            rowStates[child]?.isRecycler == true
+                    } ?: return
+                val state = rowStates[row] ?: return
+                val key = state.conversationKey ?: return
+                state.moduleBackground?.setReturnSuppressed(false)
+                recyclerTouchRow = WeakReference(row)
+                recyclerTouchKey = key
+                recyclerDownX = event.x
+                recyclerDownY = event.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (recyclerTouchRow?.get()?.parent !== list) return
+                val slop = ViewConfiguration.get(list.context).scaledTouchSlop
+                if (kotlin.math.abs(event.x - recyclerDownX) > slop ||
+                    kotlin.math.abs(event.y - recyclerDownY) > slop) finishRecyclerInteraction()
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> finishRecyclerInteraction()
+            // 保留长按菜单打开期间的高亮，宿主清色、返回或下一次触摸负责结束。
+        }
+    }
+
+    private fun finishRecyclerInteraction() {
+        recyclerTouchRow?.get()?.let { row ->
+            val state = rowStates[row]
+            if (state != null && state.conversationKey == recyclerTouchKey) {
+                state.moduleBackground?.setInteractionColor(null)
+                state.moduleBackground?.setReturnSuppressed(true)
+            }
+        }
+        recyclerTouchRow = null
+        recyclerTouchKey = null
+    }
+
+    /** 卡片已绑定时，宿主背景写入只改变卡片内的交互反馈，不再移除卡片本身。
+     * 绑定期间和模块主动恢复原生背景时原样放行，避免干扰复用、关闭功能。 */
+    private fun routeRecyclerBackground(row: View, color: Int?, drawable: Drawable?, source: String): Boolean {
+        // 全局 View Hook 首先用已绑定行类型过滤，其他界面不查 rowStates 或配置。
+        if (row.javaClass !in recyclerRowClasses) return false
+        val state = rowStates[row] ?: return false
+        val preset = selectedPreset
+        if (!state.isRecycler || state.applyingBackground || !row.isAttachedToWindow ||
+            state.backgroundKey?.preset != preset ||
+            preset == ConversationListPreset.NO_LAYOUT ||
+            WeConversationListViewApi.isRecyclerBindingRow(row)) return false
+        val card = state.moduleBackground ?: return false
+        if (row.background !== card || drawable === card) return false
+        val touched = recyclerTouchRow?.get() === row && recyclerTouchKey != null &&
+            recyclerTouchKey == state.conversationKey
+        val baselineColor = (state.baselineBackground as? ColorDrawable)?.color
+        val reset = color == null || Color.alpha(color) == 0 || color == baselineColor ||
+            color == Color.WHITE || color == Color.BLACK
+        // 非纯色 Drawable 不猜测颜色，卡片自身 Android pressed/selected 状态仍负责高亮。
+        card.setInteractionColor(if (touched && !reset) color else null)
+        val kind = if (source == "drawable") "drawable:${drawable?.javaClass?.simpleName}" else source
+        if (reportedRecyclerWrites.size < 8 && reportedRecyclerWrites.add(kind))
+            WeLogger.i(TAG, "RecyclerView card background protected: $kind")
+        return true
     }
 
     private fun clearInteraction() {
@@ -495,6 +584,9 @@ object BeautifyConversationList : ClickableFeature() {
                 WeLogger.w(TAG, "RecyclerView 返回入口 $name unavailable", it)
                 return@forEach
             }
+            method.hookBefore {
+                if (isActive && recyclerWatches.isNotEmpty()) finishRecyclerInteraction()
+            }
             method.hookAfter {
                 if (!isActive || recyclerWatches.isEmpty() || result == false) return@hookAfter
                 val activity = thisObject as? Activity ?: return@hookAfter
@@ -538,6 +630,7 @@ object BeautifyConversationList : ClickableFeature() {
             val target = listRef.get() ?: return@OnPreDrawListener true
             // 日常滚动只检查可见性；仅从不可见恢复时遍历少量可见子项。
             val shown = target.isShown
+            if (!shown && wasShown && recyclerTouchRow?.get()?.parent === target) finishRecyclerInteraction()
             if (shown && !wasShown) repairRecyclerRows(target)
             wasShown = shown
             true
@@ -577,12 +670,14 @@ object BeautifyConversationList : ClickableFeature() {
             if (isActive) return@runOnUiThread
             clearClick()
             clearInteraction()
+            finishRecyclerInteraction()
             watches.keys.toList().forEach(::removeWatch)
             attachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
             attachListeners.clear()
             recyclerWatches.keys.toList().forEach(::removeRecyclerWatch)
             recyclerAttachListeners.forEach { (list, listener) -> list.removeOnAttachStateChangeListener(listener) }
             recyclerAttachListeners.clear()
+            recyclerRowClasses.clear()
             rowStates.forEach(::restoreRowBaseline)
             rowStates.clear()
             restoreListSelectors()
@@ -751,6 +846,7 @@ object BeautifyConversationList : ClickableFeature() {
         val firstRecyclerBind = context.isRecycler && !state.isRecycler
         state.isRecycler = context.isRecycler
         if (context.isRecycler) {
+            recyclerRowClasses.add(row.javaClass)
             val parent = row.parent as? ViewGroup
             if (parent != null) observeRecyclerList(parent)
             else if (firstRecyclerBind) row.doOnAttach { attached ->
@@ -766,6 +862,11 @@ object BeautifyConversationList : ClickableFeature() {
         }.getOrNull() ?: conversation
         if (previousKey != state.conversationKey) {
             state.moduleBackground?.setInteractionColor(null)
+            state.moduleBackground?.setReturnSuppressed(false)
+            if (recyclerTouchRow?.get() === row) {
+                recyclerTouchRow = null
+                recyclerTouchKey = null
+            }
             if (interactionRow?.get() === row) clearInteraction()
         }
         if (state.moduleBackground != null && row.background !== state.moduleBackground) {
@@ -780,6 +881,8 @@ object BeautifyConversationList : ClickableFeature() {
         }
         val background = state.moduleBackground?.takeIf { state.backgroundKey == backgroundKey }
             ?: buildRowBackground(row.context, backgroundKey).also {
+                if (state.isRecycler && previousKey == state.conversationKey &&
+                    state.moduleBackground?.isReturnSuppressed == true) it.setReturnSuppressed(true)
                 state.backgroundKey = backgroundKey
                 state.moduleBackground = it
             }
@@ -794,13 +897,18 @@ object BeautifyConversationList : ClickableFeature() {
     }
 
     private fun setRowBackground(row: View, state: RowVisualState, background: Drawable?) {
-        row.background = background
-        row.setPadding(
-            state.baselinePaddingLeft,
-            state.baselinePaddingTop,
-            state.baselinePaddingRight,
-            state.baselinePaddingBottom,
-        )
+        state.applyingBackground = true
+        try {
+            row.background = background
+            row.setPadding(
+                state.baselinePaddingLeft,
+                state.baselinePaddingTop,
+                state.baselinePaddingRight,
+                state.baselinePaddingBottom,
+            )
+        } finally {
+            state.applyingBackground = false
+        }
     }
 
     private fun buildRowBackground(context: Context, key: RowBackgroundKey): ConversationCardDrawable {
@@ -953,6 +1061,8 @@ private class ConversationCardDrawable(
     private val card = RectF()
     private val outline = Path()
     private var interactionHighlighted = false
+    private var returnSuppressed = false
+    val isReturnSuppressed: Boolean get() = returnSuppressed
     private var highlighted = false
     private var drawableAlpha = 255
 
@@ -961,6 +1071,12 @@ private class ConversationCardDrawable(
         val active = color != null
         if (interactionHighlighted == active) return
         interactionHighlighted = active
+        invalidateSelf()
+    }
+
+    fun setReturnSuppressed(suppressed: Boolean) {
+        if (returnSuppressed == suppressed) return
+        returnSuppressed = suppressed
         invalidateSelf()
     }
 
@@ -1007,7 +1123,7 @@ private class ConversationCardDrawable(
     }
 
     private val isHighlightVisible: Boolean
-        get() = highlighted || interactionHighlighted
+        get() = !returnSuppressed && (highlighted || interactionHighlighted)
 
     /** 行已经高亮时不再叠加 selector；只在原生 selector 独立反馈时保留其状态及透明度。 */
     fun selectorClip(x: Int, y: Int): CardSelectorClip {

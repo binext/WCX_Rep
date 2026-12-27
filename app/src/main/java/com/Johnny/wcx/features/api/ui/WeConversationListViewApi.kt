@@ -18,6 +18,8 @@ import com.Johnny.wcx.features.core.Feature
 import com.Johnny.wcx.ui.utils.findViewByChildIndexes
 import com.Johnny.wcx.utils.WeLogger
 import com.Johnny.wcx.utils.android.runOnUiThread
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -56,6 +58,9 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
     private var latestRecyclerNotify: Method? = null
     private var loggedListBinding = false
     private var loggedRecyclerBinding = false
+    // 主线程绑定期间允许宿主重置真实背景，避免拦截正常的 RecyclerView 复用。
+    private val recyclerBindingRows = IdentityHashMap<View, Int>()
+    internal fun isRecyclerBindingRow(row: View): Boolean = recyclerBindingRows.containsKey(row)
 
     private data class RecyclerAccess(
         val conversationField: Field,
@@ -212,41 +217,58 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
             WeLogger.w(TAG, "RecyclerView holder fields not uniquely identified: ${holderClass.name}")
             return
         }
-        method.hookAfter {
-            if (hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return@hookAfter
-            // 参数 2 是实际绑定位置；第二个 int 不是会话位置。
-            val holder = args[0] ?: return@hookAfter
-            val item = args[1] ?: return@hookAfter
-            val position = args[2] as? Int ?: return@hookAfter
-            val row = rowField.get(holder) as? View ?: return@hookAfter
-            // 宿主遇到无会话 holder 时会提前返回；不要给空行套用卡片。
-            if (row.tag == null) return@hookAfter
-            val adapter = adapterField.get(holder) ?: return@hookAfter
-            val access = resolveRecyclerAccess(adapter.javaClass, item.javaClass) ?: return@hookAfter
-            latestAdapter = null
-            latestListView = null
-            if (latestRecyclerAdapter?.get() !== adapter) latestRecyclerAdapter = WeakReference(adapter)
-            latestRecyclerNotify = access.notify
-            if (!loggedRecyclerBinding) {
-                loggedRecyclerBinding = true
-                WeLogger.i(TAG, "RecyclerView binding hit: adapter=${adapter.javaClass.name}, row=${row.javaClass.name}, listeners=${listeners.size}")
+        val bindingKey = "wcx.conversation.recycler.bindingRow"
+        registerUnhook(XposedBridge.hookMethod(method, object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) = executeHookAction(param) {
+                if (Looper.myLooper() != Looper.getMainLooper() || listeners.isEmpty()) return@executeHookAction
+                val holder = args[0] ?: return@executeHookAction
+                val row = rowField.get(holder) as? View ?: return@executeHookAction
+                setObjectExtra(bindingKey, row)
+                recyclerBindingRows[row] = (recyclerBindingRows[row] ?: 0) + 1
             }
-            if (listeners.isNotEmpty()) {
-                val conversation = access.conversationField.get(item)
-                val count = access.count.invoke(adapter) as? Int
-                if (conversation != null && count != null && position in 0 until count) {
-                    val context = BindContext(
-                        position = position,
-                        itemCount = count,
-                        previousConversation = if (position > 0) readRecyclerNeighbor(access.getItem, adapter, position - 1) else null,
-                        nextConversation = if (position + 1 < count) readRecyclerNeighbor(access.getItem, adapter, position + 1) else null,
-                        isRecycler = true,
-                    )
-                    dispatchBinding(this, row, conversation, context)
+
+            override fun afterHookedMethod(param: MethodHookParam) = executeHookAction(param) {
+                // 即使宿主绑定抛异常或提前返回，也先释放绑定标记。
+                (getObjectExtra(bindingKey) as? View)?.let { row ->
+                    val depth = recyclerBindingRows[row] ?: 0
+                    if (depth <= 1) recyclerBindingRows.remove(row) else recyclerBindingRows[row] = depth - 1
+                    setObjectExtra(bindingKey, null)
                 }
+                if (hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return@executeHookAction
+                // 参数 2 是实际绑定位置；第二个 int 不是会话位置。
+                val holder = args[0] ?: return@executeHookAction
+                val item = args[1] ?: return@executeHookAction
+                val position = args[2] as? Int ?: return@executeHookAction
+                val row = rowField.get(holder) as? View ?: return@executeHookAction
+                // 宿主遇到无会话 holder 时会提前返回；不要给空行套用卡片。
+                if (row.tag == null) return@executeHookAction
+                val adapter = adapterField.get(holder) ?: return@executeHookAction
+                val access = resolveRecyclerAccess(adapter.javaClass, item.javaClass) ?: return@executeHookAction
+                latestAdapter = null
+                latestListView = null
+                if (latestRecyclerAdapter?.get() !== adapter) latestRecyclerAdapter = WeakReference(adapter)
+                latestRecyclerNotify = access.notify
+                if (!loggedRecyclerBinding) {
+                    loggedRecyclerBinding = true
+                    WeLogger.i(TAG, "RecyclerView binding hit: adapter=${adapter.javaClass.name}, row=${row.javaClass.name}, listeners=${listeners.size}")
+                }
+                if (listeners.isNotEmpty()) {
+                    val conversation = access.conversationField.get(item)
+                    val count = access.count.invoke(adapter) as? Int
+                    if (conversation != null && count != null && position in 0 until count) {
+                        val context = BindContext(
+                            position = position,
+                            itemCount = count,
+                            previousConversation = if (position > 0) readRecyclerNeighbor(access.getItem, adapter, position - 1) else null,
+                            nextConversation = if (position + 1 < count) readRecyclerNeighbor(access.getItem, adapter, position + 1) else null,
+                            isRecycler = true,
+                        )
+                        dispatchBinding(this, row, conversation, context)
+                    }
+                }
+                dividerCoordinator.apply(row, null)
             }
-            dividerCoordinator.apply(row, null)
-        }
+        }))
         WeLogger.i(TAG, "RecyclerView binding hook: $method")
     }
 
