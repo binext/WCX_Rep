@@ -56,8 +56,6 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
     private var latestListView: WeakReference<ListView>? = null
     private var latestRecyclerAdapter: WeakReference<Any>? = null
     private var latestRecyclerNotify: Method? = null
-    private var loggedListBinding = false
-    private var loggedRecyclerBinding = false
     // 主线程绑定期间允许宿主重置真实背景，避免拦截正常的 RecyclerView 复用。
     private val recyclerBindingRows = IdentityHashMap<View, Int>()
     internal fun isRecyclerBindingRow(row: View): Boolean = recyclerBindingRows.containsKey(row)
@@ -114,7 +112,6 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
         listOf(methodLegacyGetView, methodMvvmGetView).forEach { delegate ->
             if (!delegate.isPlaceholder && hooked.add(delegate.method)) {
                 hookBinding(delegate)
-                WeLogger.i(TAG, "ListView binding hook: ${delegate.method}")
             }
         }
         if (!methodRecyclerBind.isPlaceholder) installRecyclerBinding(methodRecyclerBind.method)
@@ -124,7 +121,6 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
     fun addListener(listener: IBindViewListener) {
         if (!listeners.contains(listener)) {
             listeners.add(listener)
-            WeLogger.i(TAG, "listener added, current listener count: ${listeners.size}")
         }
     }
 
@@ -186,10 +182,6 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
             )
             latestRecyclerAdapter = null
             latestRecyclerNotify = null
-            if (!loggedListBinding) {
-                loggedListBinding = true
-                WeLogger.i(TAG, "ListView binding hit: adapter=${adapter.javaClass.name}, row=${row.javaClass.name}, listeners=${listeners.size}")
-            }
             if (latestAdapter?.get() !== adapter) latestAdapter = WeakReference(adapter)
             list?.let { listView ->
                 if (latestListView?.get() !== listView) latestListView = WeakReference(listView)
@@ -248,10 +240,6 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
                 latestListView = null
                 if (latestRecyclerAdapter?.get() !== adapter) latestRecyclerAdapter = WeakReference(adapter)
                 latestRecyclerNotify = access.notify
-                if (!loggedRecyclerBinding) {
-                    loggedRecyclerBinding = true
-                    WeLogger.i(TAG, "RecyclerView binding hit: adapter=${adapter.javaClass.name}, row=${row.javaClass.name}, listeners=${listeners.size}")
-                }
                 if (listeners.isNotEmpty()) {
                     val conversation = access.conversationField.get(item)
                     val count = access.count.invoke(adapter) as? Int
@@ -269,7 +257,6 @@ object WeConversationListViewApi : ApiFeature(), IResolveDex {
                 dividerCoordinator.apply(row, null)
             }
         }))
-        WeLogger.i(TAG, "RecyclerView binding hook: $method")
     }
 
     private fun readRecyclerNeighbor(getItem: Method, adapter: Any, position: Int): Any? =

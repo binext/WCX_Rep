@@ -148,7 +148,6 @@ object BeautifyConversationList : ClickableFeature() {
     private var clickedKey: Any? = null
     private var releaseGeneration = 0L
     private var protectingReturn = false
-    private var blockedBackgrounds = 0
     private var interactionRow: WeakReference<View>? = null
     private var interactionKey: Any? = null
     private var downRow: WeakReference<View>? = null
@@ -164,9 +163,6 @@ object BeautifyConversationList : ClickableFeature() {
 
     private val recyclerWatches = WeakHashMap<ViewGroup, ListWatch>()
     private val recyclerAttachListeners = WeakHashMap<ViewGroup, View.OnAttachStateChangeListener>()
-    private var reportedRecyclerRepair = false
-    private var reportedRecyclerReturnCheck = false
-    private val reportedRecyclerWrites = mutableSetOf<String>()
     private val recyclerRowClasses = mutableSetOf<Class<*>>()
     private var recyclerTouchRow: WeakReference<View>? = null
     private var recyclerTouchKey: Any? = null
@@ -181,9 +177,6 @@ object BeautifyConversationList : ClickableFeature() {
     private val usernameAccessorCache = ConcurrentHashMap<Class<*>, RowFieldAccessor>()
     private val usernameFailuresLogged = ConcurrentHashMap.newKeySet<Class<*>>()
 
-    private var reportedListStyle = false
-    private var reportedRecyclerStyle = false
-
     private val bindListener = WeConversationListViewApi.IBindViewListener { _, row, conversation, context ->
         val preset = selectedPreset
         context.listView?.let { list ->
@@ -193,23 +186,9 @@ object BeautifyConversationList : ClickableFeature() {
             }
         }
         applyRowVisuals(row, conversation, context, preset)
-        if (preset != ConversationListPreset.NO_LAYOUT && rowStates[row]?.moduleBackground === row.background) {
-            if (!context.isRecycler && !reportedListStyle) {
-                reportedListStyle = true
-                WeLogger.i(TAG, "ListView card background applied, preset=${preset.name}")
-            } else if (context.isRecycler && !reportedRecyclerStyle) {
-                reportedRecyclerStyle = true
-                WeLogger.i(TAG, "RecyclerView card background applied, preset=${preset.name}")
-            }
-        }
     }
 
     override fun onEnable() {
-        reportedListStyle = false
-        reportedRecyclerStyle = false
-        reportedRecyclerRepair = false
-        reportedRecyclerReturnCheck = false
-        reportedRecyclerWrites.clear()
         WeConversationListViewApi.addListener(bindListener)
         installConversationClickCleanup()
         if (HostInfo.versionCode == 3220L) installLiveConversationReturn()
@@ -280,13 +259,12 @@ object BeautifyConversationList : ClickableFeature() {
         View::class.java.getDeclaredMethod("setBackgroundColor", Int::class.javaPrimitiveType!!).hookBefore {
             val row = thisObject as? View ?: return@hookBefore
             if (!isActive || Looper.myLooper() != Looper.getMainLooper()) return@hookBefore
-            if (routeRecyclerBackground(row, args[0] as Int, null, "color")) {
+            if (routeRecyclerBackground(row, args[0] as Int, null)) {
                 result = null
                 return@hookBefore
             }
             if (row.parent !is ListView) return@hookBefore
             if (shouldProtectBackground(row)) {
-                logBlockedBackground()
                 result = null
             } else if (routeInteractionColor(row, args[0] as Int)) {
                 result = null
@@ -297,13 +275,12 @@ object BeautifyConversationList : ClickableFeature() {
             if (!isActive || Looper.myLooper() != Looper.getMainLooper()) return@hookBefore
             val drawable = args[0] as? Drawable
             val color = (drawable as? ColorDrawable)?.color ?: if (drawable == null) Color.TRANSPARENT else null
-            if (routeRecyclerBackground(row, color, drawable, if (drawable == null) "null" else "drawable")) {
+            if (routeRecyclerBackground(row, color, drawable)) {
                 result = null
                 return@hookBefore
             }
             if (row.parent !is ListView || color == null) return@hookBefore
             if (shouldProtectBackground(row)) {
-                logBlockedBackground()
                 result = null
             } else if (routeInteractionColor(row, color)) {
                 result = null
@@ -355,7 +332,7 @@ object BeautifyConversationList : ClickableFeature() {
 
     /** 卡片已绑定时，宿主背景写入只改变卡片内的交互反馈，不再移除卡片本身。
      * 绑定期间和模块主动恢复原生背景时原样放行，避免干扰复用、关闭功能。 */
-    private fun routeRecyclerBackground(row: View, color: Int?, drawable: Drawable?, source: String): Boolean {
+    private fun routeRecyclerBackground(row: View, color: Int?, drawable: Drawable?): Boolean {
         // 全局 View Hook 首先用已绑定行类型过滤，其他界面不查 rowStates 或配置。
         if (row.javaClass !in recyclerRowClasses) return false
         val state = rowStates[row] ?: return false
@@ -373,9 +350,6 @@ object BeautifyConversationList : ClickableFeature() {
             color == Color.WHITE || color == Color.BLACK
         // 非纯色 Drawable 不猜测颜色，卡片自身 Android pressed/selected 状态仍负责高亮。
         card.setInteractionColor(if (touched && !reset) color else null)
-        val kind = if (source == "drawable") "drawable:${drawable?.javaClass?.simpleName}" else source
-        if (reportedRecyclerWrites.size < 8 && reportedRecyclerWrites.add(kind))
-            WeLogger.i(TAG, "RecyclerView card background protected: $kind")
         return true
     }
 
@@ -412,11 +386,6 @@ object BeautifyConversationList : ClickableFeature() {
         val key = clickedKey ?: return false
         val state = rowStates[row] ?: return false
         return row.parent === list && state.conversationKey == key && state.moduleBackground != null
-    }
-
-    private fun logBlockedBackground() {
-        // 暂留一次命中统计，便于最终真机验证；不再采集调用栈或逐帧刷屏。
-        blockedBackgrounds++
     }
 
     private fun releaseAfter(list: ListView, delay: Long) {
@@ -502,7 +471,6 @@ object BeautifyConversationList : ClickableFeature() {
     private fun clearClick() {
         val list = clickedList?.get()
         releaseGeneration++
-        blockedBackgrounds = 0
         protectingReturn = false
         clickedRow = null; clickedList = null; clickedKey = null
         // 返回结束或新触摸开始时恢复原生选择层，不能影响下一次点击或长按。
@@ -596,11 +564,6 @@ object BeautifyConversationList : ClickableFeature() {
                 decor.doOnPreDraw {
                     if (!isActive) return@doOnPreDraw
                     val lists = recyclerWatches.keys.toList().filter { it.rootView === decor }
-                    if (lists.isNotEmpty() && !reportedRecyclerReturnCheck &&
-                        selectedPreset != ConversationListPreset.NO_LAYOUT) {
-                        reportedRecyclerReturnCheck = true
-                        WeLogger.i(TAG, "RecyclerView return background check: $name")
-                    }
                     lists.forEach(::repairRecyclerRows)
                 }
             }
@@ -656,10 +619,6 @@ object BeautifyConversationList : ClickableFeature() {
             // 仅恢复被宿主替换的底图；不改会话选中态、原生长按反馈或未读状态。
             if (row.background === card) continue
             setRowBackground(row, state, card)
-            if (!reportedRecyclerRepair) {
-                reportedRecyclerRepair = true
-                WeLogger.i(TAG, "RecyclerView return card background restored")
-            }
         }
     }
 
