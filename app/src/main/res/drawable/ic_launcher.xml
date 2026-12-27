@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Hchat keepalive 引用 R.drawable.ic_launcher；模块图标在 mipmap，这里做别名。 -->
+<!-- 保留 Hchat 通知小图标资源名，使用新图标单色透明层，避免引用自适应图标 XML。 -->
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@mipmap/ic_launcher" />
+    android:src="@drawable/ic_launcher_monochrome" />
